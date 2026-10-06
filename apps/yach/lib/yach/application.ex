@@ -12,6 +12,10 @@ defmodule Yach.Application do
         Ecto.Migrator.run(repo, :up, all: true)
       end)
 
-    Supervisor.start_link([Yach.Repo], strategy: :one_for_one, name: Yach.Supervisor)
+    Supervisor.start_link(
+      [Yach.Repo, {Yach.Tool.Registry, tools: [Yach.Tools.Read, Yach.Tools.Bash]}],
+      strategy: :one_for_one,
+      name: Yach.Supervisor
+    )
   end
 end

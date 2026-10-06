@@ -1,3 +1,6 @@
+# Ignore test temp directories in umbrella apps
+/apps/*/tmp/
+
 # Ignore SQLite database files
 *.db
 *.db-shm
