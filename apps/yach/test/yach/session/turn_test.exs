@@ -243,6 +243,48 @@ defmodule Yach.Session.TurnTest do
     assert result.metadata["status"] == "interrupted"
   end
 
+  test "unexpected model crashes do not expose credentials or report successful telemetry" do
+    Mimic.stub(Sycophant, :generate_text, fn _model, messages, _opts ->
+      if List.last(messages).content == "exit" do
+        exit({:provider_failure, "authorization Bearer test-sensitive-marker"})
+      else
+        raise "authorization Bearer test-sensitive-marker"
+      end
+    end)
+
+    handler = "provider-failure-#{Ecto.UUID.generate()}"
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:yach, :model_request, :stop],
+        &__MODULE__.telemetry_event/4,
+        self()
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+    id = start_session()
+
+    for prompt <- ["raise", "exit"] do
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = Session.prompt(id, prompt)
+
+          assert_receive %Yach.Event{
+                           type: :error,
+                           data: %{error: %Yach.Error.Provider.RequestFailed{} = error}
+                         },
+                         1_000
+
+          refute Exception.message(error) =~ "test-sensitive-marker"
+          assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :error}}, 1_000
+        end)
+
+      refute log =~ "test-sensitive-marker"
+      refute_receive {:telemetry, [:yach, :model_request, :stop], %{session_id: ^id}, _}, 50
+    end
+  end
+
   test "a provider error ends the turn without preventing a later prompt" do
     Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
       if List.last(messages).content == "fail" do

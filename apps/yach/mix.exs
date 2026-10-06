@@ -24,6 +24,7 @@ defmodule Yach.MixProject do
   defp deps do
     [
       {:sycophant, "~> 0.5"},
+      {:quiver, "~> 0.4"},
       {:gen_state_machine, "~> 3.0"},
       {:splode, "~> 0.3"},
       {:ecto_sql, "~> 3.13"},

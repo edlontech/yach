@@ -165,8 +165,8 @@ defmodule Yach.Session.Server do
      [{:next_event, :internal, {:turn_finished, :error}}]}
   end
 
-  def generating(:info, {:DOWN, ref, :process, _pid, reason}, %{request_ref: ref} = data) do
-    generating(:info, {ref, {:error, Yach.Error.to_error({:crashed, reason})}}, data)
+  def generating(:info, {:DOWN, ref, :process, _pid, _reason}, %{request_ref: ref} = data) do
+    generating(:info, {ref, {:error, request_failed()}}, data)
   end
 
   def generating({:call, from}, {:prompt, _}, data), do: busy(from, data)
@@ -270,11 +270,21 @@ defmodule Yach.Session.Server do
     task =
       Task.Supervisor.async_nolink(data.tasks, fn ->
         :telemetry.span([:yach, :model_request], metadata, fn ->
-          {Yach.Provider.request(model, system_prompt, history, server), metadata}
+          {safe_request(model, system_prompt, history, server), metadata}
         end)
       end)
 
     %{data | request_ref: task.ref, request_pid: task.pid}
+  end
+
+  defp safe_request(model, system_prompt, history, server) do
+    Yach.Provider.request(model, system_prompt, history, server)
+  catch
+    _, _ -> raise request_failed()
+  end
+
+  defp request_failed do
+    %Yach.Error.Provider.RequestFailed{cause: %RuntimeError{message: "model request crashed"}}
   end
 
   defp start_tools(data, calls) do

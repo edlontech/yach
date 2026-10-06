@@ -16,7 +16,8 @@ defmodule Yach.Tools.Read do
         },
         "required" => ["path"]
       },
-      function: nil
+      function: nil,
+      strict: false
     }
   end
 
