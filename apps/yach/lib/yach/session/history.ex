@@ -1,0 +1,45 @@
+defmodule Yach.Session.History do
+  @moduledoc "Loads a session's parent chain and identifies tool calls without results."
+  import Ecto.Query
+
+  alias Yach.Repo
+  alias Yach.Store.Message
+
+  @spec load(String.t() | nil) :: [Message.t()]
+  def load(nil), do: []
+
+  def load(head_id) do
+    chain =
+      from m in Message,
+        where: m.id == ^head_id,
+        select: %{id: m.id, parent_id: m.parent_id, depth: 0}
+
+    recursion =
+      from m in Message,
+        join: c in "chain",
+        on: m.id == c.parent_id,
+        select: %{id: m.id, parent_id: m.parent_id, depth: fragment("? + 1", c.depth)}
+
+    from(m in Message, join: c in "chain", on: m.id == c.id, order_by: [desc: c.depth])
+    |> recursive_ctes(true)
+    |> with_cte("chain", as: ^union_all(chain, ^recursion))
+    |> Repo.all()
+  end
+
+  @spec orphaned_tool_calls([Message.t()]) :: [Sycophant.ToolCall.t()]
+  def orphaned_tool_calls(rows) do
+    {open, orphans} =
+      Enum.reduce(rows, {[], []}, fn
+        %{message: %{role: :assistant, tool_calls: calls}}, {open, orphans} ->
+          {calls || [], orphans ++ open}
+
+        %{message: %{role: :tool_result, tool_call_id: id}}, {open, orphans} ->
+          {Enum.reject(open, &(&1.id == id)), orphans}
+
+        _row, state ->
+          state
+      end)
+
+    orphans ++ open
+  end
+end
