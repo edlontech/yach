@@ -1,5 +1,6 @@
 defmodule Yach.Session do
   @moduledoc "Client-facing operations on a supervised session."
+  alias Yach.Error.Invalid.SessionBusy
   alias Yach.Error.Invalid.SessionNotFound
   alias Yach.Session.PubSub
   alias Yach.Session.Registry
@@ -9,6 +10,12 @@ defmodule Yach.Session do
 
   @spec unsubscribe(String.t()) :: :ok
   def unsubscribe(id), do: PubSub.unsubscribe(id)
+
+  @spec prompt(String.t(), String.t()) :: :ok | {:error, SessionBusy.t() | SessionNotFound.t()}
+  def prompt(id, text), do: call(id, {:prompt, text})
+
+  @spec cancel(String.t()) :: :ok | {:error, SessionNotFound.t()}
+  def cancel(id), do: call(id, :cancel)
 
   @spec history(String.t()) :: [Yach.Store.Message.t()] | {:error, SessionNotFound.t()}
   def history(id), do: call(id, :history)

@@ -18,6 +18,7 @@ defmodule Yach.Session.Server do
       :system_prompt,
       :tasks,
       :request_ref,
+      :request_pid,
       :turn_id,
       :turn_started_at,
       :started_at,
@@ -79,7 +80,169 @@ defmodule Yach.Session.Server do
   end
 
   def idle(:enter, _old_state, data), do: {:keep_state, data}
+
+  def idle({:call, from}, {:prompt, text}, data) do
+    turn_id = Ecto.UUID.generate()
+    data = %{data | turn_id: turn_id, turn_started_at: System.monotonic_time()}
+    data = persist(data, Sycophant.Message.user(text), false)
+    broadcast(data, :turn_started, %{turn_id: turn_id})
+    broadcast(data, :message, %{message: List.last(data.history)})
+
+    :telemetry.execute(
+      [:yach, :turn, :start],
+      %{system_time: System.system_time()},
+      %{session_id: data.session.id, turn_id: turn_id}
+    )
+
+    {:next_state, :generating, request_model(data), [{:reply, from, :ok}]}
+  end
+
+  def idle({:call, from}, :cancel, data), do: {:keep_state, data, [{:reply, from, :ok}]}
+
+  def idle(:internal, {:turn_finished, outcome}, data) do
+    broadcast(data, :turn_finished, %{turn_id: data.turn_id, outcome: outcome})
+
+    :telemetry.execute(
+      [:yach, :turn, :stop],
+      %{duration: System.monotonic_time() - data.turn_started_at},
+      %{session_id: data.session.id, turn_id: data.turn_id, outcome: outcome}
+    )
+
+    {:keep_state,
+     %{
+       data
+       | turn_id: nil,
+         turn_started_at: nil,
+         request_ref: nil,
+         request_pid: nil,
+         pending: %{}
+     }}
+  end
+
   def idle(event, content, data), do: handle_common(:idle, event, content, data)
+
+  def generating(:enter, _old_state, data), do: {:keep_state, data}
+
+  def generating(:info, {:chunk, %Sycophant.StreamChunk{type: :text_delta, data: text}}, data) do
+    broadcast(data, :text_delta, %{text: text})
+    {:keep_state, data}
+  end
+
+  def generating(
+        :info,
+        {:chunk, %Sycophant.StreamChunk{type: :reasoning_delta, data: text}},
+        data
+      ) do
+    broadcast(data, :reasoning_delta, %{text: text})
+    {:keep_state, data}
+  end
+
+  def generating(:info, {:chunk, %Sycophant.StreamChunk{}}, data), do: {:keep_state, data}
+
+  def generating(
+        :info,
+        {ref, {:ok, %Sycophant.Message{} = assistant}},
+        %{request_ref: ref} = data
+      ) do
+    Process.demonitor(ref, [:flush])
+    data = persist(%{data | request_ref: nil, request_pid: nil}, assistant)
+
+    case assistant.tool_calls || [] do
+      [] ->
+        {:next_state, :idle, data, [{:next_event, :internal, {:turn_finished, :completed}}]}
+
+      calls ->
+        {data, actions} = start_tools(data, calls)
+        {:next_state, :running_tools, data, actions}
+    end
+  end
+
+  def generating(:info, {ref, {:error, error}}, %{request_ref: ref} = data) do
+    Process.demonitor(ref, [:flush])
+    broadcast(data, :error, %{error: error})
+
+    {:next_state, :idle, %{data | request_ref: nil, request_pid: nil},
+     [{:next_event, :internal, {:turn_finished, :error}}]}
+  end
+
+  def generating(:info, {:DOWN, ref, :process, _pid, reason}, %{request_ref: ref} = data) do
+    generating(:info, {ref, {:error, Yach.Error.to_error({:crashed, reason})}}, data)
+  end
+
+  def generating({:call, from}, {:prompt, _}, data), do: busy(from, data)
+
+  def generating({:call, from}, :cancel, data) do
+    Task.Supervisor.terminate_child(data.tasks, data.request_pid)
+    Process.demonitor(data.request_ref, [:flush])
+    data = %{data | request_ref: nil, request_pid: nil}
+
+    {:next_state, :idle, data,
+     [{:reply, from, :ok}, {:next_event, :internal, {:turn_finished, :cancelled}}]}
+  end
+
+  def generating(event, content, data), do: handle_common(:generating, event, content, data)
+
+  def running_tools(:enter, _old_state, data), do: {:keep_state, data}
+
+  def running_tools(:info, {ref, result}, %{pending: pending} = data)
+      when is_map_key(pending, ref) do
+    Process.demonitor(ref, [:flush])
+    finish_tool(data, ref, result)
+  end
+
+  def running_tools(:info, {:DOWN, ref, :process, _pid, reason}, %{pending: pending} = data)
+      when is_map_key(pending, ref) do
+    {call, _} = Map.fetch!(pending, ref)
+    finish_tool(data, ref, {:error, %Yach.Error.Tool.Crashed{name: call.name, reason: reason}})
+  end
+
+  def running_tools({:timeout, call_id}, :tool_timeout, data) do
+    case Enum.find(data.pending, fn {_, {call, _}} -> call.id == call_id end) do
+      {ref, {call, pid}} ->
+        Task.Supervisor.terminate_child(data.tasks, pid)
+        Process.demonitor(ref, [:flush])
+
+        finish_tool(
+          data,
+          ref,
+          {:error, %Yach.Error.Tool.Timeout{name: call.name, timeout: data.tool_timeout}}
+        )
+
+      nil ->
+        {:keep_state, data}
+    end
+  end
+
+  def running_tools({:call, from}, {:prompt, _}, data), do: busy(from, data)
+
+  def running_tools({:call, from}, :cancel, data) do
+    {data, actions} =
+      Enum.reduce(data.pending, {data, []}, fn {ref, {call, pid}}, {acc, actions} ->
+        Task.Supervisor.terminate_child(acc.tasks, pid)
+        Process.demonitor(ref, [:flush])
+        result = Sycophant.Message.tool_result(call, "interrupted")
+        message = %{result | metadata: Map.put(result.metadata, "status", "interrupted")}
+        acc = persist(acc, message, false)
+
+        broadcast(acc, :tool_call_finished, %{
+          tool_call: call,
+          result: {:error, %Yach.Error.Tool.Interrupted{name: call.name}}
+        })
+
+        broadcast(acc, :message, %{message: List.last(acc.history)})
+        {acc, [{{:timeout, call.id}, :cancel} | actions]}
+      end)
+
+    {:next_state, :idle, %{data | pending: %{}},
+     [{:reply, from, :ok}, {:next_event, :internal, {:turn_finished, :cancelled}} | actions]}
+  end
+
+  def running_tools(event, content, data), do: handle_common(:running_tools, event, content, data)
+
+  defp busy(from, data) do
+    {:keep_state, data,
+     [{:reply, from, {:error, %Yach.Error.Invalid.SessionBusy{session_id: data.session.id}}}]}
+  end
 
   defp handle_common(state, {:call, from}, :status, data) do
     {:keep_state, data, [{:reply, from, state}]}
@@ -95,7 +258,93 @@ defmodule Yach.Session.Server do
     {:keep_state, data, [{:reply, from, {:error, :unsupported}}]}
   end
 
-  defp persist(data, message) do
+  defp handle_common(_state, _event, _content, data), do: {:keep_state, data}
+
+  defp request_model(data) do
+    server = self()
+    history = Enum.map(data.history, & &1.message)
+    model = data.model
+    system_prompt = data.system_prompt
+    metadata = %{session_id: data.session.id, model: model}
+
+    task =
+      Task.Supervisor.async_nolink(data.tasks, fn ->
+        :telemetry.span([:yach, :model_request], metadata, fn ->
+          {Yach.Provider.request(model, system_prompt, history, server), metadata}
+        end)
+      end)
+
+    %{data | request_ref: task.ref, request_pid: task.pid}
+  end
+
+  defp start_tools(data, calls) do
+    context = %{session_id: data.session.id, cwd: data.cwd}
+
+    pending =
+      Map.new(calls, fn call ->
+        task = Task.Supervisor.async_nolink(data.tasks, fn -> run_tool(call, context) end)
+        broadcast(data, :tool_call_started, %{tool_call: call})
+        {task.ref, {call, task.pid}}
+      end)
+
+    actions =
+      for {_ref, {call, _pid}} <- pending,
+          do: {{:timeout, call.id}, data.tool_timeout, :tool_timeout}
+
+    {%{data | pending: pending}, actions}
+  end
+
+  defp run_tool(call, context) do
+    metadata = %{session_id: context.session_id, tool_call_id: call.id, tool_name: call.name}
+
+    :telemetry.span([:yach, :tool_call], metadata, fn ->
+      result =
+        case Yach.Tool.Registry.lookup(call.name) do
+          {:ok, module} ->
+            module.call(call.arguments, Map.put(context, :tool_call_id, call.id))
+
+          :error ->
+            {:error, %Yach.Error.Tool.UnknownTool{name: call.name}}
+        end
+
+      {normalize(call, result), metadata}
+    end)
+  end
+
+  defp finish_tool(data, ref, result) do
+    {{call, _pid}, pending} = Map.pop(data.pending, ref)
+    result = normalize(call, result)
+    data = persist(data, tool_result_message(call, result), false)
+    broadcast(data, :tool_call_finished, %{tool_call: call, result: result})
+    broadcast(data, :message, %{message: List.last(data.history)})
+    data = %{data | pending: pending}
+    actions = [{{:timeout, call.id}, :cancel}]
+
+    if pending == %{} do
+      {:next_state, :generating, request_model(data), actions}
+    else
+      {:keep_state, data, actions}
+    end
+  end
+
+  defp normalize(_call, {:ok, _} = result), do: result
+  defp normalize(_call, {:error, error}) when is_exception(error), do: {:error, error}
+
+  defp normalize(call, {:error, reason}),
+    do: {:error, %Yach.Error.Tool.Failed{name: call.name, reason: reason}}
+
+  defp tool_result_message(call, result) do
+    {content, status} =
+      case result do
+        {:ok, text} -> {text, "ok"}
+        {:error, error} -> {Exception.message(error), "error"}
+      end
+
+    message = Sycophant.Message.tool_result(call, content)
+    %{message | metadata: Map.put(message.metadata, "status", status)}
+  end
+
+  defp persist(data, message, publish? \\ true) do
     {:ok, row} =
       Store.insert_message(%{
         session_id: data.session.id,
@@ -103,7 +352,7 @@ defmodule Yach.Session.Server do
         message: message
       })
 
-    broadcast(data, :message, %{message: row})
+    if publish?, do: broadcast(data, :message, %{message: row})
     %{data | history: data.history ++ [row]}
   end
 
