@@ -1,0 +1,180 @@
+defmodule Yach.SessionsTest do
+  use Yach.DataCase
+
+  alias Yach.Error.Invalid.MessageNotFound
+  alias Yach.Error.Invalid.SessionNotFound
+  alias Yach.Session
+  alias Yach.Sessions
+  alias Yach.Store
+
+  setup do
+    {:ok, ids} = Agent.start(fn -> [] end)
+
+    on_exit(fn ->
+      for id <- Agent.get(ids, & &1), do: Sessions.stop(id)
+      Agent.stop(ids)
+    end)
+
+    {:ok,
+     track: fn id ->
+       Agent.update(ids, &[id | &1])
+       id
+     end}
+  end
+
+  test "start, stop, resume and list independent sessions", %{track: track} do
+    {:ok, id} = Sessions.start(model: "fake:m")
+    track.(id)
+    {:ok, other} = Sessions.start(model: "fake:m")
+    track.(other)
+    assert id != other
+    assert Session.status(id) == :idle
+    assert Session.history(id) == []
+    assert Session.history(other) == []
+    assert Enum.any?(Sessions.list(), &(&1.id == id))
+
+    assert :ok = Sessions.stop(id)
+    assert {:error, %SessionNotFound{}} = Session.status(id)
+    assert {:ok, ^id} = Sessions.resume(id)
+    assert Session.status(id) == :idle
+    assert {:error, %SessionNotFound{}} = Sessions.resume("missing")
+  end
+
+  test "repairs orphan tool calls when resuming", %{track: track} do
+    id = Ecto.UUID.generate()
+
+    {:ok, _} =
+      Store.insert_session(%{id: id, root_session_id: id, model: "fake:m", cwd: File.cwd!()})
+
+    c1 = %Sycophant.ToolCall{id: "c1", name: "read", arguments: %{}}
+    c2 = %Sycophant.ToolCall{id: "c2", name: "bash", arguments: %{}}
+    {:ok, user} = Store.insert_message(%{session_id: id, message: Sycophant.Message.user("hi")})
+    assistant = %{Sycophant.Message.assistant("working") | tool_calls: [c1, c2]}
+    {:ok, step} = Store.insert_message(%{session_id: id, parent_id: user.id, message: assistant})
+
+    {:ok, _} =
+      Store.insert_message(%{
+        session_id: id,
+        parent_id: step.id,
+        message: Sycophant.Message.tool_result(c1, "ok")
+      })
+
+    handler_id = "session-test-#{id}"
+
+    :ok =
+      :telemetry.attach(
+        handler_id,
+        [:yach, :session, :start],
+        &__MODULE__.telemetry_message/4,
+        self()
+      )
+
+    on_exit(fn -> :telemetry.detach(handler_id) end)
+
+    assert {:ok, ^id} = Sessions.resume(id)
+    track.(id)
+    assert [_user, _assistant, _result, repaired] = Session.history(id)
+    assert repaired.message.role == :tool_result
+    assert repaired.message.tool_call_id == "c2"
+    assert repaired.message.content == "interrupted"
+    assert repaired.message.metadata["status"] == "interrupted"
+    assert_receive {:started, %{session_id: ^id, recovered: true, repaired_orphans: 1}}
+  end
+
+  test "forks from an ancestor and rejects another root", %{track: track} do
+    {:ok, id} = Sessions.start(model: "fake:m")
+    track.(id)
+    {:ok, user} = Store.insert_message(%{session_id: id, message: Sycophant.Message.user("u1")})
+
+    {:ok, assistant} =
+      Store.insert_message(%{
+        session_id: id,
+        parent_id: user.id,
+        message: Sycophant.Message.assistant("a1")
+      })
+
+    {:ok, _} =
+      Store.insert_message(%{
+        session_id: id,
+        parent_id: assistant.id,
+        message: Sycophant.Message.user("u2")
+      })
+
+    assert {:ok, fork} = Sessions.fork(id, assistant.id)
+    track.(fork)
+    assert Enum.map(Session.history(fork), & &1.id) == [user.id, assistant.id]
+    assert {:error, %MessageNotFound{}} = Sessions.fork(id, "missing")
+    assert {:error, %SessionNotFound{}} = Sessions.fork("missing", assistant.id)
+
+    {:ok, other} = Sessions.start(model: "fake:m")
+    track.(other)
+
+    {:ok, alien} =
+      Store.insert_message(%{session_id: other, message: Sycophant.Message.user("alien")})
+
+    assert {:error, %MessageNotFound{}} = Sessions.fork(id, alien.id)
+  end
+
+  test "stopping a session emits session stop telemetry", %{track: track} do
+    {:ok, id} = Sessions.start(model: "fake:m")
+    track.(id)
+    handler_id = "session-stop-#{id}"
+
+    :ok =
+      :telemetry.attach(
+        handler_id,
+        [:yach, :session, :stop],
+        &__MODULE__.telemetry_message/4,
+        self()
+      )
+
+    on_exit(fn -> :telemetry.detach(handler_id) end)
+    assert :ok = Sessions.stop(id)
+    assert_receive {[:yach, :session, :stop], %{session_id: ^id}}
+  end
+
+  test "restarts the server while preserving subscriptions", %{track: track} do
+    {:ok, id} = Sessions.start(model: "fake:m")
+    track.(id)
+    :ok = Session.subscribe(id)
+    on_exit(fn -> Session.unsubscribe(id) end)
+    assert :ok = Sessions.stop(id)
+
+    {:ok, _} =
+      Store.insert_message(%{session_id: id, message: Sycophant.Message.user("before crash")})
+
+    assert {:ok, ^id} = Sessions.resume(id)
+    before_crash = Session.history(id)
+    old = Yach.Session.Registry.whereis({:server, id})
+    Process.exit(old, :kill)
+
+    assert_eventually(fn ->
+      case Yach.Session.Registry.whereis({:server, id}) do
+        pid when is_pid(pid) and pid != old -> Process.alive?(pid)
+        _ -> false
+      end
+    end)
+
+    assert Session.status(id) == :idle
+    assert Session.history(id) == before_crash
+    assert Enum.any?(Registry.lookup(Yach.Session.PubSub, id), fn {pid, _} -> pid == self() end)
+  end
+
+  def telemetry_message(event, _measurements, metadata, owner) do
+    if event == [:yach, :session, :start], do: send(owner, {:started, metadata})
+    if event == [:yach, :session, :stop], do: send(owner, {event, metadata})
+  end
+
+  defp assert_eventually(fun, left \\ 20)
+  defp assert_eventually(fun, 0), do: assert(fun.())
+
+  defp assert_eventually(fun, left) do
+    if fun.(),
+      do: :ok,
+      else:
+        (
+          Process.sleep(50)
+          assert_eventually(fun, left - 1)
+        )
+  end
+end

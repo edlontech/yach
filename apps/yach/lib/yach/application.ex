@@ -13,7 +13,13 @@ defmodule Yach.Application do
       end)
 
     Supervisor.start_link(
-      [Yach.Repo, {Yach.Tool.Registry, tools: [Yach.Tools.Read, Yach.Tools.Bash]}],
+      [
+        Yach.Repo,
+        {Yach.Tool.Registry, tools: [Yach.Tools.Read, Yach.Tools.Bash]},
+        Yach.Session.Registry,
+        Yach.Session.PubSub,
+        Yach.Sessions
+      ],
       strategy: :one_for_one,
       name: Yach.Supervisor
     )

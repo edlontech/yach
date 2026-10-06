@@ -1,0 +1,25 @@
+defmodule Yach.Session do
+  @moduledoc "Client-facing operations on a supervised session."
+  alias Yach.Error.Invalid.SessionNotFound
+  alias Yach.Session.PubSub
+  alias Yach.Session.Registry
+
+  @spec subscribe(String.t()) :: :ok
+  def subscribe(id), do: PubSub.subscribe(id)
+
+  @spec unsubscribe(String.t()) :: :ok
+  def unsubscribe(id), do: PubSub.unsubscribe(id)
+
+  @spec history(String.t()) :: [Yach.Store.Message.t()] | {:error, SessionNotFound.t()}
+  def history(id), do: call(id, :history)
+
+  @spec status(String.t()) :: atom() | {:error, SessionNotFound.t()}
+  def status(id), do: call(id, :status)
+
+  defp call(id, request) do
+    case Registry.whereis({:server, id}) do
+      nil -> {:error, %SessionNotFound{session_id: id}}
+      pid -> GenStateMachine.call(pid, request)
+    end
+  end
+end
