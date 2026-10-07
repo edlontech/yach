@@ -100,7 +100,9 @@ defmodule Yach.Sessions do
   defp start_child(session, opts) do
     case DynamicSupervisor.start_child(
            __MODULE__,
-           {Yach.Session.Supervisor, session: session, opts: [tool_timeout: opts[:tool_timeout]]}
+           {Yach.Session.Supervisor,
+            session: session,
+            opts: [tool_timeout: opts[:tool_timeout], command_timeout: opts[:command_timeout]]}
          ) do
       {:ok, _pid} -> {:ok, session.id}
       {:error, {:already_started, _pid}} -> {:ok, session.id}

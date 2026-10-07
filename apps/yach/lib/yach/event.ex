@@ -20,6 +20,11 @@ defmodule Yach.Event do
   `:prompt_queued` has `%{prompt_id: String.t(), text: String.t()}`.
   `:prompt_dequeued` has `%{prompt_id: String.t(), reason: :started | :removed}`.
   `:model_changed` has `%{model: String.t()}` after `Yach.Session.set_model/2`.
+
+  `:command_finished` has `%{name: String.t(), result: :ok | {:error, Exception.t()}}`
+  once a command started by `Yach.Session.command/3` ends, times out or crashes.
+  `:ui_notify` has `%{text: String.t()}` and `:ui_status` has
+  `%{text: String.t() | nil}`; both come from `Yach.UI` calls made by a command.
   """
 
   defstruct [:session_id, :type, :data]
@@ -38,5 +43,8 @@ defmodule Yach.Event do
           | :prompt_queued
           | :prompt_dequeued
           | :model_changed
+          | :command_finished
+          | :ui_notify
+          | :ui_status
   @type t :: %__MODULE__{session_id: String.t(), type: type(), data: map()}
 end

@@ -1,5 +1,6 @@
 defmodule Yach.Session do
   @moduledoc "Client-facing operations on a supervised session."
+  alias Yach.Error.Command.UnknownCommand
   alias Yach.Error.Invalid.SessionBusy
   alias Yach.Error.Invalid.SessionNotFound
   alias Yach.Session.PubSub
@@ -20,6 +21,18 @@ defmodule Yach.Session do
   @spec prompt(String.t(), String.t()) ::
           :ok | {:queued, String.t()} | {:error, SessionBusy.t() | SessionNotFound.t()}
   def prompt(id, text), do: call(id, {:prompt, text})
+
+  @doc """
+  Runs the slash command registered as `name` with the raw `args` string.
+
+  Returns as soon as the command is accepted; it runs in its own supervised
+  process under the session's command timeout, in any session state. Its
+  outcome arrives as a `:command_finished` event, and anything it shows the
+  user arrives as `:ui_notify` or `:ui_status` events.
+  """
+  @spec command(String.t(), String.t(), String.t()) ::
+          :ok | {:error, UnknownCommand.t() | SessionNotFound.t()}
+  def command(id, name, args), do: call(id, {:command, name, args})
 
   @doc "Removes a queued prompt before it starts. Unknown ids are ignored."
   @spec dequeue(String.t(), String.t()) :: :ok | {:error, SessionNotFound.t()}

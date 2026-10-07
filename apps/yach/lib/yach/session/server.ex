@@ -24,7 +24,9 @@ defmodule Yach.Session.Server do
       :turn_started_at,
       :started_at,
       tool_timeout: 120_000,
+      command_timeout: 60_000,
       pending: %{},
+      commands: %{},
       queue: :queue.new()
     ]
   end
@@ -51,6 +53,7 @@ defmodule Yach.Session.Server do
       system_prompt: session.system_prompt,
       tasks: Registry.whereis({:tasks, session.id}),
       tool_timeout: Keyword.get(Keyword.get(opts, :opts, []), :tool_timeout) || 120_000,
+      command_timeout: Keyword.get(Keyword.get(opts, :opts, []), :command_timeout) || 60_000,
       started_at: System.monotonic_time()
     }
 
@@ -319,6 +322,58 @@ defmodule Yach.Session.Server do
     end
   end
 
+  defp handle_common(_state, {:call, from}, {:command, name, args}, data) do
+    case Yach.Command.Registry.lookup(name) do
+      {:ok, entry} ->
+        context = %{session_id: data.session.id, cwd: data.cwd, model: data.model}
+
+        task =
+          Task.Supervisor.async_nolink(data.tasks, fn -> run_command(entry, args, context) end)
+
+        commands = Map.put(data.commands, task.ref, {name, task.pid})
+
+        {:keep_state, %{data | commands: commands},
+         [
+           {:reply, from, :ok},
+           {{:timeout, {:command, task.ref}}, data.command_timeout, :command_timeout}
+         ]}
+
+      :error ->
+        {:keep_state, data,
+         [{:reply, from, {:error, %Yach.Error.Command.UnknownCommand{name: name}}}]}
+    end
+  end
+
+  defp handle_common(_state, :info, {ref, result}, %{commands: commands} = data)
+       when is_map_key(commands, ref) do
+    Process.demonitor(ref, [:flush])
+    finish_command(data, ref, result)
+  end
+
+  defp handle_common(_state, :info, {:DOWN, ref, :process, _pid, reason}, %{commands: c} = data)
+       when is_map_key(c, ref) do
+    {name, _pid} = Map.fetch!(c, ref)
+    finish_command(data, ref, {:error, %Yach.Error.Command.Crashed{name: name, reason: reason}})
+  end
+
+  defp handle_common(_state, {:timeout, {:command, ref}}, :command_timeout, data) do
+    {name, pid} = Map.fetch!(data.commands, ref)
+    Task.Supervisor.terminate_child(data.tasks, pid)
+    Process.demonitor(ref, [:flush])
+    timeout = %Yach.Error.Command.Timeout{name: name, timeout: data.command_timeout}
+    finish_command(data, ref, {:error, timeout})
+  end
+
+  defp handle_common(_state, :cast, {:ui, :notify, text}, data) do
+    broadcast(data, :ui_notify, %{text: text})
+    :keep_state_and_data
+  end
+
+  defp handle_common(_state, :cast, {:ui, :status, text}, data) do
+    broadcast(data, :ui_status, %{text: text})
+    :keep_state_and_data
+  end
+
   defp handle_common(_state, :info, _message, data), do: {:keep_state, data}
 
   defp handle_common(_state, {:call, from}, _request, data) do
@@ -389,6 +444,29 @@ defmodule Yach.Session.Server do
       {normalize(call, result), metadata}
     end)
   end
+
+  defp run_command(entry, args, context) do
+    metadata = %{session_id: context.session_id, command_name: entry.name}
+
+    :telemetry.span([:yach, :command], metadata, fn ->
+      {normalize_command(entry.name, Yach.Command.Entry.call(entry, args, context)), metadata}
+    end)
+  end
+
+  defp finish_command(data, ref, result) do
+    {{name, _pid}, commands} = Map.pop(data.commands, ref)
+    broadcast(data, :command_finished, %{name: name, result: result})
+    {:keep_state, %{data | commands: commands}, [{{:timeout, {:command, ref}}, :cancel}]}
+  end
+
+  defp normalize_command(_name, :ok), do: :ok
+  defp normalize_command(_name, {:error, error} = result) when is_exception(error), do: result
+
+  defp normalize_command(name, {:error, reason}),
+    do: {:error, %Yach.Error.Command.Failed{name: name, reason: reason}}
+
+  defp normalize_command(name, other),
+    do: {:error, %Yach.Error.Command.Failed{name: name, reason: {:bad_return, other}}}
 
   defp finish_tool(data, ref, result) do
     {{call, _pid}, pending} = Map.pop(data.pending, ref)
