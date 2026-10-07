@@ -40,7 +40,15 @@ defmodule Yach.Tool.RegistryTest do
     send(owner, :stop)
     assert_receive {:DOWN, ^ref, :process, ^owner, _}
 
-    assert :error = Registry.lookup("read", :test_registry)
+    assert eventually(fn -> Registry.lookup("read", :test_registry) == :error end)
+  end
+
+  defp eventually(check, attempts \\ 50) do
+    cond do
+      check.() -> true
+      attempts == 0 -> false
+      true -> Process.sleep(10) && eventually(check, attempts - 1)
+    end
   end
 
   test "dispatches through the entry MFA, not the module" do
