@@ -1,10 +1,11 @@
 defmodule Yach.Error do
-  @moduledoc "Categorized errors for session, tool, and provider failures."
+  @moduledoc "Categorized errors for session, tool, command, and provider failures."
 
   use Splode,
     error_classes: [
       invalid: Yach.Error.Invalid,
       tool: Yach.Error.Tool,
+      command: Yach.Error.Command,
       provider: Yach.Error.Provider,
       unknown: Yach.Error.Unknown
     ],

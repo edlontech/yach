@@ -17,6 +17,7 @@ defmodule Yach.Application do
         Yach.Repo,
         Yach.Tool.Registry,
         Yach.Tools,
+        Yach.Command.Registry,
         Yach.Session.Registry,
         Yach.Session.PubSub,
         Yach.Sessions

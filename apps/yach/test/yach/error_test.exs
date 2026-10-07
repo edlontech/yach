@@ -29,6 +29,10 @@ defmodule Yach.ErrorTest do
       %Error.Tool.Crashed{name: "bash", reason: "killed"},
       %Error.Tool.Timeout{name: "bash", timeout: 123},
       %Error.Tool.Interrupted{name: "bash"},
+      %Error.Command.UnknownCommand{name: "nope"},
+      %Error.Command.Failed{name: "tools", reason: "bad"},
+      %Error.Command.Crashed{name: "tools", reason: "killed"},
+      %Error.Command.Timeout{name: "tools", timeout: 50},
       %Error.Provider.RequestFailed{cause: "provider"},
       %Error.Unknown.Unknown{error: "unknown"}
     ]
@@ -42,5 +46,10 @@ defmodule Yach.ErrorTest do
         assert Exception.message(error) =~ to_string(value)
       end
     end
+  end
+
+  test "unknown command errors read like the TUI notice" do
+    assert Exception.message(%Error.Command.UnknownCommand{name: "foo"}) == "unknown command /foo"
+    assert %Error.Command{class: :command} = Error.to_class(%Error.Command.Failed{name: "x"})
   end
 end
