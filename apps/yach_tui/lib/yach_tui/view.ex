@@ -1,0 +1,123 @@
+defmodule YachTui.View do
+  @moduledoc """
+  Turns a `YachTui.Model` into the full frame: transcript, queued prompts,
+  status line and input box, with the picker as a popup on top.
+
+  Pure: it reads the model and returns `{widget, rect}` pairs without I/O.
+  """
+
+  alias ExRatatui.Layout
+  alias ExRatatui.Layout.Rect
+  alias ExRatatui.Style
+  alias ExRatatui.Text.Line
+  alias ExRatatui.Text.Span
+  alias ExRatatui.Widgets.Block
+  alias ExRatatui.Widgets.List
+  alias ExRatatui.Widgets.Paragraph
+  alias ExRatatui.Widgets.Popup
+  alias ExRatatui.Widgets.Textarea
+  alias ExRatatui.Widgets.WidgetList
+  alias YachTui.Model
+  alias YachTui.Transcript
+
+  @dim %Style{modifiers: [:dim]}
+  @selected %Style{modifiers: [:reversed]}
+  @spinner ~w(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
+
+  @spec render(Model.t(), ExRatatui.Frame.t()) :: [{ExRatatui.widget(), Rect.t()}]
+  def render(model, frame) do
+    area = %Rect{x: 0, y: 0, width: frame.width, height: frame.height}
+
+    if frame.width < 20 or frame.height < 6 do
+      [{%Paragraph{text: "terminal too small", wrap: true}, area}]
+    else
+      rows = Model.rows(model)
+
+      [transcript, queue, status, input] =
+        Layout.split(area, :vertical, [
+          {:fill, 1},
+          {:length, rows.queue},
+          {:length, 1},
+          {:length, rows.input}
+        ])
+
+      [
+        {transcript(model), transcript},
+        {status_line(model), status},
+        {%Textarea{
+           state: model.textarea,
+           wrap_mode: :word_or_glyph,
+           block: %Block{borders: [:all]}
+         }, input}
+      ] ++ queue_rows(model, queue) ++ picker(model, area)
+    end
+  end
+
+  defp transcript(%Model{transcript: t, focus: focus}) do
+    %WidgetList{
+      items: Transcript.items(t),
+      selected: t.selected,
+      scroll_offset: t.scroll,
+      highlight_style: if(focus == :transcript, do: @selected, else: %Style{})
+    }
+  end
+
+  defp status_line(model) do
+    busy? = model.status != :idle
+
+    spans =
+      [
+        Span.new(model.model_name || ""),
+        Span.new("  "),
+        Span.new(status_text(model), style: if(busy?, do: %Style{fg: :yellow}, else: @dim)),
+        busy? && Span.new("  #{model.elapsed}s"),
+        Span.new("  " <> String.slice(model.session_id, 0, 8), style: @dim),
+        model.notice && Span.new("  " <> model.notice, style: %Style{fg: :cyan})
+      ]
+      |> Enum.filter(& &1)
+
+    %Paragraph{text: [Line.new(spans)]}
+  end
+
+  defp status_text(%Model{status: :idle}), do: "idle"
+
+  defp status_text(model) do
+    glyph = Enum.at(@spinner, rem(model.elapsed, length(@spinner)))
+    label = if model.status == :running_tools, do: "running tools", else: "generating"
+    glyph <> " " <> label
+  end
+
+  defp queue_rows(model, area) do
+    model.queue
+    |> Enum.take(area.height)
+    |> Enum.with_index()
+    |> Enum.map(fn {item, index} ->
+      style =
+        if model.focus == :queue and index == model.queue_selected, do: @selected, else: @dim
+
+      first_line = item.text |> String.split("\n", parts: 2) |> hd()
+
+      {%Paragraph{text: "queued: " <> first_line, style: style},
+       %Rect{x: area.x, y: area.y + index, width: area.width, height: 1}}
+    end)
+  end
+
+  defp picker(%Model{picker: nil}, _area), do: []
+
+  defp picker(%Model{picker: picker}, area) do
+    content =
+      case picker.items do
+        [] ->
+          %Paragraph{text: if(picker.kind == :sessions, do: "no sessions", else: "no messages")}
+
+        items ->
+          %List{
+            items: Enum.map(items, &elem(&1, 0)),
+            selected: picker.selected,
+            highlight_style: @selected
+          }
+      end
+
+    [{%Popup{content: content, block: %Block{title: picker.title, borders: [:all]}}, area}]
+  end
+end

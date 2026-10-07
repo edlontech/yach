@@ -1,0 +1,92 @@
+defmodule YachTui.ViewTest do
+  use ExUnit.Case, async: true
+
+  alias ExRatatui.Frame
+  alias Sycophant.Message
+  alias YachTui.Model
+  alias YachTui.View
+
+  setup do
+    {m, _} =
+      Model.new("abcdef1234567", textarea: ExRatatui.textarea_new(), width: 100, height: 30)
+
+    attach = %{
+      info: %{id: "abcdef1234567", root_session_id: "r", model: "fake:model", cwd: "/tmp"},
+      status: :idle,
+      history: [
+        %Yach.Store.Message{id: "u1", message: Message.user("question here")},
+        %Yach.Store.Message{
+          id: "a1",
+          message: %Message{role: :assistant, content: "answer **here**"}
+        }
+      ],
+      queue: []
+    }
+
+    {m, _} = Model.effect_result(m, :attach, attach)
+    %{m: m}
+  end
+
+  test "renders transcript, status line and input", %{m: m} do
+    screen = draw(m)
+    assert screen =~ "> question here"
+    assert screen =~ "answer"
+    assert screen =~ "fake:model"
+    assert screen =~ "idle"
+    assert screen =~ "abcdef12"
+    refute screen =~ "abcdef123"
+  end
+
+  test "status line shows activity, elapsed time and notices", %{m: m} do
+    screen = draw(%{m | status: :running_tools, elapsed: 7, notice: "queue full"})
+    assert screen =~ "running tools"
+    assert screen =~ "7s"
+    assert screen =~ "queue full"
+    refute draw(m) =~ "0s"
+  end
+
+  test "shows at most three queued prompts above the input", %{m: m} do
+    two = queue(m, 2)
+    assert two |> draw() |> count("queued:") == 2
+    assert two |> draw() =~ "queued: prompt 1"
+    assert m |> queue(4) |> draw() |> count("queued:") == 3
+  end
+
+  test "renders an open picker over the transcript", %{m: m} do
+    sessions = [
+      %{
+        id: "zzzzzzzz99",
+        root_session_id: "r",
+        model: "other:m",
+        updated_at: ~U[2026-10-06 10:00:00Z]
+      }
+    ]
+
+    screen = m |> Model.open_picker(:sessions, sessions) |> draw()
+    assert screen =~ "resume session"
+    assert screen =~ "zzzzzzzz  other:m"
+
+    assert m |> Model.open_picker(:sessions, []) |> draw() =~ "no sessions"
+    assert m |> Model.open_picker(:messages, []) |> draw() =~ "no messages"
+  end
+
+  test "asks for a bigger terminal below 20x6", %{m: m} do
+    assert draw(m, 19, 5) =~ "terminal too small"
+    refute draw(m, 19, 5) =~ "question"
+  end
+
+  defp queue(m, n) do
+    Enum.reduce(1..n, m, fn i, m ->
+      {m, []} = Model.effect_result(m, {:prompt, "prompt #{i}"}, {:queued, "q#{i}"})
+      m
+    end)
+  end
+
+  defp draw(m, width \\ 100, height \\ 30) do
+    terminal = ExRatatui.init_test_terminal(width, height)
+    :ok = ExRatatui.draw(terminal, View.render(m, %Frame{width: width, height: height}))
+    ExRatatui.get_buffer_content(terminal)
+  end
+
+  defp count(screen, text), do: length(String.split(screen, text)) - 1
+end
