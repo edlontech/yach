@@ -1,0 +1,104 @@
+defmodule YachTui.App do
+  @moduledoc """
+  The terminal client process: a thin `ExRatatui.App` adapter around
+  `YachTui.Model` and `YachTui.View`.
+
+  It routes terminal input and session events into the Model, runs the
+  effects the Model returns against `Yach.Session` and `Yach.Sessions`, and
+  feeds each outcome back with `YachTui.Model.effect_result/3`. These are the
+  only side effects in the client besides headless measurement.
+
+  Options: `session_id` (required), plus `test_mode` and `name`, which pass
+  through to the ex_ratatui runtime.
+  """
+  use ExRatatui.App
+
+  alias ExRatatui.Event
+  alias Yach.Session
+  alias Yach.Sessions
+  alias YachTui.Model
+  alias YachTui.View
+
+  @impl true
+  def mount(opts) do
+    {width, height} = Keyword.get(opts, :test_mode) || terminal_size()
+
+    {model, effects} =
+      Model.new(Keyword.fetch!(opts, :session_id),
+        textarea: ExRatatui.textarea_new(),
+        width: width,
+        height: height
+      )
+
+    {:ok, run(model, effects)}
+  end
+
+  @impl true
+  def render(model, frame), do: View.render(model, frame)
+
+  @impl true
+  def handle_event(%Event.Key{} = key, model) do
+    {reply, model, effects} = Model.handle_key(model, key)
+    {reply, run(model, effects)}
+  end
+
+  def handle_event(%Event.Paste{content: content}, %Model{focus: :input} = model) do
+    ExRatatui.textarea_insert_str(model.textarea, content)
+    {:noreply, Model.resize(model, model.width, model.height)}
+  end
+
+  def handle_event(%Event.Resize{width: width, height: height}, model),
+    do: {:noreply, Model.resize(model, width, height)}
+
+  def handle_event(_event, model), do: {:noreply, model}
+
+  @impl true
+  def handle_info(%Yach.Event{} = event, model) do
+    quiet? = Process.info(self(), :message_queue_len) == {:message_queue_len, 0}
+    {model, effects} = Model.apply_event(model, event, quiet?)
+    {:noreply, run(model, effects)}
+  end
+
+  def handle_info(:tick, model), do: {:noreply, Model.tick(model)}
+  def handle_info(_message, model), do: {:noreply, model}
+
+  @impl true
+  def terminate(_reason, _model), do: :ok
+
+  defp run(model, []), do: model
+
+  defp run(model, [effect | rest]) do
+    {model, more} = Model.effect_result(model, effect, execute(effect, model))
+    run(model, more ++ rest)
+  end
+
+  defp execute(:attach, %Model{session_id: id}) do
+    Session.unsubscribe(id)
+    :ok = Session.subscribe(id)
+
+    with %{} = info <- Session.info(id),
+         status when is_atom(status) <- Session.status(id),
+         history when is_list(history) <- Session.history(id),
+         queue when is_list(queue) <- Session.queue(id) do
+      %{info: info, status: status, history: history, queue: queue}
+    end
+  end
+
+  defp execute({:prompt, text}, model), do: Session.prompt(model.session_id, text)
+  defp execute(:cancel, model), do: Session.cancel(model.session_id)
+  defp execute({:dequeue, prompt_id}, model), do: Session.dequeue(model.session_id, prompt_id)
+  defp execute({:open_picker, :sessions}, _model), do: Sessions.list()
+  defp execute({:start, opts}, _model), do: Sessions.start(opts)
+  defp execute({:resume, id}, _model), do: Sessions.resume(id)
+  defp execute({:fork, row_id}, model), do: Sessions.fork(model.session_id, row_id)
+  defp execute({:switch, _id}, model), do: Session.unsubscribe(model.session_id)
+  defp execute({:timer, :start}, _model), do: :timer.send_interval(1_000, :tick)
+  defp execute({:timer, :stop}, model), do: :timer.cancel(model.timer)
+
+  defp terminal_size do
+    case ExRatatui.terminal_size() do
+      {:error, _reason} -> {80, 24}
+      size -> size
+    end
+  end
+end
