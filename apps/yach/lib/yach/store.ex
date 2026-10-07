@@ -4,7 +4,9 @@ defmodule Yach.Store do
 
   alias Yach.Repo
   alias Yach.Store.Message
+  alias Yach.Store.PluginInstall
   alias Yach.Store.Session
+  alias Yach.Store.TrustedProject
 
   @spec insert_session(map()) :: {:ok, Session.t()} | {:error, Ecto.Changeset.t()}
   def insert_session(attrs), do: %Session{} |> Session.changeset(attrs) |> Repo.insert()
@@ -49,5 +51,52 @@ defmodule Yach.Store do
       nil -> :error
       message -> {:ok, message}
     end
+  end
+
+  @spec trusted?(String.t()) :: boolean()
+  def trusted?(root), do: Repo.exists?(from t in TrustedProject, where: t.root == ^root)
+
+  @spec trust(String.t()) :: :ok | {:error, Ecto.Changeset.t()}
+  def trust(root) do
+    %TrustedProject{root: root, trusted_at: DateTime.utc_now()}
+    |> Repo.insert(on_conflict: :nothing)
+    |> case do
+      {:ok, _} -> :ok
+      {:error, _} = error -> error
+    end
+  end
+
+  @spec untrust(String.t()) :: :ok
+  def untrust(root) do
+    Repo.delete_all(from t in TrustedProject, where: t.root == ^root)
+    :ok
+  end
+
+  @spec upsert_plugin_install(map()) :: {:ok, PluginInstall.t()} | {:error, Ecto.Changeset.t()}
+  def upsert_plugin_install(attrs) do
+    %PluginInstall{}
+    |> PluginInstall.changeset(attrs)
+    |> Repo.insert(
+      on_conflict: {:replace_all_except, [:scope_key, :plugin_id]},
+      conflict_target: [:scope_key, :plugin_id]
+    )
+  end
+
+  @spec list_plugin_installs([String.t()]) :: [PluginInstall.t()]
+  def list_plugin_installs(scope_keys) do
+    Repo.all(
+      from i in PluginInstall,
+        where: i.scope_key in ^scope_keys,
+        order_by: [i.scope_key, i.plugin_id]
+    )
+  end
+
+  @spec delete_plugin_install(String.t(), String.t()) :: :ok
+  def delete_plugin_install(scope_key, plugin_id) do
+    Repo.delete_all(
+      from i in PluginInstall, where: i.scope_key == ^scope_key and i.plugin_id == ^plugin_id
+    )
+
+    :ok
   end
 end

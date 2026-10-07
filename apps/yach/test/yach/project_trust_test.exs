@@ -1,0 +1,58 @@
+defmodule Yach.ProjectTrustTest do
+  use Yach.DataCase
+
+  @moduletag :tmp_dir
+
+  alias Yach.ProjectTrust
+  alias Yach.Store
+
+  test "a directory is untrusted until granted and untrusted again after revoke", %{tmp_dir: tmp} do
+    refute ProjectTrust.trusted?(tmp)
+    assert :ok = ProjectTrust.grant(tmp)
+    assert :ok = ProjectTrust.grant(tmp)
+    assert ProjectTrust.trusted?(tmp)
+    assert :ok = ProjectTrust.revoke(tmp)
+    refute ProjectTrust.trusted?(tmp)
+  end
+
+  test "trust and scope keys follow the canonical root through a symlink", %{tmp_dir: tmp} do
+    link = Path.join(tmp, "link")
+    File.ln_s!(tmp, link)
+    assert :ok = ProjectTrust.grant(link)
+    assert ProjectTrust.trusted?(tmp)
+    assert ProjectTrust.scope_key(link) == ProjectTrust.scope_key(tmp)
+    assert ProjectTrust.scope_key(tmp) == "project:" <> Path.expand(tmp)
+  end
+
+  test "a file is not a project root", %{tmp_dir: tmp} do
+    file = Path.join(tmp, "f")
+    File.write!(file, "")
+    assert ProjectTrust.canonical_root(file) == {:error, :not_a_directory}
+    assert {:error, :not_a_directory} = ProjectTrust.grant(file)
+    refute ProjectTrust.trusted?(file)
+  end
+
+  test "plugin installs upsert on scope and id and list by scope" do
+    attrs = %{
+      scope_key: "global",
+      plugin_id: "p",
+      source: %{"dep" => "{:p, \"~> 1.0\"}"},
+      artifact_digest: "a",
+      manifest: %{"tools" => []},
+      sdk_version: "0.1.0",
+      wire_version: 1,
+      yach_version: "0.1.0"
+    }
+
+    assert {:ok, _} = Store.upsert_plugin_install(attrs)
+    assert {:ok, _} = Store.upsert_plugin_install(%{attrs | artifact_digest: "b"})
+    assert {:ok, _} = Store.upsert_plugin_install(%{attrs | scope_key: "project:/x"})
+
+    assert [%{artifact_digest: "b", manifest: %{"tools" => []}}] =
+             Store.list_plugin_installs(["global"])
+
+    assert :ok = Store.delete_plugin_install("global", "p")
+    assert [] = Store.list_plugin_installs(["global"])
+    assert [_] = Store.list_plugin_installs(["global", "project:/x"])
+  end
+end
