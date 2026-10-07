@@ -8,6 +8,7 @@ defmodule Yach.Error do
       command: Yach.Error.Command,
       provider: Yach.Error.Provider,
       plugin: Yach.Error.Plugin,
+      hook: Yach.Error.Hook,
       unknown: Yach.Error.Unknown
     ],
     unknown_error: Yach.Error.Unknown.Unknown
