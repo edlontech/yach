@@ -9,14 +9,19 @@ defmodule Yach.Tool.Entry do
   into a plugin node.
   """
 
-  @type t :: %__MODULE__{spec: Sycophant.Tool.t(), dispatch: {module(), atom(), [term()]}}
+  @type t :: %__MODULE__{
+          spec: Yach.Tool.specification(),
+          dispatch: {module(), atom(), [term()]}
+        }
 
   @enforce_keys [:spec, :dispatch]
   defstruct [:spec, :dispatch]
 
   @doc "Builds the entry for a module implementing `Yach.Tool`."
   @spec from_module(module()) :: t()
-  def from_module(module), do: %__MODULE__{spec: module.spec(), dispatch: {module, :call, []}}
+  def from_module(module) do
+    %__MODULE__{spec: Yach.Tool.normalize_spec!(module.spec()), dispatch: {module, :call, []}}
+  end
 
   @doc "Runs the tool by applying its dispatch MFA to the arguments and context."
   @spec call(t(), map(), Yach.Tool.context()) :: {:ok, String.t()} | {:error, term()}

@@ -32,7 +32,11 @@ defmodule Yach.Provider do
   end
 
   @spec tool_specs() :: [Sycophant.Tool.t()]
-  def tool_specs, do: Yach.Tool.Registry.list() |> Enum.map(& &1.spec)
+  def tool_specs, do: Yach.Tool.Registry.list() |> Enum.map(&to_sycophant(&1.spec))
+
+  @doc "Converts a plain `Yach.Tool.specification/0` into the provider's tool struct."
+  @spec to_sycophant(Yach.Tool.specification()) :: Sycophant.Tool.t()
+  def to_sycophant(spec), do: struct(Sycophant.Tool, spec)
 
   defp maybe_system(nil), do: []
   defp maybe_system(prompt), do: [Sycophant.Message.system(prompt)]

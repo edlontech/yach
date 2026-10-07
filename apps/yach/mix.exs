@@ -23,6 +23,7 @@ defmodule Yach.MixProject do
 
   defp deps do
     [
+      {:yach_sdk, in_umbrella: true},
       {:sycophant, "~> 0.5"},
       {:quiver, "~> 0.4"},
       {:mdex, "~> 0.14"},

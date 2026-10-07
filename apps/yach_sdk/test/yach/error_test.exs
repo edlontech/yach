@@ -12,8 +12,8 @@ defmodule Yach.ErrorTest do
     assert %Error.Tool{class: :tool} = Error.to_class(timeout)
   end
 
-  test "preserves the provider's error message" do
-    cause = %Sycophant.Error.Provider.Timeout{}
+  test "preserves an exception cause's message" do
+    cause = %RuntimeError{message: "upstream timeout"}
 
     assert Exception.message(%Error.Provider.RequestFailed{cause: cause}) ==
              Exception.message(cause)
