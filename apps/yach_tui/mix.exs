@@ -20,7 +20,7 @@ defmodule YachTui.MixProject do
   defp deps do
     [
       {:yach, in_umbrella: true},
-      {:ex_ratatui, "~> 0.13"}
+      {:ex_ratatui, "~> 0.17"}
     ]
   end
 end

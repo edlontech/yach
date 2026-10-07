@@ -1,0 +1,345 @@
+defmodule YachTui.Transcript do
+  @moduledoc """
+  The on-screen conversation: entries derived from persisted history and live
+  session events, each with a measured row height.
+
+  The open entry is the trailing `:assistant` or `:reasoning` entry without a
+  `row_id`; streamed deltas extend it until the persisted row replaces it.
+  An entry is re-measured only when its text, `expanded?` or the width
+  changes. `follow?` keeps the view pinned to the bottom until the user
+  selects upward.
+  """
+
+  alias ExRatatui.Style
+  alias ExRatatui.Widgets.Markdown
+  alias ExRatatui.Widgets.Paragraph
+  alias YachTui.Measure
+  alias YachTui.Transcript.Entry
+
+  defstruct entries: [], selected: nil, scroll: 0, follow?: true, width: 0, viewport: 0
+
+  @type t :: %__MODULE__{
+          entries: [Entry.t()],
+          selected: non_neg_integer() | nil,
+          scroll: non_neg_integer(),
+          follow?: boolean(),
+          width: non_neg_integer(),
+          viewport: non_neg_integer()
+        }
+
+  @result_lines 200
+  @dim %Style{modifiers: [:dim]}
+
+  @spec from_history([Yach.Store.Message.t()], non_neg_integer(), non_neg_integer()) :: t()
+  def from_history(rows, width, viewport) do
+    entries =
+      rows
+      |> Enum.reduce([], &history_entry/2)
+      |> Enum.reverse()
+      |> Enum.map(fn
+        %Entry{kind: :tool, status: :pending} = e -> %{e | status: :interrupted}
+        e -> e
+      end)
+      |> Enum.map(&measure(&1, width))
+
+    follow(%__MODULE__{entries: entries, width: width, viewport: viewport})
+  end
+
+  @doc """
+  Appends streamed text to the open entry of `kind`, opening one if needed.
+
+  When `quiet?` is false (more messages are waiting) the entry is only marked
+  dirty; `measure_dirty/1` measures it on the next quiet transition.
+  """
+  @spec append_delta(t(), :assistant | :reasoning, String.t(), boolean()) :: t()
+  def append_delta(t, kind, text, quiet?) do
+    t = ensure_open(t, kind)
+    {last, rest} = List.pop_at(t.entries, -1)
+    t = %{t | entries: rest ++ [%{last | text: last.text <> text, dirty?: true}]}
+    if quiet?, do: measure_dirty(t), else: follow(t)
+  end
+
+  @doc "Measures every dirty entry."
+  @spec measure_dirty(t()) :: t()
+  def measure_dirty(t) do
+    entries =
+      Enum.map(t.entries, fn
+        %Entry{dirty?: true} = e -> measure(e, t.width)
+        e -> e
+      end)
+
+    follow(%{t | entries: entries})
+  end
+
+  @doc """
+  Applies a persisted row: user rows append an entry, assistant rows replace
+  the open streamed entry. Rows already shown and tool results are ignored.
+  """
+  @spec replace_open(t(), Yach.Store.Message.t()) :: t()
+  def replace_open(t, %{id: id, message: message}) do
+    cond do
+      Enum.any?(t.entries, &(&1.row_id == id)) -> t
+      message.role == :user -> append(t, new(:user, message.content || "", row_id: id))
+      message.role == :assistant -> replace_assistant(t, id, message.content || "")
+      true -> t
+    end
+  end
+
+  @doc "Appends a pending tool entry for a started call."
+  @spec tool_started(t(), Sycophant.ToolCall.t()) :: t()
+  def tool_started(t, call),
+    do: append(t, %{tool_entry(call) | started_at: System.monotonic_time(:millisecond)})
+
+  @doc "Records a finished call's result, status and duration."
+  @spec tool_finished(t(), Sycophant.ToolCall.t(), {:ok, String.t()} | {:error, Exception.t()}) ::
+          t()
+  def tool_finished(t, call, result) do
+    {status, text} =
+      case result do
+        {:ok, text} -> {:ok, text}
+        {:error, %Yach.Error.Tool.Interrupted{} = e} -> {:interrupted, Exception.message(e)}
+        {:error, e} -> {:error, Exception.message(e)}
+      end
+
+    update(t, &match?(%Entry{kind: :tool, tool_call: %{id: id}} when id == call.id, &1), fn e ->
+      duration = e.started_at && System.monotonic_time(:millisecond) - e.started_at
+      %{e | status: status, result: text, duration_ms: duration}
+    end)
+  end
+
+  @doc "Ends a turn: measures pending entries and drops collapsed reasoning."
+  @spec finalize_turn(t()) :: t()
+  def finalize_turn(t) do
+    selected_id = t.selected && Enum.at(t.entries, t.selected).id
+    entries = Enum.reject(t.entries, &match?(%Entry{kind: :reasoning, expanded?: false}, &1))
+
+    t =
+      case Enum.find_index(entries, &(&1.id == selected_id)) do
+        nil -> %{t | entries: entries, selected: nil, follow?: true}
+        index -> %{t | entries: entries, selected: index}
+      end
+
+    t |> measure_dirty() |> scroll_into_view()
+  end
+
+  @doc "Appends a system notice."
+  @spec notice(t(), String.t()) :: t()
+  def notice(t, text), do: append(t, new(:notice, text))
+
+  @doc "Expands or collapses the selected entry."
+  @spec toggle_selected(t()) :: t()
+  def toggle_selected(%__MODULE__{selected: nil} = t), do: t
+
+  def toggle_selected(t) do
+    entry = Enum.at(t.entries, t.selected)
+    entry = measure(%{entry | expanded?: not entry.expanded?}, t.width)
+    scroll_into_view(%{t | entries: List.replace_at(t.entries, t.selected, entry)})
+  end
+
+  @doc """
+  Moves the selection. Moving up stops following the bottom; moving down past
+  the last entry clears the selection and resumes following.
+  """
+  @spec select(t(), :up | :down | :page_up | :page_down) :: t()
+  def select(%__MODULE__{entries: []} = t, _direction), do: t
+
+  def select(t, :up), do: move_to(t, (t.selected || length(t.entries)) - 1)
+  def select(%__MODULE__{selected: nil} = t, down) when down in [:down, :page_down], do: t
+  def select(t, :down), do: move_to(t, t.selected + 1)
+
+  def select(t, :page_up) do
+    from = t.selected || length(t.entries)
+    move_to(t, from - page_steps(Enum.reverse(Enum.take(t.entries, from)), t.viewport))
+  end
+
+  def select(t, :page_down),
+    do: move_to(t, t.selected + page_steps(Enum.drop(t.entries, t.selected + 1), t.viewport))
+
+  defp move_to(t, index) do
+    if index >= length(t.entries),
+      do: follow(%{t | selected: nil, follow?: true}),
+      else: scroll_into_view(%{t | selected: max(index, 0), follow?: false})
+  end
+
+  defp page_steps(entries, viewport) do
+    entries
+    |> Enum.scan(0, &(&1.height + &2))
+    |> Enum.take_while(&(&1 <= viewport))
+    |> length()
+    |> max(1)
+  end
+
+  defp scroll_into_view(%__MODULE__{selected: nil} = t), do: follow(t)
+
+  defp scroll_into_view(t) do
+    top = t.entries |> Enum.take(t.selected) |> Enum.map(& &1.height) |> Enum.sum()
+    bottom = top + Enum.at(t.entries, t.selected).height
+
+    cond do
+      top < t.scroll -> %{t | scroll: top}
+      bottom > t.scroll + t.viewport -> %{t | scroll: min(top, bottom - t.viewport)}
+      true -> t
+    end
+  end
+
+  @doc "Applies a new pane size, re-measuring every entry when the width changed."
+  @spec resize(t(), non_neg_integer(), non_neg_integer()) :: t()
+  def resize(t, width, viewport) do
+    entries =
+      if width == t.width, do: t.entries, else: Enum.map(t.entries, &measure(&1, width))
+
+    scroll_into_view(%{t | entries: entries, width: width, viewport: viewport})
+  end
+
+  @doc "Widgets with their heights, ready for a `WidgetList`."
+  @spec items(t()) :: [{ExRatatui.widget(), pos_integer()}]
+  def items(t), do: Enum.map(t.entries, &{widget_for(&1, t.width), &1.height})
+
+  @doc "Persisted user and assistant messages as `{label, row_id}`, oldest first."
+  @spec fork_candidates(t()) :: [{String.t(), String.t()}]
+  def fork_candidates(t) do
+    for %Entry{kind: kind, row_id: id, text: text} <- t.entries,
+        kind in [:user, :assistant] and id != nil,
+        do: {"#{kind}  #{text |> first_line() |> String.slice(0, 60)}", id}
+  end
+
+  defp update(t, match?, fun) do
+    entries =
+      Enum.map(t.entries, fn e -> if match?.(e), do: measure(fun.(e), t.width), else: e end)
+
+    follow(%{t | entries: entries})
+  end
+
+  defp replace_assistant(t, id, text) do
+    case List.last(t.entries) do
+      %Entry{kind: :assistant, row_id: nil} = open ->
+        rest = Enum.drop(t.entries, -1)
+
+        if text == "",
+          do: follow(%{t | entries: rest}),
+          else:
+            follow(%{t | entries: rest ++ [measure(%{open | text: text, row_id: id}, t.width)]})
+
+      _ when text == "" ->
+        t
+
+      _ ->
+        append(t, new(:assistant, text, row_id: id))
+    end
+  end
+
+  defp ensure_open(t, kind) do
+    case List.last(t.entries) do
+      %Entry{kind: ^kind, row_id: nil} -> t
+      _ -> %{t | entries: t.entries ++ [new(kind, "")]}
+    end
+  end
+
+  defp append(t, entry), do: follow(%{t | entries: t.entries ++ [measure(entry, t.width)]})
+
+  defp history_entry(%{id: id, message: %{role: :user, content: text}}, acc),
+    do: [new(:user, text || "", row_id: id) | acc]
+
+  defp history_entry(%{id: id, message: %{role: :assistant} = message}, acc) do
+    acc =
+      case message.content do
+        text when text in [nil, ""] -> acc
+        text -> [new(:assistant, text, row_id: id) | acc]
+      end
+
+    Enum.reduce(message.tool_calls || [], acc, &[tool_entry(&1) | &2])
+  end
+
+  defp history_entry(%{message: %{role: :tool_result} = message}, acc) do
+    Enum.map(acc, fn
+      %Entry{kind: :tool, tool_call: %{id: id}} = e when id == message.tool_call_id ->
+        %{e | result: message.content, status: status(message.metadata["status"])}
+
+      e ->
+        e
+    end)
+  end
+
+  defp history_entry(_row, acc), do: acc
+
+  defp status("ok"), do: :ok
+  defp status("error"), do: :error
+  defp status(_), do: :interrupted
+
+  defp new(kind, text, fields \\ []),
+    do: struct!(Entry, [id: System.unique_integer([:positive]), kind: kind, text: text] ++ fields)
+
+  defp tool_entry(call), do: new(:tool, "", id: call.id, tool_call: call, status: :pending)
+
+  defp measure(entry, width) when width > 0,
+    do: %{entry | height: Measure.height(widget_for(entry, width), width), dirty?: false}
+
+  defp measure(entry, _width), do: %{entry | dirty?: false}
+
+  defp follow(%__MODULE__{follow?: false} = t), do: t
+
+  defp follow(t), do: %{t | scroll: max(total_height(t) - t.viewport, 0)}
+
+  defp total_height(t), do: t.entries |> Enum.map(& &1.height) |> Enum.sum()
+
+  defp widget_for(%Entry{kind: :user, text: text}, _width),
+    do: %Paragraph{text: "> " <> text, wrap: true}
+
+  defp widget_for(%Entry{kind: :assistant, text: text}, _width), do: %Markdown{content: text}
+
+  defp widget_for(%Entry{kind: :reasoning, expanded?: false, text: text}, width),
+    do: %Paragraph{text: truncate("▸ thinking: " <> last_line(text), width), style: @dim}
+
+  defp widget_for(%Entry{kind: :reasoning, text: text}, _width),
+    do: %Paragraph{text: "▾ thinking\n" <> text, style: @dim, wrap: true}
+
+  defp widget_for(%Entry{kind: :tool, expanded?: false} = e, width),
+    do: %Paragraph{text: truncate("▸ " <> tool_header(e), width)}
+
+  defp widget_for(%Entry{kind: :tool} = e, _width) do
+    args = Enum.map(e.tool_call.arguments, fn {k, v} -> "#{k}: #{format_arg(v)}" end)
+    body = Enum.join(["▾ " <> tool_header(e) | args] ++ result_lines(e.result), "\n")
+    %Paragraph{text: body, wrap: true}
+  end
+
+  defp widget_for(%Entry{kind: :notice, text: text}, _width),
+    do: %Paragraph{text: text, style: @dim, wrap: true}
+
+  defp tool_header(%Entry{tool_call: call} = e),
+    do: "#{call.name} #{summary(call.arguments)}  #{tool_status(e)}"
+
+  defp summary(%{"path" => path}) when is_binary(path), do: path
+  defp summary(%{"command" => command}) when is_binary(command), do: first_line(command)
+  defp summary(arguments), do: inspect(arguments)
+
+  defp tool_status(%Entry{status: :pending}), do: "running…"
+  defp tool_status(%Entry{status: :interrupted}), do: "interrupted"
+  defp tool_status(%Entry{status: :ok, duration_ms: ms}), do: "✓" <> duration(ms)
+  defp tool_status(%Entry{status: :error, duration_ms: ms}), do: "✗" <> duration(ms)
+
+  defp duration(nil), do: ""
+  defp duration(ms), do: " #{ms}ms"
+
+  defp format_arg(value) when is_binary(value), do: value
+  defp format_arg(value), do: inspect(value)
+
+  defp result_lines(nil), do: []
+
+  defp result_lines(result) do
+    lines = String.split(result, "\n")
+    extra = length(lines) - @result_lines
+
+    if extra > 0,
+      do: Enum.take(lines, @result_lines) ++ ["… #{extra} more lines"],
+      else: lines
+  end
+
+  defp first_line(text), do: text |> String.split("\n", parts: 2) |> hd()
+  defp last_line(text), do: text |> String.trim_trailing() |> String.split("\n") |> List.last()
+
+  defp truncate(text, width) do
+    if String.length(text) > width,
+      do: String.slice(text, 0, max(width - 1, 0)) <> "…",
+      else: text
+  end
+end

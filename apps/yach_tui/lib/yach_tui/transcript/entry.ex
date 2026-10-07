@@ -1,0 +1,39 @@
+defmodule YachTui.Transcript.Entry do
+  @moduledoc """
+  One transcript block: a user or assistant message, a reasoning block, a tool
+  call with its result, or a notice.
+
+  `height` memoizes the measured row count; `dirty?` marks text that changed
+  without being re-measured yet.
+  """
+
+  defstruct id: nil,
+            row_id: nil,
+            kind: nil,
+            text: "",
+            tool_call: nil,
+            result: nil,
+            status: nil,
+            started_at: nil,
+            duration_ms: nil,
+            expanded?: false,
+            height: 1,
+            dirty?: false
+
+  @type kind :: :user | :assistant | :reasoning | :tool | :notice
+  @type status :: :pending | :ok | :error | :interrupted | nil
+  @type t :: %__MODULE__{
+          id: integer() | String.t() | nil,
+          row_id: String.t() | nil,
+          kind: kind(),
+          text: String.t(),
+          tool_call: Sycophant.ToolCall.t() | nil,
+          result: String.t() | nil,
+          status: status(),
+          started_at: integer() | nil,
+          duration_ms: non_neg_integer() | nil,
+          expanded?: boolean(),
+          height: pos_integer(),
+          dirty?: boolean()
+        }
+end
