@@ -62,6 +62,26 @@ defmodule Yach.Session do
   def use_skill(id, %Yach.Skill{body: body} = skill) when is_binary(body),
     do: call(id, {:use_skill, skill})
 
+  @doc """
+  Registers the calling process as a client that can answer UI requests.
+
+  Requests go to the oldest attached client. The server monitors the caller
+  and closes its open requests when it exits.
+  """
+  @spec attach_client(String.t()) :: {:ok, String.t()} | {:error, SessionNotFound.t()}
+  def attach_client(id), do: call(id, {:attach_client})
+
+  @spec detach_client(String.t()) :: :ok | {:error, SessionNotFound.t()}
+  def detach_client(id), do: call(id, {:detach_client})
+
+  @doc """
+  Answers a `:ui_request` addressed to the calling client. `result` is
+  `{:ok, boolean}` for confirm or `{:error, :cancelled}`.
+  """
+  @spec ui_reply(String.t(), reference(), {:ok, boolean()} | {:error, :cancelled}) ::
+          :ok | {:error, :unknown_request | SessionNotFound.t()}
+  def ui_reply(id, request_id, result), do: call(id, {:ui_reply, request_id, result})
+
   @spec cancel(String.t()) :: :ok | {:error, SessionNotFound.t()}
   def cancel(id), do: call(id, :cancel)
 

@@ -28,6 +28,9 @@ defmodule Yach.Session.Server do
       pending: %{},
       commands: %{},
       skills: [],
+      clients: [],
+      requests: %{},
+      widgets: %{},
       queue: :queue.new()
     ]
   end
@@ -336,7 +339,7 @@ defmodule Yach.Session.Server do
   defp handle_common(_state, {:call, from}, {:command, name, args}, data) do
     case Yach.Command.Registry.lookup(name) do
       {:ok, entry} ->
-        context = %{session_id: data.session.id, cwd: data.cwd, model: data.model}
+        context = %{session_id: data.session.id, cwd: data.cwd, model: data.model, server: self()}
 
         task =
           Task.Supervisor.async_nolink(data.tasks, fn -> run_command(entry, args, context) end)
@@ -375,14 +378,115 @@ defmodule Yach.Session.Server do
     finish_command(data, ref, {:error, timeout})
   end
 
-  defp handle_common(_state, :cast, {:ui, :notify, text}, data) do
+  defp handle_common(_state, {:call, from}, {:ui, :notify, text}, data) do
     broadcast(data, :ui_notify, %{text: text})
-    :keep_state_and_data
+    {:keep_state, data, [{:reply, from, :ok}]}
   end
 
-  defp handle_common(_state, :cast, {:ui, :status, text}, data) do
+  defp handle_common(_state, {:call, from}, {:ui, :status, text}, data) do
     broadcast(data, :ui_status, %{text: text})
-    :keep_state_and_data
+    {:keep_state, data, [{:reply, from, :ok}]}
+  end
+
+  defp handle_common(_state, {:call, from}, {:ui, :widget, source, key, lines}, data)
+       when is_binary(key) and (is_nil(lines) or is_list(lines)) do
+    widgets =
+      if lines,
+        do: Map.put(data.widgets, {source, key}, lines),
+        else: Map.delete(data.widgets, {source, key})
+
+    broadcast(data, :ui_widget, %{source: source, key: key, lines: lines})
+    {:keep_state, %{data | widgets: widgets}, [{:reply, from, :ok}]}
+  end
+
+  defp handle_common(_state, {:call, from}, {:ui, :confirm, source, prompt, timeout}, data)
+       when is_binary(prompt) and is_integer(timeout) and timeout >= 0 do
+    case data.clients do
+      [] ->
+        ui_telemetry(data, :stop, source, :no_client)
+        {:keep_state, data, [{:reply, from, {:error, :no_client}}]}
+
+      [client | _] ->
+        {caller, _tag} = from
+        request_id = make_ref()
+
+        request = %{
+          from: from,
+          client_pid: client.pid,
+          caller_ref: Process.monitor(caller),
+          source: source
+        }
+
+        ui_telemetry(data, :start, source, nil)
+
+        broadcast(data, :ui_request, %{
+          request_id: request_id,
+          client_id: client.id,
+          kind: :confirm,
+          prompt: prompt,
+          source: source
+        })
+
+        {:keep_state, %{data | requests: Map.put(data.requests, request_id, request)},
+         [{{:timeout, {:ui, request_id}}, timeout, :ui_timeout}]}
+    end
+  end
+
+  defp handle_common(_state, {:call, from}, {:ui_reply, request_id, result}, data) do
+    {caller, _tag} = from
+
+    case data.requests do
+      %{^request_id => %{client_pid: ^caller}} ->
+        {:keep_state, close_request(data, request_id, normalize_reply(result)),
+         [{:reply, from, :ok}, {{:timeout, {:ui, request_id}}, :cancel}]}
+
+      _ ->
+        {:keep_state, data, [{:reply, from, {:error, :unknown_request}}]}
+    end
+  end
+
+  defp handle_common(_state, {:timeout, {:ui, request_id}}, :ui_timeout, data) do
+    {:keep_state, close_request(data, request_id, {:error, :timeout})}
+  end
+
+  defp handle_common(_state, {:call, from}, {:attach_client}, data) do
+    {pid, _tag} = from
+    client = %{pid: pid, ref: Process.monitor(pid), id: Ecto.UUID.generate()}
+    {:keep_state, %{data | clients: data.clients ++ [client]}, [{:reply, from, {:ok, client.id}}]}
+  end
+
+  defp handle_common(_state, {:call, from}, {:detach_client}, data) do
+    {pid, _tag} = from
+    {:keep_state, drop_client(data, pid, {:error, :cancelled}), [{:reply, from, :ok}]}
+  end
+
+  defp handle_common(_state, :cast, {:clear_source, source}, data) do
+    data =
+      Enum.reduce(data.widgets, data, fn
+        {{^source, key}, _lines}, acc ->
+          broadcast(acc, :ui_widget, %{source: source, key: key, lines: nil})
+          %{acc | widgets: Map.delete(acc.widgets, {source, key})}
+
+        _other, acc ->
+          acc
+      end)
+
+    stale = for {id, %{source: ^source}} <- data.requests, do: id
+    {:keep_state, Enum.reduce(stale, data, &close_request(&2, &1, {:error, :cancelled}))}
+  end
+
+  defp handle_common(_state, :info, {:DOWN, ref, :process, pid, _reason}, data) do
+    cond do
+      Enum.any?(data.clients, &(&1.ref == ref)) ->
+        {:keep_state, drop_client(data, pid, {:error, :client_lost})}
+
+      request = Enum.find(data.requests, fn {_id, r} -> r.caller_ref == ref end) ->
+        {id, _} = request
+        {:keep_state, close_request(data, id, nil)}
+
+      true ->
+        {:keep_state, data}
+    end
   end
 
   defp handle_common(_state, :info, _message, data), do: {:keep_state, data}
@@ -426,7 +530,7 @@ defmodule Yach.Session.Server do
   end
 
   defp start_tools(data, calls) do
-    context = %{session_id: data.session.id, cwd: data.cwd}
+    context = %{session_id: data.session.id, cwd: data.cwd, server: self()}
 
     pending =
       Map.new(calls, fn call ->
@@ -528,6 +632,43 @@ defmodule Yach.Session.Server do
 
     message = Sycophant.Message.tool_result(call, content)
     %{message | metadata: Map.put(message.metadata, "status", status)}
+  end
+
+  defp close_request(data, request_id, reply) do
+    case Map.pop(data.requests, request_id) do
+      {nil, _} ->
+        data
+
+      {request, requests} ->
+        Process.demonitor(request.caller_ref, [:flush])
+        if reply, do: GenStateMachine.reply(request.from, reply)
+        ui_telemetry(data, :stop, request.source, outcome(reply))
+        broadcast(data, :ui_request_closed, %{request_id: request_id})
+        %{data | requests: requests}
+    end
+  end
+
+  defp drop_client(data, pid, reply) do
+    {gone, clients} = Enum.split_with(data.clients, &(&1.pid == pid))
+    for client <- gone, do: Process.demonitor(client.ref, [:flush])
+    stale = for {id, %{client_pid: ^pid}} <- data.requests, do: id
+    Enum.reduce(stale, %{data | clients: clients}, &close_request(&2, &1, reply))
+  end
+
+  defp normalize_reply({:ok, approved}) when is_boolean(approved), do: {:ok, approved}
+  defp normalize_reply(_other), do: {:error, :cancelled}
+
+  defp outcome({:ok, true}), do: :ok
+  defp outcome({:ok, false}), do: :declined
+  defp outcome({:error, reason}), do: reason
+  defp outcome(nil), do: :caller_gone
+
+  defp ui_telemetry(data, phase, source, outcome) do
+    :telemetry.execute(
+      [:yach, :ui, :request, phase],
+      %{system_time: System.system_time()},
+      %{session_id: data.session.id, kind: :confirm, source: source, outcome: outcome}
+    )
   end
 
   defp persist(data, message, publish? \\ true) do

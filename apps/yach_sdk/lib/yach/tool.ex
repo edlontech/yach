@@ -16,7 +16,13 @@ defmodule Yach.Tool do
           optional(:strict) => boolean()
         }
 
-  @type context :: %{session_id: String.t(), cwd: Path.t(), tool_call_id: String.t()}
+  @type context :: %{
+          required(:session_id) => String.t(),
+          required(:cwd) => Path.t(),
+          required(:tool_call_id) => String.t(),
+          required(:server) => pid(),
+          optional(:source) => String.t()
+        }
 
   @callback spec() :: specification()
   @callback call(arguments :: map(), context()) ::

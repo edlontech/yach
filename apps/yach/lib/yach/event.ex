@@ -26,6 +26,13 @@ defmodule Yach.Event do
   `:ui_notify` has `%{text: String.t()}` and `:ui_status` has
   `%{text: String.t() | nil}`; both come from `Yach.UI` calls made by a command.
 
+  `:ui_request` has `%{request_id: reference(), client_id: String.t(), kind: :confirm,
+  prompt: String.t(), source: String.t()}` and is addressed to one attached client,
+  which answers with `Yach.Session.ui_reply/3`; `:ui_request_closed` has
+  `%{request_id: reference()}` once a request is answered, timed out or
+  cancelled. `:ui_widget` has `%{source: String.t(), key: String.t(),
+  lines: [String.t()] | nil}`; `nil` removes the widget.
+
   `:skill_loaded` has `%{name: String.t(), path: Path.t(), source: :model | :user}`
   and is broadcast when the model finishes reading a listed `SKILL.md`, or when
   an armed skill is applied to a starting turn.
@@ -50,6 +57,9 @@ defmodule Yach.Event do
           | :command_finished
           | :ui_notify
           | :ui_status
+          | :ui_request
+          | :ui_request_closed
+          | :ui_widget
           | :skill_loaded
   @type t :: %__MODULE__{session_id: String.t(), type: type(), data: map()}
 end

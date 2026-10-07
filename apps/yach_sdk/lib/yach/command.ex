@@ -9,7 +9,13 @@ defmodule Yach.Command do
   crash or a hang never reaches the session.
   """
 
-  @type context :: %{session_id: String.t(), cwd: Path.t(), model: String.t()}
+  @type context :: %{
+          required(:session_id) => String.t(),
+          required(:cwd) => Path.t(),
+          required(:model) => String.t(),
+          required(:server) => pid(),
+          optional(:source) => String.t()
+        }
 
   @callback name() :: String.t()
   @callback description() :: String.t()
