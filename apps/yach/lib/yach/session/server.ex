@@ -67,6 +67,11 @@ defmodule Yach.Session.Server do
       }
     )
 
+    broadcast(data, :session_started, %{
+      recovered: history != [],
+      repaired_orphans: length(orphans)
+    })
+
     {:ok, :idle, data}
   end
 
@@ -79,7 +84,7 @@ defmodule Yach.Session.Server do
     )
   end
 
-  def idle(:enter, _old_state, data), do: {:keep_state, data}
+  def idle(:enter, _old_state, data), do: {:keep_state, status(data, :idle)}
 
   def idle({:call, from}, {:prompt, text}, data) do
     turn_id = Ecto.UUID.generate()
@@ -121,7 +126,7 @@ defmodule Yach.Session.Server do
 
   def idle(event, content, data), do: handle_common(:idle, event, content, data)
 
-  def generating(:enter, _old_state, data), do: {:keep_state, data}
+  def generating(:enter, _old_state, data), do: {:keep_state, status(data, :generating)}
 
   def generating(:info, {:chunk, %Sycophant.StreamChunk{type: :text_delta, data: text}}, data) do
     broadcast(data, :text_delta, %{text: text})
@@ -182,7 +187,8 @@ defmodule Yach.Session.Server do
 
   def generating(event, content, data), do: handle_common(:generating, event, content, data)
 
-  def running_tools(:enter, _old_state, data), do: {:keep_state, data}
+  def running_tools(:enter, _old_state, data),
+    do: {:keep_state, status(data, :running_tools)}
 
   def running_tools(:info, {ref, result}, %{pending: pending} = data)
       when is_map_key(pending, ref) do
@@ -250,6 +256,11 @@ defmodule Yach.Session.Server do
 
   defp handle_common(_state, {:call, from}, :history, data) do
     {:keep_state, data, [{:reply, from, data.history}]}
+  end
+
+  defp handle_common(_state, {:call, from}, :info, data) do
+    info = Map.take(data.session, [:id, :root_session_id, :model, :cwd])
+    {:keep_state, data, [{:reply, from, info}]}
   end
 
   defp handle_common(_state, :info, _message, data), do: {:keep_state, data}
@@ -365,6 +376,8 @@ defmodule Yach.Session.Server do
     if publish?, do: broadcast(data, :message, %{message: row})
     %{data | history: data.history ++ [row]}
   end
+
+  defp status(data, status), do: tap(data, &broadcast(&1, :status_changed, %{status: status}))
 
   defp broadcast(data, type, payload) do
     PubSub.broadcast(data.session.id, %Event{

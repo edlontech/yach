@@ -9,6 +9,13 @@ defmodule Yach.Event do
   `:tool_call_started` has `%{tool_call: Sycophant.ToolCall.t()}` and
   `:tool_call_finished` adds `result: {:ok, String.t()} | {:error, Exception.t()}`.
   `:error` has `%{error: Exception.t()}`.
+
+  `:status_changed` has `%{status: :idle | :generating | :running_tools}` and is
+  broadcast on every state entry, so it trails the events emitted by the
+  handler that caused the transition. `:session_started` has
+  `%{recovered: boolean(), repaired_orphans: non_neg_integer()}` and is
+  broadcast whenever the session server starts, including restarts under an
+  attached client.
   """
 
   defstruct [:session_id, :type, :data]
@@ -22,5 +29,7 @@ defmodule Yach.Event do
           | :tool_call_finished
           | :turn_finished
           | :error
+          | :status_changed
+          | :session_started
   @type t :: %__MODULE__{session_id: String.t(), type: type(), data: map()}
 end

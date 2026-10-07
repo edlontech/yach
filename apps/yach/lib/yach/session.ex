@@ -23,6 +23,11 @@ defmodule Yach.Session do
   @spec status(String.t()) :: atom() | {:error, SessionNotFound.t()}
   def status(id), do: call(id, :status)
 
+  @spec info(String.t()) ::
+          %{id: String.t(), root_session_id: String.t(), model: String.t(), cwd: Path.t()}
+          | {:error, SessionNotFound.t()}
+  def info(id), do: call(id, :info)
+
   defp call(id, request) do
     case Registry.whereis({:server, id}) do
       nil -> {:error, %SessionNotFound{session_id: id}}
