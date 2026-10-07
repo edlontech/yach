@@ -79,11 +79,22 @@ defmodule YachTui.Transcript do
   def replace_open(t, %{id: id, message: message}) do
     cond do
       Enum.any?(t.entries, &(&1.row_id == id)) -> t
-      message.role == :user -> append(t, new(:user, message.content || "", row_id: id))
+      message.role == :user -> append(t, new(:user, user_text(message), row_id: id))
       message.role == :assistant -> replace_assistant(t, id, message.content || "")
       true -> t
     end
   end
+
+  @doc """
+  Display text of a user message. A prompt that carried armed skills is
+  folded to `[skill: a, b] <typed text>` using its metadata; any other
+  message shows its content.
+  """
+  @spec user_text(Sycophant.Message.t()) :: String.t()
+  def user_text(%{metadata: %{"skills" => [_ | _] = names, "prompt" => prompt}}),
+    do: "[skill: #{Enum.join(names, ", ")}] #{prompt}"
+
+  def user_text(message), do: message.content || ""
 
   @doc "Appends a pending tool entry for a started call."
   @spec tool_started(t(), Sycophant.ToolCall.t()) :: t()
@@ -237,8 +248,8 @@ defmodule YachTui.Transcript do
 
   defp append(t, entry), do: follow(%{t | entries: t.entries ++ [measure(entry, t.width)]})
 
-  defp history_entry(%{id: id, message: %{role: :user, content: text}}, acc),
-    do: [new(:user, text || "", row_id: id) | acc]
+  defp history_entry(%{id: id, message: %{role: :user} = message}, acc),
+    do: [new(:user, user_text(message), row_id: id) | acc]
 
   defp history_entry(%{id: id, message: %{role: :assistant} = message}, acc) do
     acc =

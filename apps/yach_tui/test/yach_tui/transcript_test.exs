@@ -30,6 +30,23 @@ defmodule YachTui.TranscriptTest do
       assert Enum.at(t.entries, 1).result == "file body"
     end
 
+    test "folds a prompt that carried armed skills to its typed text" do
+      skilled = %{
+        Message.user("<skill name=\"ponytail\">...</skill>\n\nsimplify")
+        | metadata: %{"skills" => ["ponytail"], "prompt" => "simplify"}
+      }
+
+      t = Transcript.from_history([row("u1", skilled), row("u2", Message.user("plain"))], 80, 20)
+
+      assert Enum.map(t.entries, &{&1.kind, &1.text}) == [
+               user: "[skill: ponytail] simplify",
+               user: "plain"
+             ]
+
+      live = Transcript.replace_open(Transcript.from_history([], 80, 20), row("u3", skilled))
+      assert [%{kind: :user, text: "[skill: ponytail] simplify"}] = live.entries
+    end
+
     test "marks tool calls without a result as interrupted" do
       rows = [
         row("u1", Message.user("go")),

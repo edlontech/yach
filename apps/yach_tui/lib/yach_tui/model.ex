@@ -150,6 +150,9 @@ defmodule YachTui.Model do
 
   defp event(m, :ui_status, %{text: text}, _quiet?), do: {notice(m, text), []}
 
+  defp event(m, :skill_loaded, %{name: name}, _quiet?),
+    do: {transcript(m, &Transcript.notice(&1, "skill loaded: #{name}")), []}
+
   defp event(m, :command_finished, %{name: name, result: {:error, error}}, _quiet?),
     do: {transcript(m, &Transcript.notice(&1, "/#{name} failed: #{message(error)}")), []}
 

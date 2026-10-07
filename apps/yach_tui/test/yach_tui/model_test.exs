@@ -96,6 +96,11 @@ defmodule YachTui.ModelTest do
              ]
     end
 
+    test "a loaded skill adds a notice", %{m: m} do
+      {m, []} = event(m, :skill_loaded, %{name: "elixir", path: "/p/SKILL.md", source: :model})
+      assert %{kind: :notice, text: "skill loaded: elixir"} = List.last(m.transcript.entries)
+    end
+
     test "mirrors the prompt queue without duplicates", %{m: m} do
       {m, []} = Model.effect_result(m, {:prompt, "one"}, {:queued, "q1"})
       {m, []} = event(m, :prompt_queued, %{prompt_id: "q1", text: "one"})
