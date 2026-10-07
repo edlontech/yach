@@ -1,34 +1,65 @@
 defmodule Yach.Tool.RegistryTest do
   use ExUnit.Case, async: false
 
+  alias Yach.Tool.Entry
   alias Yach.Tool.Registry
 
-  test "registers built-in tools by their string names without duplicates" do
-    start_supervised!({Registry, name: :test_registry, tools: []})
-    assert :ok = Registry.register(Yach.Tools.Read, :test_registry)
+  setup do
+    start_supervised!({Registry, name: :test_registry})
+    :ok
+  end
 
-    assert {:error, {:duplicate_name, "read"}} =
-             Registry.register(Yach.Tools.Read, :test_registry)
+  test "registers entries by their string names without duplicates" do
+    read = Entry.from_module(Yach.Tools.Read)
+    bash = Entry.from_module(Yach.Tools.Bash)
 
-    assert :ok = Registry.register(Yach.Tools.Bash, :test_registry)
-    assert {:ok, Yach.Tools.Read} = Registry.lookup("read", :test_registry)
+    assert :ok = Registry.register(read, :test_registry)
+    assert {:error, {:duplicate_name, "read"}} = Registry.register(read, :test_registry)
+    assert :ok = Registry.register(bash, :test_registry)
+
+    assert {:ok, ^read} = Registry.lookup("read", :test_registry)
     assert :error = Registry.lookup("nope", :test_registry)
-
-    assert Enum.sort(Registry.list(:test_registry)) ==
-             Enum.sort([Yach.Tools.Read, Yach.Tools.Bash])
+    assert Enum.sort(Registry.list(:test_registry)) == Enum.sort([read, bash])
   end
 
-  test "rejects duplicate names in startup tools" do
-    Process.flag(:trap_exit, true)
+  test "entries vanish when the registering process exits" do
+    entry = Entry.from_module(Yach.Tools.Read)
+    parent = self()
 
-    assert {:error, {:duplicate_name, "read"}} =
-             Registry.start_link(
-               name: :duplicate_test_registry,
-               tools: [Yach.Tools.Read, Yach.Tools.Read]
-             )
+    owner =
+      spawn(fn ->
+        :ok = Registry.register(entry, :test_registry)
+        send(parent, :registered)
+        receive do: (:stop -> :ok)
+      end)
+
+    assert_receive :registered
+    assert {:ok, ^entry} = Registry.lookup("read", :test_registry)
+
+    ref = Process.monitor(owner)
+    send(owner, :stop)
+    assert_receive {:DOWN, ^ref, :process, ^owner, _}
+
+    assert :error = Registry.lookup("read", :test_registry)
   end
 
-  test "application registers bash at startup" do
-    assert {:ok, Yach.Tools.Bash} = Registry.lookup("bash")
+  test "dispatches through the entry MFA, not the module" do
+    entry = %Entry{
+      spec: %Sycophant.Tool{name: "echo", description: "", parameters: %{}, function: nil},
+      dispatch: {__MODULE__, :echo, [:tagged]}
+    }
+
+    assert Entry.call(entry, %{"a" => 1}, %{cwd: "/"}) ==
+             {:ok, {:tagged, %{"a" => 1}, %{cwd: "/"}}}
+  end
+
+  def echo(tag, arguments, context), do: {:ok, {tag, arguments, context}}
+
+  test "application registers discovered built-ins at startup" do
+    assert Yach.Tools.builtins() ==
+             [Yach.Tools.Bash, Yach.Tools.Edit, Yach.Tools.Read, Yach.Tools.Write]
+
+    assert {:ok, %Entry{dispatch: {Yach.Tools.Bash, :call, []}}} = Registry.lookup("bash")
+    assert Enum.map(Registry.list(), & &1.spec.name) |> Enum.sort() == ~w(bash edit read write)
   end
 end

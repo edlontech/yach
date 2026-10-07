@@ -368,8 +368,8 @@ defmodule Yach.Session.Server do
     :telemetry.span([:yach, :tool_call], metadata, fn ->
       result =
         case Yach.Tool.Registry.lookup(call.name) do
-          {:ok, module} ->
-            module.call(call.arguments, Map.put(context, :tool_call_id, call.id))
+          {:ok, entry} ->
+            Yach.Tool.Entry.call(entry, call.arguments, Map.put(context, :tool_call_id, call.id))
 
           :error ->
             {:error, %Yach.Error.Tool.UnknownTool{name: call.name}}

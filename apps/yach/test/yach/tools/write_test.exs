@@ -35,6 +35,7 @@ defmodule Yach.Tools.WriteTest do
   end
 
   test "is registered at startup" do
-    assert {:ok, Write} = Yach.Tool.Registry.lookup("write")
+    assert {:ok, %Yach.Tool.Entry{dispatch: {Write, :call, []}}} =
+             Yach.Tool.Registry.lookup("write")
   end
 end

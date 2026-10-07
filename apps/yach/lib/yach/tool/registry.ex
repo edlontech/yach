@@ -1,50 +1,41 @@
 defmodule Yach.Tool.Registry do
-  @moduledoc "Registers tool implementations and resolves model tool names without creating atoms."
-  use GenServer
+  @moduledoc """
+  Resolves model tool names to `Yach.Tool.Entry` values without creating atoms.
 
-  @spec start_link(keyword()) :: GenServer.on_start()
-  def start_link(opts) do
-    GenServer.start_link(__MODULE__, Keyword.get(opts, :tools, []),
-      name: Keyword.get(opts, :name, __MODULE__)
-    )
+  Backed by an Elixir `Registry` with unique string keys. A tool is registered by
+  the process that provides it (the built-in owner, a plugin node proxy, an MCP
+  client) and is removed automatically when that process exits, so a crashed
+  provider never leaves stale tools behind. The runtime only ever sees entries;
+  it never calls a provider module it knows by name.
+  """
+
+  alias Yach.Tool.Entry
+
+  @spec child_spec(keyword()) :: Supervisor.child_spec()
+  def child_spec(opts) do
+    Registry.child_spec(keys: :unique, name: Keyword.get(opts, :name, __MODULE__))
   end
 
-  @spec register(module(), GenServer.server()) :: :ok | {:error, {:duplicate_name, String.t()}}
-  def register(module, server \\ __MODULE__), do: GenServer.call(server, {:register, module})
-
-  @spec lookup(String.t(), GenServer.server()) :: {:ok, module()} | :error
-  def lookup(name, server \\ __MODULE__), do: GenServer.call(server, {:lookup, name})
-
-  @spec list(GenServer.server()) :: [module()]
-  def list(server \\ __MODULE__), do: GenServer.call(server, :list)
-
-  @impl true
-  def init(tools) do
-    Enum.reduce_while(tools, {:ok, %{}}, fn module, {:ok, registered} ->
-      name = module.spec().name
-
-      if Map.has_key?(registered, name) do
-        {:halt, {:stop, {:duplicate_name, name}}}
-      else
-        {:cont, {:ok, Map.put(registered, name, module)}}
-      end
-    end)
-  end
-
-  @impl true
-  def handle_call({:register, module}, _from, tools) do
-    name = module.spec().name
-
-    if Map.has_key?(tools, name) do
-      {:reply, {:error, {:duplicate_name, name}}, tools}
-    else
-      {:reply, :ok, Map.put(tools, name, module)}
+  @doc "Registers `entry` under the calling process. Fails when the name is taken."
+  @spec register(Entry.t(), Registry.registry()) ::
+          :ok | {:error, {:duplicate_name, String.t()}}
+  def register(%Entry{spec: %{name: name}} = entry, registry \\ __MODULE__) do
+    case Registry.register(registry, name, entry) do
+      {:ok, _owner} -> :ok
+      {:error, {:already_registered, _pid}} -> {:error, {:duplicate_name, name}}
     end
   end
 
-  def handle_call({:lookup, name}, _from, tools) do
-    {:reply, Map.fetch(tools, name), tools}
+  @spec lookup(String.t(), Registry.registry()) :: {:ok, Entry.t()} | :error
+  def lookup(name, registry \\ __MODULE__) do
+    case Registry.lookup(registry, name) do
+      [{_pid, entry}] -> {:ok, entry}
+      [] -> :error
+    end
   end
 
-  def handle_call(:list, _from, tools), do: {:reply, Map.values(tools), tools}
+  @spec list(Registry.registry()) :: [Entry.t()]
+  def list(registry \\ __MODULE__) do
+    Registry.select(registry, [{{:_, :_, :"$1"}, [], [:"$1"]}])
+  end
 end

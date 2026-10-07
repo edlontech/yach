@@ -50,6 +50,7 @@ defmodule Yach.Tools.EditTest do
   end
 
   test "is registered at startup" do
-    assert {:ok, Edit} = Yach.Tool.Registry.lookup("edit")
+    assert {:ok, %Yach.Tool.Entry{dispatch: {Edit, :call, []}}} =
+             Yach.Tool.Registry.lookup("edit")
   end
 end

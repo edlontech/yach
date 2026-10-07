@@ -32,7 +32,7 @@ defmodule Yach.Provider do
   end
 
   @spec tool_specs() :: [Sycophant.Tool.t()]
-  def tool_specs, do: Yach.Tool.Registry.list() |> Enum.map(& &1.spec())
+  def tool_specs, do: Yach.Tool.Registry.list() |> Enum.map(& &1.spec)
 
   defp maybe_system(nil), do: []
   defp maybe_system(prompt), do: [Sycophant.Message.system(prompt)]
