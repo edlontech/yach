@@ -11,49 +11,27 @@ ANTHROPIC_API_KEY=... OPENAI_API_KEY=... mix test --only integration
 
 Live integration tests are skipped for providers without a configured key. They call paid provider APIs; the default suite uses Mimic and needs no network.
 
-## IEx walkthrough
+## TUI walkthrough
 
-Start with `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` exported, then run `iex --sname yach -S mix` from the repository root:
+Export `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, then run from the repository root:
 
-```elixir
-{:ok, id} = Yach.Sessions.start(model: "openai:gpt-4o-mini", cwd: File.cwd!())
-:ok = Yach.Session.subscribe(id)
-:ok = Yach.Session.prompt(id, "Read README.md and summarize the first line")
-flush()
-Yach.Session.history(id)
-Yach.Session.status(id)
+```sh
+mix yach --model openai:gpt-4o-mini
 ```
 
-Use `"anthropic:claude-haiku-4-5-20251001"` instead if you have an Anthropic key. To test task isolation, send `Yach.Session.prompt(id, "Use bash to run sleep 30")` in the first shell. Connect a second shell with `iex --sname observer --remsh yach@HOST`, using the host shown by `node()` in the first shell. Paste the `id` from the first shell into the second and check the state before killing a tool:
+Use `--model anthropic:claude-haiku-4-5-20251001` with an Anthropic key, or set `YACH_MODEL` once. `--cwd dir` points a new session at another project and `--resume SESSION_ID` reopens a saved one. While the TUI runs, logs go to `~/.yach/logs/tui.log`.
+
+- **Prompt:** type and press Enter. Shift-Enter or Alt-Enter inserts a newline; pasting multi-line text works. Try `add a @doc to Yach.Session.status/1` and watch the `read` and `edit` calls appear, then check `git diff`.
+- **Follow-ups:** prompts sent while a turn runs are queued above the input and start in order when it finishes.
+- **Focus:** Tab moves from the input to the transcript (Up/Down/PageUp/PageDown select, Enter expands a tool call or reasoning block), then to the queue when it is not empty (Delete or Backspace removes the selected prompt), then back to the input. Esc returns to the input.
+- **Cancel:** Esc in the input cancels the running turn; queued prompts are kept.
+- **Commands:** `/new` starts a fresh session with the same model and directory, `/resume` picks a saved session, `/fork` picks an earlier message and opens a new branch from it, `/quit` (or Ctrl-C) restores the terminal and exits.
+
+To check recovery, start the TUI under a node name with `elixir --sname yach -S mix yach --model ...`, then connect a second shell with `iex --sname observer --remsh yach@HOST` (use the host part of `node()` from that shell) and kill the session server:
 
 ```elixir
-id = "session-id-from-first-shell"
-if Yach.Session.status(id) == :running_tools do
-  tasks = Yach.Session.Registry.whereis({:tasks, id})
-  case Task.Supervisor.children(tasks) do
-    [pid | _] -> Process.exit(pid, :kill)
-    [] -> :tool_already_finished
-  end
-end
+[%{id: id} | _] = Yach.Sessions.list()
 Process.exit(Yach.Session.Registry.whereis({:server, id}), :kill)
 ```
 
-Back in the first shell, `flush()` shows results and recovery events. To inspect and branch a saved session:
-
-```elixir
-{:ok, ^id} = Yach.Sessions.resume(id)
-message_id = Yach.Session.history(id) |> Enum.at(1) |> Map.fetch!(:id)
-{:ok, fork_id} = Yach.Sessions.fork(id, message_id)
-Yach.Session.history(fork_id)
-Yach.Sessions.list()
-```
-
-Attach telemetry before sending a prompt to observe completed turns:
-
-```elixir
-:telemetry.attach("yach-turn", [:yach, :turn, :stop], fn event, measurements, metadata, _ ->
-  IO.inspect({event, measurements, metadata})
-end, nil)
-```
-
-Use `Yach.Session.cancel(id)` to stop an active turn, `Yach.Session.unsubscribe(id)` to stop receiving events, and `Yach.Sessions.stop(id)` to stop the session process without deleting its history.
+The TUI shows `session recovered` and the next prompt works without restarting. `Yach.Sessions.list/0` returns the most recently updated session first, so this targets the session you are using.
