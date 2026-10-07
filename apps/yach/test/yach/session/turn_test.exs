@@ -198,7 +198,8 @@ defmodule Yach.Session.TurnTest do
     assert :ok = Session.prompt(id, "wait")
     assert_receive {:blocked, worker}
     assert :generating = Session.status(id)
-    assert {:error, %Yach.Error.Invalid.SessionBusy{}} = Session.prompt(id, "too soon")
+    assert {:queued, queued_id} = Session.prompt(id, "too soon")
+    assert :ok = Session.dequeue(id, queued_id)
     assert :ok = Session.cancel(id)
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :cancelled}}, 1_000
     assert Enum.map(Session.history(id), & &1.message.role) == [:user]

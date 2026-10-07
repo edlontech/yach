@@ -19,13 +19,17 @@ defmodule Yach.Session.Server do
       :tasks,
       :request_ref,
       :request_pid,
+      :stream_ref,
       :turn_id,
       :turn_started_at,
       :started_at,
       tool_timeout: 120_000,
-      pending: %{}
+      pending: %{},
+      queue: :queue.new()
     ]
   end
+
+  @queue_limit 8
 
   def start_link(opts) do
     session = Keyword.fetch!(opts, :session)
@@ -86,21 +90,8 @@ defmodule Yach.Session.Server do
 
   def idle(:enter, _old_state, data), do: {:keep_state, status(data, :idle)}
 
-  def idle({:call, from}, {:prompt, text}, data) do
-    turn_id = Ecto.UUID.generate()
-    data = %{data | turn_id: turn_id, turn_started_at: System.monotonic_time()}
-    data = persist(data, Sycophant.Message.user(text), false)
-    broadcast(data, :turn_started, %{turn_id: turn_id})
-    broadcast(data, :message, %{message: List.last(data.history)})
-
-    :telemetry.execute(
-      [:yach, :turn, :start],
-      %{system_time: System.system_time()},
-      %{session_id: data.session.id, turn_id: turn_id}
-    )
-
-    {:next_state, :generating, request_model(data), [{:reply, from, :ok}]}
-  end
+  def idle({:call, from}, {:prompt, text}, data),
+    do: {:next_state, :generating, start_turn(data, text), [{:reply, from, :ok}]}
 
   def idle({:call, from}, :cancel, data), do: {:keep_state, data, [{:reply, from, :ok}]}
 
@@ -113,36 +104,48 @@ defmodule Yach.Session.Server do
       %{session_id: data.session.id, turn_id: data.turn_id, outcome: outcome}
     )
 
-    {:keep_state,
-     %{
-       data
-       | turn_id: nil,
-         turn_started_at: nil,
-         request_ref: nil,
-         request_pid: nil,
-         pending: %{}
-     }}
+    data = %{
+      data
+      | turn_id: nil,
+        turn_started_at: nil,
+        request_ref: nil,
+        request_pid: nil,
+        pending: %{}
+    }
+
+    case :queue.out(data.queue) do
+      {{:value, {id, text}}, rest} ->
+        broadcast(data, :prompt_dequeued, %{prompt_id: id, reason: :started})
+        {:next_state, :generating, start_turn(%{data | queue: rest}, text)}
+
+      {:empty, _} ->
+        {:keep_state, data}
+    end
   end
 
   def idle(event, content, data), do: handle_common(:idle, event, content, data)
 
   def generating(:enter, _old_state, data), do: {:keep_state, status(data, :generating)}
 
-  def generating(:info, {:chunk, %Sycophant.StreamChunk{type: :text_delta, data: text}}, data) do
+  def generating(
+        :info,
+        {:chunk, ref, %Sycophant.StreamChunk{type: :text_delta, data: text}},
+        %{stream_ref: ref} = data
+      ) do
     broadcast(data, :text_delta, %{text: text})
     {:keep_state, data}
   end
 
   def generating(
         :info,
-        {:chunk, %Sycophant.StreamChunk{type: :reasoning_delta, data: text}},
-        data
+        {:chunk, ref, %Sycophant.StreamChunk{type: :reasoning_delta, data: text}},
+        %{stream_ref: ref} = data
       ) do
     broadcast(data, :reasoning_delta, %{text: text})
     {:keep_state, data}
   end
 
-  def generating(:info, {:chunk, %Sycophant.StreamChunk{}}, data), do: {:keep_state, data}
+  def generating(:info, {:chunk, _ref, %Sycophant.StreamChunk{}}, data), do: {:keep_state, data}
 
   def generating(
         :info,
@@ -174,7 +177,7 @@ defmodule Yach.Session.Server do
     generating(:info, {ref, {:error, request_failed()}}, data)
   end
 
-  def generating({:call, from}, {:prompt, _}, data), do: busy(from, data)
+  def generating({:call, from}, {:prompt, text}, data), do: enqueue(from, text, data)
 
   def generating({:call, from}, :cancel, data) do
     Task.Supervisor.terminate_child(data.tasks, data.request_pid)
@@ -219,7 +222,7 @@ defmodule Yach.Session.Server do
     end
   end
 
-  def running_tools({:call, from}, {:prompt, _}, data), do: busy(from, data)
+  def running_tools({:call, from}, {:prompt, text}, data), do: enqueue(from, text, data)
 
   def running_tools({:call, from}, :cancel, data) do
     {data, actions} =
@@ -245,6 +248,34 @@ defmodule Yach.Session.Server do
 
   def running_tools(event, content, data), do: handle_common(:running_tools, event, content, data)
 
+  defp start_turn(data, text) do
+    turn_id = Ecto.UUID.generate()
+    data = %{data | turn_id: turn_id, turn_started_at: System.monotonic_time()}
+    data = persist(data, Sycophant.Message.user(text), false)
+    broadcast(data, :turn_started, %{turn_id: turn_id})
+    broadcast(data, :message, %{message: List.last(data.history)})
+
+    :telemetry.execute(
+      [:yach, :turn, :start],
+      %{system_time: System.system_time()},
+      %{session_id: data.session.id, turn_id: turn_id}
+    )
+
+    request_model(data)
+  end
+
+  defp enqueue(from, text, data) do
+    if :queue.len(data.queue) >= @queue_limit do
+      busy(from, data)
+    else
+      id = Ecto.UUID.generate()
+      broadcast(data, :prompt_queued, %{prompt_id: id, text: text})
+
+      {:keep_state, %{data | queue: :queue.in({id, text}, data.queue)},
+       [{:reply, from, {:queued, id}}]}
+    end
+  end
+
   defp busy(from, data) do
     {:keep_state, data,
      [{:reply, from, {:error, %Yach.Error.Invalid.SessionBusy{session_id: data.session.id}}}]}
@@ -256,6 +287,20 @@ defmodule Yach.Session.Server do
 
   defp handle_common(_state, {:call, from}, :history, data) do
     {:keep_state, data, [{:reply, from, data.history}]}
+  end
+
+  defp handle_common(_state, {:call, from}, {:dequeue, id}, data) do
+    queue = :queue.delete_with(fn {queued_id, _} -> queued_id == id end, data.queue)
+
+    if :queue.len(queue) < :queue.len(data.queue),
+      do: broadcast(data, :prompt_dequeued, %{prompt_id: id, reason: :removed})
+
+    {:keep_state, %{data | queue: queue}, [{:reply, from, :ok}]}
+  end
+
+  defp handle_common(_state, {:call, from}, :queue, data) do
+    queue = for {id, text} <- :queue.to_list(data.queue), do: %{prompt_id: id, text: text}
+    {:keep_state, data, [{:reply, from, queue}]}
   end
 
   defp handle_common(_state, {:call, from}, :info, data) do
@@ -273,6 +318,8 @@ defmodule Yach.Session.Server do
 
   defp request_model(data) do
     server = self()
+    stream_ref = make_ref()
+    stream = &send(server, {:chunk, stream_ref, &1})
     history = Enum.map(data.history, & &1.message)
     model = data.model
     system_prompt = data.system_prompt
@@ -281,15 +328,15 @@ defmodule Yach.Session.Server do
     task =
       Task.Supervisor.async_nolink(data.tasks, fn ->
         :telemetry.span([:yach, :model_request], metadata, fn ->
-          {safe_request(model, system_prompt, history, server), metadata}
+          {safe_request(model, system_prompt, history, stream), metadata}
         end)
       end)
 
-    %{data | request_ref: task.ref, request_pid: task.pid}
+    %{data | request_ref: task.ref, request_pid: task.pid, stream_ref: stream_ref}
   end
 
-  defp safe_request(model, system_prompt, history, server) do
-    Yach.Provider.request(model, system_prompt, history, server)
+  defp safe_request(model, system_prompt, history, stream) do
+    Yach.Provider.request(model, system_prompt, history, stream)
   catch
     _, _ -> raise request_failed()
   end

@@ -16,6 +16,9 @@ defmodule Yach.Event do
   `%{recovered: boolean(), repaired_orphans: non_neg_integer()}` and is
   broadcast whenever the session server starts, including restarts under an
   attached client.
+
+  `:prompt_queued` has `%{prompt_id: String.t(), text: String.t()}`.
+  `:prompt_dequeued` has `%{prompt_id: String.t(), reason: :started | :removed}`.
   """
 
   defstruct [:session_id, :type, :data]
@@ -31,5 +34,7 @@ defmodule Yach.Event do
           | :error
           | :status_changed
           | :session_started
+          | :prompt_queued
+          | :prompt_dequeued
   @type t :: %__MODULE__{session_id: String.t(), type: type(), data: map()}
 end

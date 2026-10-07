@@ -1,11 +1,17 @@
 defmodule Yach.Provider do
   @moduledoc "Sycophant request boundary for streamed session turns."
 
-  @spec request(String.t(), String.t() | nil, [Sycophant.Message.t()], pid()) ::
+  @doc "Requests a completion, passing every stream chunk to `stream`."
+  @spec request(
+          String.t(),
+          String.t() | nil,
+          [Sycophant.Message.t()],
+          (Sycophant.StreamChunk.t() -> any())
+        ) ::
           {:ok, Sycophant.Message.t()} | {:error, Yach.Error.Provider.RequestFailed.t()}
-  def request(model, system_prompt, history, stream_to) do
+  def request(model, system_prompt, history, stream) do
     messages = maybe_system(system_prompt) ++ history
-    opts = [tools: tool_specs(), stream: fn chunk -> send(stream_to, {:chunk, chunk}) end]
+    opts = [tools: tool_specs(), stream: stream]
 
     case Sycophant.generate_text(model, messages, opts) do
       {:ok, response} ->

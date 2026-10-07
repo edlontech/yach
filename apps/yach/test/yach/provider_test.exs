@@ -45,7 +45,7 @@ defmodule Yach.ProviderTest do
                "fake:model",
                "be brief",
                [Sycophant.Message.user("hi")],
-               self()
+               &send(self(), {:chunk, &1})
              )
 
     assert assistant.content == "hello world"
@@ -67,7 +67,7 @@ defmodule Yach.ProviderTest do
     end)
 
     assert {:error, %Yach.Error.Provider.RequestFailed{cause: ^cause}} =
-             Yach.Provider.request("fake:m", nil, [], self())
+             Yach.Provider.request("fake:m", nil, [], &send(self(), {:chunk, &1}))
 
     assert_receive {:chunk, %Sycophant.StreamChunk{type: :failed}}
   end

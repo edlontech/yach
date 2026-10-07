@@ -11,8 +11,24 @@ defmodule Yach.Session do
   @spec unsubscribe(String.t()) :: :ok
   def unsubscribe(id), do: PubSub.unsubscribe(id)
 
-  @spec prompt(String.t(), String.t()) :: :ok | {:error, SessionBusy.t() | SessionNotFound.t()}
+  @doc """
+  Starts a turn when idle, or queues the prompt while a turn runs.
+
+  Returns `{:queued, prompt_id}` when queued and `SessionBusy` only when the
+  queue already holds 8 prompts. Queued prompts start in order as turns finish.
+  """
+  @spec prompt(String.t(), String.t()) ::
+          :ok | {:queued, String.t()} | {:error, SessionBusy.t() | SessionNotFound.t()}
   def prompt(id, text), do: call(id, {:prompt, text})
+
+  @doc "Removes a queued prompt before it starts. Unknown ids are ignored."
+  @spec dequeue(String.t(), String.t()) :: :ok | {:error, SessionNotFound.t()}
+  def dequeue(id, prompt_id), do: call(id, {:dequeue, prompt_id})
+
+  @doc "Lists queued prompts, oldest first."
+  @spec queue(String.t()) ::
+          [%{prompt_id: String.t(), text: String.t()}] | {:error, SessionNotFound.t()}
+  def queue(id), do: call(id, :queue)
 
   @spec cancel(String.t()) :: :ok | {:error, SessionNotFound.t()}
   def cancel(id), do: call(id, :cancel)
