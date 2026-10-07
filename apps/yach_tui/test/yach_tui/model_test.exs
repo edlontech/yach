@@ -260,6 +260,51 @@ defmodule YachTui.ModelTest do
     end
   end
 
+  describe "/models" do
+    @models [%{spec: "fake:m", name: "M"}, %{spec: "fake:next", name: "Next"}]
+
+    test "opens a picker on the current model, Enter sets the model and updates /new", %{m: m} do
+      assert {:noreply, _, [{:open_picker, :models}]} = submit(m, "/models")
+
+      {picked, []} = Model.effect_result(m, {:open_picker, :models}, @models)
+      assert {picked.focus, picked.picker.kind} == {:picker, :models}
+      assert YachTui.Picker.selected_value(picked.picker) == "fake:m"
+
+      {:noreply, picked, []} = Model.handle_key(picked, key("down"))
+
+      assert {:noreply, %{picker: nil, focus: :input}, [{:set_model, "fake:next"}]} =
+               Model.handle_key(picked, key("enter"))
+
+      {set, []} = Model.effect_result(m, {:set_model, "fake:next"}, :ok)
+      assert set.model_name == "fake:next"
+      assert set.notice == "model set to fake:next"
+      assert {:noreply, _, [{:start, [model: "fake:next", cwd: "/tmp"]}]} = submit(set, "/new")
+
+      {failed, []} =
+        Model.effect_result(m, {:set_model, "x"}, {:error, %SessionNotFound{session_id: "s"}})
+
+      assert failed.notice =~ "s"
+    end
+
+    test "typing in the picker filters and backspace clears", %{m: m} do
+      {picked, []} = Model.effect_result(m, {:open_picker, :models}, @models)
+      {:noreply, picked, []} = Model.handle_key(picked, key("N", ["shift"]))
+      {:noreply, picked, []} = Model.handle_key(picked, key("e"))
+      assert picked.picker.query == "Ne"
+      assert {:noreply, _, [{:set_model, "fake:next"}]} = Model.handle_key(picked, key("enter"))
+
+      {:noreply, picked, []} = Model.handle_key(picked, key("backspace"))
+      assert picked.picker.query == "N"
+      assert {:noreply, ^picked, []} = Model.handle_key(picked, key("x", ["ctrl"]))
+      assert {:noreply, ^picked, []} = Model.handle_key(picked, key("tab"))
+    end
+
+    test "a model_changed event updates the status line", %{m: m} do
+      {m, []} = event(m, :model_changed, %{model: "fake:next"})
+      assert m.model_name == "fake:next"
+    end
+  end
+
   defp session(id),
     do: %{id: id, root_session_id: id, model: "fake:m", updated_at: ~U[2026-10-06 10:00:00Z]}
 

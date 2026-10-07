@@ -81,6 +81,24 @@ defmodule Yach.SessionsTest do
     assert_receive {:started, %{session_id: ^id, recovered: true, repaired_orphans: 1}}
   end
 
+  test "set_model persists, broadcasts and survives a resume", %{track: track} do
+    {:ok, id} = Sessions.start(model: "fake:m")
+    track.(id)
+    {:ok, other} = Sessions.start(model: "fake:other")
+    track.(other)
+    :ok = Session.subscribe(id)
+
+    assert :ok = Session.set_model(id, "fake:next")
+    assert_receive %Yach.Event{session_id: ^id, type: :model_changed, data: %{model: "fake:next"}}
+    assert Session.info(id).model == "fake:next"
+    assert hd(Sessions.list()).id == id
+
+    assert :ok = Sessions.stop(id)
+    assert {:ok, ^id} = Sessions.resume(id)
+    assert Session.info(id).model == "fake:next"
+    assert {:error, %SessionNotFound{}} = Session.set_model("missing", "fake:x")
+  end
+
   test "forks from an ancestor and rejects another root", %{track: track} do
     {:ok, id} = Sessions.start(model: "fake:m")
     track.(id)

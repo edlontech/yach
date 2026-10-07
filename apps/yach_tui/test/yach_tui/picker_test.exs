@@ -39,6 +39,35 @@ defmodule YachTui.PickerTest do
     assert Picker.selected_value(top) == "1"
   end
 
+  test "models select the current model and show spec with name" do
+    models = [%{spec: "openai:a", name: "A"}, %{spec: "anthropic:b", name: "B"}]
+    picker = Picker.models(models, "anthropic:b")
+    assert picker.kind == :models
+    assert picker.items == [{"openai:a  A", "openai:a"}, {"anthropic:b  B", "anthropic:b"}]
+    assert Picker.selected_value(picker) == "anthropic:b"
+    assert Picker.selected_value(Picker.models(models, "gone:x")) == "openai:a"
+  end
+
+  test "typing filters labels case-insensitively and backspace widens again" do
+    models = [%{spec: "openai:gpt", name: "GPT"}, %{spec: "anthropic:claude", name: "Claude"}]
+    picker = Picker.models(models, "anthropic:claude")
+
+    filtered = picker |> Picker.filter("G") |> Picker.filter("p")
+    assert filtered.query == "Gp"
+    assert filtered.items == [{"openai:gpt  GPT", "openai:gpt"}]
+    assert Picker.selected_value(filtered) == "openai:gpt"
+
+    none = Picker.filter(filtered, "z")
+    assert none.items == []
+    assert Picker.selected_value(none) == nil
+
+    widened =
+      none |> Picker.filter(:backspace) |> Picker.filter(:backspace) |> Picker.filter(:backspace)
+
+    assert widened.query == ""
+    assert widened.items == picker.items
+  end
+
   test "an empty picker has no selected value" do
     assert Picker.selected_value(Picker.messages([])) == nil
     assert Picker.selected_value(Picker.sessions([])) == nil

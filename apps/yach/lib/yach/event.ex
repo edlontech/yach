@@ -19,6 +19,7 @@ defmodule Yach.Event do
 
   `:prompt_queued` has `%{prompt_id: String.t(), text: String.t()}`.
   `:prompt_dequeued` has `%{prompt_id: String.t(), reason: :started | :removed}`.
+  `:model_changed` has `%{model: String.t()}` after `Yach.Session.set_model/2`.
   """
 
   defstruct [:session_id, :type, :data]
@@ -36,5 +37,6 @@ defmodule Yach.Event do
           | :session_started
           | :prompt_queued
           | :prompt_dequeued
+          | :model_changed
   @type t :: %__MODULE__{session_id: String.t(), type: type(), data: map()}
 end

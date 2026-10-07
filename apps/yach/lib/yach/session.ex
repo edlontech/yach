@@ -30,6 +30,16 @@ defmodule Yach.Session do
           [%{prompt_id: String.t(), text: String.t()}] | {:error, SessionNotFound.t()}
   def queue(id), do: call(id, :queue)
 
+  @doc """
+  Switches the session to `model` (a `"provider:id"` spec) and persists it.
+
+  Takes effect on the next model request, so a switch during a turn applies
+  to the remaining steps of that turn.
+  """
+  @spec set_model(String.t(), String.t()) ::
+          :ok | {:error, SessionNotFound.t() | Ecto.Changeset.t()}
+  def set_model(id, model), do: call(id, {:set_model, model})
+
   @spec cancel(String.t()) :: :ok | {:error, SessionNotFound.t()}
   def cancel(id), do: call(id, :cancel)
 

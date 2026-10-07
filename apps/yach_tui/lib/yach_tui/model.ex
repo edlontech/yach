@@ -41,7 +41,8 @@ defmodule YachTui.Model do
           | {:prompt, String.t()}
           | :cancel
           | {:dequeue, String.t()}
-          | {:open_picker, :sessions}
+          | {:open_picker, :sessions | :models}
+          | {:set_model, String.t()}
           | {:start, keyword()}
           | {:resume, String.t()}
           | {:fork, String.t()}
@@ -140,6 +141,8 @@ defmodule YachTui.Model do
   defp event(m, :session_started, _data, _quiet?),
     do: {%{m | notice: "session recovered"}, [:attach]}
 
+  defp event(m, :model_changed, %{model: model}, _quiet?), do: {%{m | model_name: model}, []}
+
   defp event(m, _type, _data, _quiet?), do: {m, []}
 
   @doc "Feeds back the outcome of an effect run by the App."
@@ -178,8 +181,13 @@ defmodule YachTui.Model do
   defp result(m, {:prompt, _text}, {:error, %SessionNotFound{}}),
     do: {notice(m, "session gone, resuming"), [{:resume, m.session_id}]}
 
-  defp result(m, {:open_picker, :sessions}, sessions) when is_list(sessions),
-    do: {open_picker(m, :sessions, sessions), []}
+  defp result(m, {:open_picker, kind}, items) when is_list(items),
+    do: {open_picker(m, kind, items), []}
+
+  defp result(m, {:set_model, model}, :ok),
+    do: {notice(%{m | model_name: model}, "model set to #{model}"), []}
+
+  defp result(m, {:set_model, _model}, {:error, error}), do: {notice(m, message(error)), []}
 
   defp result(m, {action, _arg}, {:ok, id}) when action in [:start, :resume, :fork],
     do: {m, [{:switch, id}]}
@@ -231,6 +239,9 @@ defmodule YachTui.Model do
       {:command, :resume} ->
         {m, [{:open_picker, :sessions}]}
 
+      {:command, :models} ->
+        {m, [{:open_picker, :models}]}
+
       {:command, :fork} ->
         {open_picker(m, :messages, Transcript.fork_candidates(m.transcript)), []}
 
@@ -280,11 +291,22 @@ defmodule YachTui.Model do
       {_kind, nil} -> {closed, []}
       {:sessions, id} -> {closed, [{:resume, id}]}
       {:messages, row_id} -> {closed, [{:fork, row_id}]}
+      {:models, spec} -> {closed, [{:set_model, spec}]}
     end
   end
 
   defp key(%__MODULE__{focus: :picker} = m, %Key{code: "esc"}),
     do: {%{m | picker: nil, focus: :input}, []}
+
+  defp key(%__MODULE__{focus: :picker} = m, %Key{code: "backspace"}),
+    do: {%{m | picker: Picker.filter(m.picker, :backspace)}, []}
+
+  defp key(%__MODULE__{focus: :picker} = m, %Key{code: code, modifiers: modifiers})
+       when modifiers in [[], ["shift"]] and byte_size(code) <= 4 do
+    if String.length(code) == 1,
+      do: {%{m | picker: Picker.filter(m.picker, code)}, []},
+      else: {m, []}
+  end
 
   defp key(%__MODULE__{focus: focus} = m, %Key{code: "esc"}) when focus in [:transcript, :queue],
     do: {%{m | focus: :input}, []}
@@ -296,13 +318,19 @@ defmodule YachTui.Model do
     {m, []}
   end
 
-  @doc "Opens a picker over sessions (from `Yach.Sessions.list/0`) or fork candidates."
-  @spec open_picker(t(), :sessions | :messages, [term()]) :: t()
+  @doc """
+  Opens a picker over sessions (from `Yach.Sessions.list/0`), fork candidates
+  or models (from `Yach.Models.available/0`).
+  """
+  @spec open_picker(t(), :sessions | :messages | :models, [term()]) :: t()
   def open_picker(model, :sessions, items),
     do: %{model | picker: Picker.sessions(items), focus: :picker}
 
   def open_picker(model, :messages, items),
     do: %{model | picker: Picker.messages(items), focus: :picker}
+
+  def open_picker(model, :models, items),
+    do: %{model | picker: Picker.models(items, model.model_name), focus: :picker}
 
   @doc "Applies a new terminal size."
   @spec resize(t(), non_neg_integer(), non_neg_integer()) :: t()

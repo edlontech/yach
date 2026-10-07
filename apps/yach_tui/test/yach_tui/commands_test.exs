@@ -11,6 +11,10 @@ defmodule YachTui.CommandsTest do
     assert Commands.parse("/model x") == {:unknown, "/model"}
   end
 
+  test "parses /models" do
+    assert Commands.parse("/models") == {:command, :models}
+  end
+
   test "treats everything else as text" do
     assert Commands.parse("hello /new") == :text
     assert Commands.parse("") == :text

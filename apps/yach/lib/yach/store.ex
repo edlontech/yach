@@ -17,6 +17,9 @@ defmodule Yach.Store do
     end
   end
 
+  @spec update_session(Session.t(), map()) :: {:ok, Session.t()} | {:error, Ecto.Changeset.t()}
+  def update_session(session, attrs), do: session |> Session.changeset(attrs) |> Repo.update()
+
   @spec list_sessions() :: [Session.t()]
   def list_sessions, do: Repo.all(from s in Session, order_by: [desc: s.updated_at])
 

@@ -308,6 +308,17 @@ defmodule Yach.Session.Server do
     {:keep_state, data, [{:reply, from, info}]}
   end
 
+  defp handle_common(_state, {:call, from}, {:set_model, model}, data) do
+    case Store.update_session(data.session, %{model: model}) do
+      {:ok, session} ->
+        broadcast(data, :model_changed, %{model: model})
+        {:keep_state, %{data | session: session, model: model}, [{:reply, from, :ok}]}
+
+      {:error, _changeset} = error ->
+        {:keep_state, data, [{:reply, from, error}]}
+    end
+  end
+
   defp handle_common(_state, :info, _message, data), do: {:keep_state, data}
 
   defp handle_common(_state, {:call, from}, _request, data) do

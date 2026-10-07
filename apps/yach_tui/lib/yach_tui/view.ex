@@ -108,7 +108,7 @@ defmodule YachTui.View do
     content =
       case picker.items do
         [] ->
-          %Paragraph{text: if(picker.kind == :sessions, do: "no sessions", else: "no messages")}
+          %Paragraph{text: empty_label(picker)}
 
         items ->
           %List{
@@ -118,6 +118,12 @@ defmodule YachTui.View do
           }
       end
 
-    [{%Popup{content: content, block: %Block{title: picker.title, borders: [:all]}}, area}]
+    title = if picker.query == "", do: picker.title, else: "#{picker.title}: #{picker.query}"
+    [{%Popup{content: content, block: %Block{title: title, borders: [:all]}}, area}]
   end
+
+  defp empty_label(%{query: query}) when query != "", do: "no matches"
+  defp empty_label(%{kind: :sessions}), do: "no sessions"
+  defp empty_label(%{kind: :messages}), do: "no messages"
+  defp empty_label(%{kind: :models}), do: "no models: configure a provider API key"
 end

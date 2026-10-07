@@ -88,6 +88,8 @@ defmodule YachTui.App do
   defp execute(:cancel, model), do: Session.cancel(model.session_id)
   defp execute({:dequeue, prompt_id}, model), do: Session.dequeue(model.session_id, prompt_id)
   defp execute({:open_picker, :sessions}, _model), do: Sessions.list()
+  defp execute({:open_picker, :models}, _model), do: Yach.Models.available()
+  defp execute({:set_model, spec}, model), do: Session.set_model(model.session_id, spec)
   defp execute({:start, opts}, _model), do: Sessions.start(opts)
   defp execute({:resume, id}, _model), do: Sessions.resume(id)
   defp execute({:fork, row_id}, model), do: Sessions.fork(model.session_id, row_id)
