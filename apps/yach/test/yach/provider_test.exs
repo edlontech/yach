@@ -18,7 +18,7 @@ defmodule Yach.ProviderTest do
              ] = messages
 
       assert opts[:tools] == Yach.Provider.tool_specs()
-      assert Enum.sort(Enum.map(opts[:tools], & &1.name)) == ["bash", "read"]
+      assert Enum.sort(Enum.map(opts[:tools], & &1.name)) == ["bash", "edit", "read", "write"]
       assert Enum.all?(opts[:tools], &is_nil(&1.function))
 
       for fragment <- ["hello", " world"] do

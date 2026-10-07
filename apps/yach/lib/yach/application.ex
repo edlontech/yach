@@ -15,7 +15,8 @@ defmodule Yach.Application do
     Supervisor.start_link(
       [
         Yach.Repo,
-        {Yach.Tool.Registry, tools: [Yach.Tools.Read, Yach.Tools.Bash]},
+        {Yach.Tool.Registry,
+         tools: [Yach.Tools.Read, Yach.Tools.Bash, Yach.Tools.Edit, Yach.Tools.Write]},
         Yach.Session.Registry,
         Yach.Session.PubSub,
         Yach.Sessions
