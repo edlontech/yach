@@ -119,6 +119,21 @@ defmodule YachTui.AppTest do
     assert_screen(pid, "echo first")
   end
 
+  test "runtime commands run through the session and render their output" do
+    {_id, pid} = start_app()
+
+    submit(pid, "/tools")
+    assert_screen(pid, "read:")
+    assert_screen(pid, "bash:")
+
+    submit(pid, "/nope")
+    assert_screen(pid, "unknown command /nope")
+
+    submit(pid, "/help")
+    assert_screen(pid, "/tools  list the registered tools")
+    assert_screen(pid, "/quit  exit")
+  end
+
   defp start_app(opts \\ []) do
     id = start_session(opts)
     :ok = Session.subscribe(id)

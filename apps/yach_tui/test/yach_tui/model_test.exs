@@ -188,8 +188,8 @@ defmodule YachTui.ModelTest do
       assert {:noreply, _, [{:open_picker, :sessions}]} = submit(m, "/resume")
       assert {:noreply, _, [{:start, [model: "fake:m", cwd: "/tmp"]}]} = submit(m, "/new")
       assert {:stop, _, []} = submit(m, "/quit")
-      assert {:noreply, unknown, []} = submit(m, "/model x")
-      assert unknown.notice == "unknown command /model"
+      assert {:noreply, _, [:help]} = submit(m, "/help")
+      assert {:noreply, _, [{:command, "tools", "a b"}]} = submit(m, "/tools a b")
 
       {:noreply, fork, []} = submit(m, "/fork")
       assert {fork.focus, fork.picker.kind} == {:picker, :messages}
@@ -257,6 +257,42 @@ defmodule YachTui.ModelTest do
 
       empty = Model.open_picker(m, :messages, [])
       assert {:noreply, %{picker: nil}, []} = Model.handle_key(empty, key("enter"))
+    end
+  end
+
+  describe "runtime commands" do
+    test "an unknown command is reported in the status line", %{m: m} do
+      error = %Yach.Error.Command.UnknownCommand{name: "nope"}
+      {m, []} = Model.effect_result(m, {:command, "nope", ""}, {:error, error})
+      assert m.notice == "unknown command /nope"
+      assert {^m, []} = Model.effect_result(m, {:command, "tools", ""}, :ok)
+    end
+
+    test "/help lists the merged command table in the transcript", %{m: m} do
+      pairs = [{"/new", "start a fresh session"}, {"/tools", "list the registered tools"}]
+      {m, []} = Model.effect_result(m, :help, {:ok, pairs})
+      assert %{kind: :notice, text: text} = List.last(m.transcript.entries)
+      assert text == "/new  start a fresh session\n/tools  list the registered tools"
+    end
+
+    test "ui events render as transcript notices and status text", %{m: m} do
+      {m, []} = event(m, :ui_notify, %{text: "read: reads"})
+      assert %{kind: :notice, text: "read: reads"} = List.last(m.transcript.entries)
+
+      {m, []} = event(m, :ui_status, %{text: "busy"})
+      assert m.notice == "busy"
+      {m, []} = event(m, :ui_status, %{text: nil})
+      assert m.notice == nil
+    end
+
+    test "a failed command is reported, a successful one is silent", %{m: m} do
+      before = m.transcript.entries
+      {m, []} = event(m, :command_finished, %{name: "tools", result: :ok})
+      assert m.transcript.entries == before
+
+      error = %Yach.Error.Command.Failed{name: "x", reason: "bad"}
+      {m, []} = event(m, :command_finished, %{name: "x", result: {:error, error}})
+      assert %{kind: :notice, text: "/x failed: " <> _} = List.last(m.transcript.entries)
     end
   end
 

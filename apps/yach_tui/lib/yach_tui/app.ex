@@ -16,6 +16,7 @@ defmodule YachTui.App do
   alias ExRatatui.Event
   alias Yach.Session
   alias Yach.Sessions
+  alias YachTui.Commands
   alias YachTui.Model
   alias YachTui.View
 
@@ -85,6 +86,17 @@ defmodule YachTui.App do
   end
 
   defp execute({:prompt, text}, model), do: Session.prompt(model.session_id, text)
+
+  defp execute({:command, name, args}, model),
+    do: Session.command(model.session_id, name, args)
+
+  defp execute(:help, _model) do
+    runtime =
+      for entry <- Yach.Command.Registry.list(), do: {"/" <> entry.name, entry.description}
+
+    {:ok, Commands.list() ++ Enum.sort(runtime)}
+  end
+
   defp execute(:cancel, model), do: Session.cancel(model.session_id)
   defp execute({:dequeue, prompt_id}, model), do: Session.dequeue(model.session_id, prompt_id)
   defp execute({:open_picker, :sessions}, _model), do: Sessions.list()

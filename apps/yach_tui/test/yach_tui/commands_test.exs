@@ -8,15 +8,31 @@ defmodule YachTui.CommandsTest do
     assert Commands.parse("  /fork ") == {:command, :fork}
     assert Commands.parse("/new") == {:command, :new}
     assert Commands.parse("/resume") == {:command, :resume}
-    assert Commands.parse("/model x") == {:unknown, "/model"}
+    assert Commands.parse("/model x") == {:runtime, "model", "x"}
   end
 
   test "parses /models" do
     assert Commands.parse("/models") == {:command, :models}
   end
 
+  test "parses /help" do
+    assert Commands.parse("/help") == {:command, :help}
+  end
+
+  test "forwards unknown slash words to the runtime with the raw remainder" do
+    assert Commands.parse("/tools") == {:runtime, "tools", ""}
+    assert Commands.parse("/tools  a   b ") == {:runtime, "tools", "a   b"}
+    assert Commands.parse("/") == {:runtime, "", ""}
+  end
+
   test "treats everything else as text" do
     assert Commands.parse("hello /new") == :text
     assert Commands.parse("") == :text
+  end
+
+  test "lists client-local commands with descriptions for /help" do
+    assert [{"/new", "start a fresh session"} | _] = Commands.list()
+    assert length(Commands.list()) == 6
+    assert {"/help", "list commands"} in Commands.list()
   end
 end

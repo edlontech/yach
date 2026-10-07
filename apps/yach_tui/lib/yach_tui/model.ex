@@ -48,6 +48,8 @@ defmodule YachTui.Model do
           | {:fork, String.t()}
           | {:switch, String.t()}
           | {:timer, :start | :stop}
+          | {:command, String.t(), String.t()}
+          | :help
   @type t :: %__MODULE__{
           session_id: String.t(),
           model_name: String.t() | nil,
@@ -143,6 +145,14 @@ defmodule YachTui.Model do
 
   defp event(m, :model_changed, %{model: model}, _quiet?), do: {%{m | model_name: model}, []}
 
+  defp event(m, :ui_notify, %{text: text}, _quiet?),
+    do: {transcript(m, &Transcript.notice(&1, text)), []}
+
+  defp event(m, :ui_status, %{text: text}, _quiet?), do: {notice(m, text), []}
+
+  defp event(m, :command_finished, %{name: name, result: {:error, error}}, _quiet?),
+    do: {transcript(m, &Transcript.notice(&1, "/#{name} failed: #{message(error)}")), []}
+
   defp event(m, _type, _data, _quiet?), do: {m, []}
 
   @doc "Feeds back the outcome of an effect run by the App."
@@ -169,6 +179,15 @@ defmodule YachTui.Model do
   end
 
   defp result(m, :attach, {:error, error}), do: {notice(m, message(error)), []}
+
+  defp result(m, {:command, _name, _args}, {:error, error}), do: {notice(m, message(error)), []}
+
+  defp result(m, :help, {:ok, pairs}),
+    do:
+      {transcript(
+         m,
+         &Transcript.notice(&1, Enum.map_join(pairs, "\n", fn {w, d} -> "#{w}  #{d}" end))
+       ), []}
 
   defp result(m, {:prompt, text}, {:queued, id}),
     do: {add_queued(m, %{prompt_id: id, text: text}), []}
@@ -245,8 +264,11 @@ defmodule YachTui.Model do
       {:command, :fork} ->
         {open_picker(m, :messages, Transcript.fork_candidates(m.transcript)), []}
 
-      {:unknown, command} ->
-        {notice(m, "unknown command #{command}"), []}
+      {:command, :help} ->
+        {m, [:help]}
+
+      {:runtime, name, args} ->
+        {m, [{:command, name, args}]}
     end
   end
 
