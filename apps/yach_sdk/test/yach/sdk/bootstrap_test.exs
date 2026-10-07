@@ -17,7 +17,7 @@ defmodule Yach.SDK.BootstrapTest do
              "wire_version" => 1,
              "otp_release" => _,
              "elixir_version" => _,
-             "manifest" => %{"hooks" => [%{"id" => "policy"}]}
+             "manifest" => %{"hooks" => [%{"id" => "policy"}, _]}
            } = result
   end
 

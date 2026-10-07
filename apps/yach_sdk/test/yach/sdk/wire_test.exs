@@ -17,14 +17,18 @@ defmodule Yach.SDK.WireTest do
                }
              ],
              "commands" => [%{"name" => "fixture_cmd", "description" => "fixture command"}],
-             "hooks" => [%{"id" => "policy", "event" => "before_tool_call", "timeout" => 5000}],
+             "hooks" => [
+               %{"id" => "policy", "event" => "before_tool_call", "timeout" => 5000},
+               %{"id" => "slow", "event" => "before_tool_call", "timeout" => 100}
+             ],
              "skills" => ["test/support/skills"]
            }
 
     assert callbacks == %{
              "tool:fixture_echo" => {FixturePlugin.Echo, :call, []},
              "command:fixture_cmd" => {FixturePlugin.Cmd, :call, []},
-             "hook:policy" => {FixturePlugin.Policy, :call, []}
+             "hook:policy" => {FixturePlugin.Policy, :call, []},
+             "hook:slow" => {FixturePlugin.Slow, :call, []}
            }
   end
 

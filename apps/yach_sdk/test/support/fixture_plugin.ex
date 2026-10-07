@@ -7,7 +7,10 @@ defmodule Yach.SDK.FixturePlugin do
     %{
       tools: [__MODULE__.Echo],
       commands: [__MODULE__.Cmd],
-      hooks: [%{id: "policy", event: "before_tool_call", module: __MODULE__.Policy}],
+      hooks: [
+        %{id: "policy", event: "before_tool_call", module: __MODULE__.Policy},
+        %{id: "slow", event: "before_tool_call", module: __MODULE__.Slow, timeout: 100}
+      ],
       skills: ["test/support/skills"]
     }
   end
@@ -45,6 +48,14 @@ defmodule Yach.SDK.FixturePlugin do
     def description, do: "fixture command"
     @impl true
     def call(_args, _ctx), do: :ok
+  end
+
+  defmodule Slow do
+    @moduledoc false
+    @behaviour Yach.Hook
+
+    @impl true
+    def call(_event, _payload, _ctx), do: Process.sleep(:infinity)
   end
 
   defmodule Policy do

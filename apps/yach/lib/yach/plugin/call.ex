@@ -1,0 +1,84 @@
+defmodule Yach.Plugin.Call do
+  @moduledoc """
+  Runs one plugin callback on its peer node with a host-owned deadline.
+
+  The callback runs as a task under the peer's `Yach.SDK.Tasks`, started with
+  `Task.Supervisor.async/4` so it is linked to the calling host process:
+  cancelling or killing the host action kills the remote work, and
+  `Task.yield/2` plus `Task.shutdown/2` resolve the result-or-deadline race to
+  exactly one outcome. Registry entries dispatch here with
+  `{Yach.Plugin.Call, :tool | :command, [node, callback_id]}`.
+  """
+
+  alias Yach.Error.Plugin.CallbackFailed
+  alias Yach.Error.Plugin.CallbackTimeout
+  alias Yach.SDK.Wire
+
+  @context_keys [:session_id, :cwd, :tool_call_id, :server, :model, :source]
+
+  @doc "Runs a tool callback; the caller's watchdog bounds it."
+  @spec tool(node(), String.t(), map(), map()) :: {:ok, String.t()} | {:error, Exception.t()}
+  def tool(node, id, arguments, context) do
+    case invoke(node, id, %{"arguments" => arguments}, context, :infinity) do
+      {:ok, text} when is_binary(text) -> {:ok, text}
+      {:error, _} = error -> error
+      other -> {:error, failed(id, "bad_return", inspect(other))}
+    end
+  end
+
+  @doc "Runs a command callback; the caller's command timeout bounds it."
+  @spec command(node(), String.t(), String.t(), map()) :: :ok | {:error, Exception.t()}
+  def command(node, id, args, context) do
+    case invoke(node, id, %{"args" => args}, context, :infinity) do
+      :ok -> :ok
+      {:error, _} = error -> error
+      other -> {:error, failed(id, "bad_return", inspect(other))}
+    end
+  end
+
+  @doc "Runs a hook callback under its declared timeout."
+  @spec hook(node(), String.t(), String.t(), map(), map(), timeout()) ::
+          :ok | {:continue, map()} | {:deny, String.t()} | {:error, Exception.t()}
+  def hook(node, id, event, payload, context, timeout) do
+    case invoke(node, id, %{"event" => event, "payload" => payload}, context, timeout) do
+      result when result == :ok or elem(result, 0) in [:continue, :deny, :error] -> result
+      other -> {:error, failed(id, "bad_return", inspect(other))}
+    end
+  end
+
+  defp invoke(node, id, payload, context, timeout) do
+    metadata = %{event: :call, callback_id: id, node: node}
+
+    :telemetry.span([:yach, :plugin], metadata, fn ->
+      {run(node, id, payload, Map.take(context, @context_keys), timeout), metadata}
+    end)
+  end
+
+  defp run(node, id, payload, context, timeout) do
+    task =
+      Task.Supervisor.async({Yach.SDK.Tasks, node}, Yach.SDK.Callback, :run, [
+        id,
+        payload,
+        context
+      ])
+
+    case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do
+      {:ok, wire} -> decode(id, wire)
+      {:exit, reason} -> {:error, failed(id, "exit", inspect(reason))}
+      nil -> {:error, %CallbackTimeout{callback_id: id, timeout: timeout}}
+    end
+  catch
+    # NOTE: the peer is gone; its owner will report node_down shortly.
+    :exit, reason -> {:error, failed(id, "noconnection", inspect(reason))}
+  end
+
+  defp decode(id, wire) do
+    case Wire.decode_result(wire) do
+      {:error, %{code: code, message: message}} -> {:error, failed(id, code, message)}
+      result -> result
+    end
+  end
+
+  defp failed(id, code, message),
+    do: %CallbackFailed{callback_id: id, code: code, message: message}
+end

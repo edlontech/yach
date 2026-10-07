@@ -1,0 +1,59 @@
+defmodule Yach.Plugin.CallTest do
+  use Yach.PluginCase, async: false
+
+  alias Yach.Error.Plugin.CallbackFailed
+  alias Yach.Error.Plugin.CallbackTimeout
+  alias Yach.Plugin.Call
+
+  setup do
+    %{node: start_fixture_peer!()}
+  end
+
+  defp remote_tasks(node), do: :erpc.call(node, Task.Supervisor, :children, [Yach.SDK.Tasks])
+
+  test "dispatches tools, commands and hooks to the peer", %{node: node} do
+    ctx = %{session_id: "s", cwd: "/", tool_call_id: "c1", secret: "never"}
+    assert Call.tool(node, "tool:fixture_echo", %{"text" => "hi"}, ctx) == {:ok, "hi"}
+    assert Call.command(node, "command:fixture_cmd", "", ctx) == :ok
+
+    assert {:deny, "fixture policy denies"} =
+             Call.hook(
+               node,
+               "hook:policy",
+               "before_tool_call",
+               %{"arguments" => %{"text" => "deny"}},
+               ctx,
+               5_000
+             )
+
+    assert {:continue, %{"arguments" => %{"text" => "HI"}}} =
+             Call.hook(
+               node,
+               "hook:policy",
+               "before_tool_call",
+               %{"arguments" => %{"text" => "hi"}},
+               ctx,
+               5_000
+             )
+
+    assert {:error, %CallbackFailed{callback_id: "tool:fixture_echo", code: "exception"}} =
+             Call.tool(node, "tool:fixture_echo", %{"text" => "raise"}, ctx)
+
+    assert {:error, %CallbackFailed{code: "unknown_callback"}} =
+             Call.tool(node, "tool:nope", %{}, ctx)
+  end
+
+  test "a timeout kills the remote task", %{node: node} do
+    assert {:error, %CallbackTimeout{callback_id: "hook:slow", timeout: 100}} =
+             Call.hook(node, "hook:slow", "before_tool_call", %{}, %{}, 100)
+
+    assert await(fn -> remote_tasks(node) end, []) == []
+  end
+
+  test "killing the host caller kills the remote task through the link", %{node: node} do
+    caller = spawn(fn -> Call.tool(node, "tool:fixture_echo", %{"text" => "sleep"}, %{}) end)
+    assert await(fn -> length(remote_tasks(node)) end, 1) == 1
+    Process.exit(caller, :kill)
+    assert await(fn -> remote_tasks(node) end, []) == []
+  end
+end

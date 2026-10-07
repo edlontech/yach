@@ -21,6 +21,7 @@ defmodule Yach.Application do
         Yach.Commands,
         Yach.Session.Registry,
         Yach.Session.PubSub,
+        Yach.Plugin.RuntimeSupervisor,
         Yach.Sessions
       ],
       strategy: :one_for_one,

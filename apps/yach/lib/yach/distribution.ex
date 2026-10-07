@@ -83,7 +83,11 @@ defmodule Yach.Distribution do
     end
   end
 
-  @doc "Stops a peer started with `start_peer/3`."
+  @doc "Stops a peer started with `start_peer/3`; a peer that is already gone is fine."
   @spec stop_peer(pid()) :: :ok
-  def stop_peer(peer), do: :peer.stop(peer)
+  def stop_peer(peer) do
+    :peer.stop(peer)
+  catch
+    :exit, _ -> :ok
+  end
 end
