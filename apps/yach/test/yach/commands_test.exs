@@ -5,7 +5,7 @@ defmodule Yach.CommandsTest do
   alias Yach.Command.Registry
 
   test "discovers every built-in command module in the application" do
-    assert Yach.Commands.builtins() == [Yach.Commands.Tools]
+    assert Yach.Commands.builtins() == [Yach.Commands.Skill, Yach.Commands.Tools]
   end
 
   test "built-ins are registered at application start" do

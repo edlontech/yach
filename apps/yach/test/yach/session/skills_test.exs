@@ -5,6 +5,7 @@ defmodule Yach.Session.SkillsTest do
   alias Yach.Sessions
 
   @moduletag :tmp_dir
+  @turn_events [:turn_started, :skill_loaded, :message]
 
   setup %{tmp_dir: cwd} do
     Mimic.set_mimic_global()
@@ -86,6 +87,143 @@ defmodule Yach.Session.SkillsTest do
     assert :ok = Session.prompt(id, "read a")
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
     refute_received %Yach.Event{type: :skill_loaded}
+  end
+
+  describe "/skill" do
+    test "arms a skill for the next prompt", %{cwd: cwd, skill_path: path} do
+      owner = self()
+
+      Mimic.expect(Sycophant, :generate_text, fn model, messages, _opts ->
+        send(owner, {:request, messages})
+        response(model, messages, "ok")
+      end)
+
+      id = start_session(cwd: cwd)
+      assert :ok = Session.command(id, "skill", "demo")
+
+      assert_receive %Yach.Event{
+        type: :ui_notify,
+        data: %{text: "armed skill demo for the next prompt"}
+      }
+
+      assert_receive %Yach.Event{type: :command_finished, data: %{name: "skill", result: :ok}}
+
+      assert :ok = Session.prompt(id, "hi")
+      assert %Yach.Event{type: :turn_started} = next_event(@turn_events)
+
+      assert %Yach.Event{data: %{name: "demo", path: ^path, source: :user}} =
+               next_event([:skill_loaded, :message])
+
+      assert %Yach.Event{data: %{message: %{message: %{role: :user} = user}}} =
+               next_event([:skill_loaded, :message])
+
+      assert user.content =~
+               "<skill name=\"demo\" path=\"#{path}\">\n# Demo\n\nFollow me.\n</skill>"
+
+      assert String.ends_with?(user.content, "\nhi")
+      assert user.metadata == %{"skills" => ["demo"], "prompt" => "hi"}
+
+      assert_receive {:request, messages}
+      assert List.last(messages).content == user.content
+      assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+
+      Mimic.expect(Sycophant, :generate_text, fn model, messages, _opts ->
+        response(model, messages, "ok")
+      end)
+
+      assert :ok = Session.prompt(id, "again")
+
+      assert_receive %Yach.Event{
+        type: :message,
+        data: %{message: %{message: %{role: :user} = plain}}
+      }
+
+      assert plain.content == "again"
+      assert plain.metadata == %{}
+      assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+      refute_received %Yach.Event{type: :skill_loaded}
+    end
+
+    test "same name replaces, different names accumulate in order", %{cwd: cwd} do
+      write_skill(cwd, "other", "# Other\n")
+
+      Mimic.expect(Sycophant, :generate_text, fn model, messages, _opts ->
+        response(model, messages, "ok")
+      end)
+
+      id = start_session(cwd: cwd)
+      for name <- ["demo", "demo", "other"], do: arm(id, name)
+
+      assert :ok = Session.prompt(id, "hi")
+      assert_receive %Yach.Event{type: :skill_loaded, data: %{name: "demo"}}
+      assert_receive %Yach.Event{type: :skill_loaded, data: %{name: "other"}}
+      refute_received %Yach.Event{type: :skill_loaded}
+
+      assert_receive %Yach.Event{
+        type: :message,
+        data: %{message: %{message: %{role: :user} = user}}
+      }
+
+      assert user.metadata["skills"] == ["demo", "other"]
+      {demo_at, _} = :binary.match(user.content, "<skill name=\"demo\"")
+      {other_at, _} = :binary.match(user.content, "<skill name=\"other\"")
+      assert demo_at < other_at
+      assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+    end
+
+    test "a skill armed during a turn applies to the queued prompt", %{cwd: cwd} do
+      owner = self()
+
+      Mimic.expect(Sycophant, :generate_text, 2, fn model, messages, _opts ->
+        if List.last(messages).content == "first" do
+          send(owner, {:in_turn, self()})
+          receive do: (:go -> :ok)
+        end
+
+        response(model, messages, "ok")
+      end)
+
+      id = start_session(cwd: cwd)
+      assert :ok = Session.prompt(id, "first")
+      assert %Yach.Event{type: :turn_started} = next_event(@turn_events)
+      assert_receive {:in_turn, request}
+      arm(id, "demo")
+      assert {:queued, _} = Session.prompt(id, "second")
+      refute_received %Yach.Event{type: :skill_loaded}
+      send(request, :go)
+
+      assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+      assert %Yach.Event{type: :turn_started} = next_event([:turn_started, :skill_loaded])
+
+      assert %Yach.Event{data: %{name: "demo", source: :user}} =
+               next_event([:turn_started, :skill_loaded])
+
+      assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+    end
+  end
+
+  defp next_event(types) do
+    receive do
+      %Yach.Event{type: type} = event ->
+        if type in types, do: event, else: next_event(types)
+    after
+      1_000 -> flunk("no event of type #{inspect(types)}")
+    end
+  end
+
+  defp arm(id, name) do
+    assert :ok = Session.command(id, "skill", name)
+    assert_receive %Yach.Event{type: :command_finished, data: %{name: "skill", result: :ok}}
+  end
+
+  defp write_skill(cwd, name, body) do
+    dir = Path.join(cwd, ".yach/skills/#{name}")
+    File.mkdir_p!(dir)
+
+    File.write!(
+      Path.join(dir, "SKILL.md"),
+      "---\nname: #{name}\ndescription: #{name}\n---\n#{body}"
+    )
   end
 
   defp expect_read_then_done(call) do

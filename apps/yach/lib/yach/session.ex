@@ -53,6 +53,15 @@ defmodule Yach.Session do
           :ok | {:error, SessionNotFound.t() | Ecto.Changeset.t()}
   def set_model(id, model), do: call(id, {:set_model, model})
 
+  @doc """
+  Arms `skill` (loaded with `Yach.Skills.load/1`) for the next prompt that
+  starts a turn. Arming the same name again replaces it; different names
+  accumulate in order. Armed skills live only in memory.
+  """
+  @spec use_skill(String.t(), Yach.Skill.t()) :: :ok | {:error, SessionNotFound.t()}
+  def use_skill(id, %Yach.Skill{body: body} = skill) when is_binary(body),
+    do: call(id, {:use_skill, skill})
+
   @spec cancel(String.t()) :: :ok | {:error, SessionNotFound.t()}
   def cancel(id), do: call(id, :cancel)
 

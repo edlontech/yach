@@ -27,6 +27,7 @@ defmodule Yach.Session.Server do
       command_timeout: 60_000,
       pending: %{},
       commands: %{},
+      skills: [],
       queue: :queue.new()
     ]
   end
@@ -253,9 +254,14 @@ defmodule Yach.Session.Server do
 
   defp start_turn(data, text) do
     turn_id = Ecto.UUID.generate()
-    data = %{data | turn_id: turn_id, turn_started_at: System.monotonic_time()}
-    data = persist(data, Sycophant.Message.user(text), false)
+    armed = data.skills
+    data = %{data | turn_id: turn_id, turn_started_at: System.monotonic_time(), skills: []}
+    data = persist(data, Yach.Prompt.user(text, armed), false)
     broadcast(data, :turn_started, %{turn_id: turn_id})
+
+    for skill <- armed,
+        do: broadcast(data, :skill_loaded, %{name: skill.name, path: skill.path, source: :user})
+
     broadcast(data, :message, %{message: List.last(data.history)})
 
     :telemetry.execute(
@@ -320,6 +326,11 @@ defmodule Yach.Session.Server do
       {:error, _changeset} = error ->
         {:keep_state, data, [{:reply, from, error}]}
     end
+  end
+
+  defp handle_common(_state, {:call, from}, {:use_skill, skill}, data) do
+    skills = Enum.reject(data.skills, &(&1.name == skill.name)) ++ [skill]
+    {:keep_state, %{data | skills: skills}, [{:reply, from, :ok}]}
   end
 
   defp handle_common(_state, {:call, from}, {:command, name, args}, data) do
