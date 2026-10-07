@@ -1,0 +1,61 @@
+defmodule Yach.PromptTest do
+  use ExUnit.Case, async: true
+
+  alias Yach.Prompt
+  alias Yach.Skill
+
+  @skill %Skill{
+    name: "elixir",
+    description: "Use for Elixir work",
+    path: "/home/me/.agents/skills/elixir/SKILL.md",
+    dir: "/home/me/.agents/skills/elixir",
+    scope: :home_agents
+  }
+
+  describe "system/3" do
+    test "without a base or skills it is the two-sentence default naming cwd" do
+      assert Prompt.system(nil, "/work", []) ==
+               "You are Yach, a coding assistant working in /work. " <>
+                 "Use the available tools to read and change files."
+    end
+
+    test "keeps a custom base and appends the skills listing" do
+      text = Prompt.system("custom base", "/work", [@skill])
+
+      assert String.starts_with?(text, "custom base\n\n# Skills\n\n")
+      assert text =~ "<name>elixir</name>"
+      assert text =~ "<description>Use for Elixir work</description>"
+      assert text =~ "<location>/home/me/.agents/skills/elixir/SKILL.md</location>"
+      assert text =~ "read its SKILL.md with the read tool"
+    end
+
+    test "escapes markup in names and descriptions" do
+      text = Prompt.system(nil, "/work", [%{@skill | description: "a <b> & c"}])
+      assert text =~ "<description>a &lt;b&gt; &amp; c</description>"
+      refute text =~ "<b>"
+    end
+  end
+
+  describe "user/2" do
+    test "without skills it is a plain user message" do
+      assert %Sycophant.Message{role: :user, content: "hi", metadata: metadata} =
+               Prompt.user("hi", [])
+
+      assert metadata == %{}
+    end
+
+    test "with skills it prepends their bodies and marks the metadata" do
+      loaded = %{@skill | body: "# Elixir\n\nDo this.\n"}
+      message = Prompt.user("hi", [loaded])
+
+      assert message.role == :user
+      assert String.ends_with?(message.content, "\nhi")
+
+      assert message.content =~
+               "<skill name=\"elixir\" path=\"/home/me/.agents/skills/elixir/SKILL.md\">\n" <>
+                 "# Elixir\n\nDo this.\n</skill>\n"
+
+      assert message.metadata == %{"skills" => ["elixir"], "prompt" => "hi"}
+    end
+  end
+end
