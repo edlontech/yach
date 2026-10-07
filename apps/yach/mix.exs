@@ -25,6 +25,7 @@ defmodule Yach.MixProject do
     [
       {:yach_sdk, in_umbrella: true},
       {:sycophant, "~> 0.5"},
+      {:ex_json_schema, "~> 0.11"},
       {:quiver, "~> 0.4"},
       {:mdex, "~> 0.14"},
       {:gen_state_machine, "~> 3.0"},
