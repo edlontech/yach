@@ -388,11 +388,14 @@ defmodule Yach.Session.Server do
     stream = &send(server, {:chunk, stream_ref, &1})
     history = Enum.map(data.history, & &1.message)
     model = data.model
-    system_prompt = data.system_prompt
+    base = data.system_prompt
+    cwd = data.cwd
     metadata = %{session_id: data.session.id, model: model}
 
     task =
       Task.Supervisor.async_nolink(data.tasks, fn ->
+        system_prompt = Yach.Prompt.system(base, cwd, Yach.Skills.list(cwd))
+
         :telemetry.span([:yach, :model_request], metadata, fn ->
           {safe_request(model, system_prompt, history, stream), metadata}
         end)
@@ -474,6 +477,7 @@ defmodule Yach.Session.Server do
     data = persist(data, tool_result_message(call, result), false)
     broadcast(data, :tool_call_finished, %{tool_call: call, result: result})
     broadcast(data, :message, %{message: List.last(data.history)})
+    maybe_skill_loaded(data, call, result)
     data = %{data | pending: pending}
     actions = [{{:timeout, call.id}, :cancel}]
 
@@ -483,6 +487,20 @@ defmodule Yach.Session.Server do
       {:keep_state, data, actions}
     end
   end
+
+  defp maybe_skill_loaded(data, %{name: "read", arguments: %{"path" => path}}, {:ok, _})
+       when is_binary(path) do
+    path = Path.expand(path, data.cwd)
+
+    with "SKILL.md" <- Path.basename(path),
+         %Yach.Skill{} = skill <- Enum.find(Yach.Skills.list(data.cwd), &(&1.path == path)) do
+      broadcast(data, :skill_loaded, %{name: skill.name, path: path, source: :model})
+    else
+      _ -> :ok
+    end
+  end
+
+  defp maybe_skill_loaded(_data, _call, _result), do: :ok
 
   defp normalize(_call, {:ok, _} = result), do: result
   defp normalize(_call, {:error, error}) when is_exception(error), do: {:error, error}

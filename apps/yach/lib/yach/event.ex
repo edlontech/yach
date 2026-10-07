@@ -25,6 +25,10 @@ defmodule Yach.Event do
   once a command started by `Yach.Session.command/3` ends, times out or crashes.
   `:ui_notify` has `%{text: String.t()}` and `:ui_status` has
   `%{text: String.t() | nil}`; both come from `Yach.UI` calls made by a command.
+
+  `:skill_loaded` has `%{name: String.t(), path: Path.t(), source: :model | :user}`
+  and is broadcast when the model finishes reading a listed `SKILL.md`, or when
+  an armed skill is applied to a starting turn.
   """
 
   defstruct [:session_id, :type, :data]
@@ -46,5 +50,6 @@ defmodule Yach.Event do
           | :command_finished
           | :ui_notify
           | :ui_status
+          | :skill_loaded
   @type t :: %__MODULE__{session_id: String.t(), type: type(), data: map()}
 end
