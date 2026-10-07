@@ -32,6 +32,7 @@ defmodule Yach.MixProject do
       {:sqlite_vec, "~> 0.1"},
       {:telemetry_metrics, "~> 1.0"},
       {:telemetry_poller, "~> 1.0"},
+      {:phoenix_pubsub, "~> 2.1"},
       {:mimic, "~> 2.0", only: :test}
     ]
   end

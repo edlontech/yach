@@ -24,6 +24,6 @@ defmodule Yach.LiveCaseTest do
     assert hd(events).type == :turn_started
     assert Enum.any?(events, &(&1.type == :text_delta))
     assert List.last(events).data.outcome == :completed
-    assert Registry.lookup(Yach.Session.PubSub, id) == []
+    assert Registry.lookup(Yach.PubSub, "session:" <> id) == []
   end
 end

@@ -157,7 +157,10 @@ defmodule Yach.SessionsTest do
 
     assert Session.status(id) == :idle
     assert Session.history(id) == before_crash
-    assert Enum.any?(Registry.lookup(Yach.Session.PubSub, id), fn {pid, _} -> pid == self() end)
+
+    assert Enum.any?(Registry.lookup(Yach.PubSub, "session:" <> id), fn {pid, _} ->
+             pid == self()
+           end)
   end
 
   def telemetry_message(event, _measurements, metadata, owner) do
