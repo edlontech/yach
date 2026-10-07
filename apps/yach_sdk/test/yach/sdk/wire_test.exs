@@ -1,0 +1,95 @@
+defmodule Yach.SDK.WireTest do
+  use ExUnit.Case, async: true
+
+  alias Yach.SDK.FixturePlugin
+  alias Yach.SDK.Wire
+
+  test "exports the fixture manifest as string-keyed data with callback ids" do
+    assert {:ok, wire, callbacks} = Wire.export_manifest(FixturePlugin)
+
+    assert wire == %{
+             "tools" => [
+               %{
+                 "name" => "fixture_echo",
+                 "description" => "echoes text",
+                 "parameters" => FixturePlugin.Echo.spec().parameters,
+                 "strict" => false
+               }
+             ],
+             "commands" => [%{"name" => "fixture_cmd", "description" => "fixture command"}],
+             "hooks" => [%{"id" => "policy", "event" => "before_tool_call", "timeout" => 5000}],
+             "skills" => ["test/support/skills"]
+           }
+
+    assert callbacks == %{
+             "tool:fixture_echo" => {FixturePlugin.Echo, :call, []},
+             "command:fixture_cmd" => {FixturePlugin.Cmd, :call, []},
+             "hook:policy" => {FixturePlugin.Policy, :call, []}
+           }
+  end
+
+  defmodule Bad do
+    def manifest, do: Process.get(:manifest)
+  end
+
+  defp export(manifest) do
+    Process.put(:manifest, manifest)
+    Wire.export_manifest(Bad)
+  end
+
+  test "rejects duplicate hook ids, unknown events and unknown keys" do
+    hook = %{id: "a", event: "before_tool_call", module: FixturePlugin.Policy}
+    assert {:error, ["duplicate hook id"]} = export(%{hooks: [hook, hook]})
+    assert {:error, ["hook a has unknown event " <> _]} = export(%{hooks: [%{hook | event: "x"}]})
+    assert {:error, ["manifest has unknown keys " <> _]} = export(%{renderers: []})
+    assert {:error, ["hook a timeout" <> _]} = export(%{hooks: [Map.put(hook, :timeout, 0)]})
+  end
+
+  defmodule AtomName do
+    def name, do: :atom
+    def description, do: "d"
+  end
+
+  test "rejects entries that are not modules and command fields that are not strings" do
+    assert {:error, ["tool :nope is not a module" <> _]} = export(%{tools: [:nope]})
+    assert {:error, ["command nil is not a module" <> _]} = export(%{commands: [nil]})
+    assert {:error, ["command " <> _]} = export(%{commands: [AtomName]})
+
+    assert {:error, ["hook a String is not a module" <> _]} =
+             export(%{hooks: [%{id: "a", event: "before_tool_call", module: String}]})
+  end
+
+  test "hook events are listed in the design's order with their mutable fields" do
+    assert Yach.Hook.events() == ["before_tool_call", "before_model_request"]
+    assert Yach.Hook.mutable_fields("before_model_request") == ["system_prompt", "context"]
+  end
+
+  test "validate_manifest/1 accepts the exported shape and rejects atoms and closures" do
+    {:ok, wire, _} = Wire.export_manifest(FixturePlugin)
+    assert Wire.validate_manifest(wire) == {:ok, wire}
+
+    assert {:error, [_ | _]} =
+             Wire.validate_manifest(put_in(wire, ["hooks"], [%{"id" => :policy}]))
+
+    assert {:error, [_ | _]} = Wire.validate_manifest(Map.put(wire, "extra", 1))
+    assert {:error, [_ | _]} = Wire.validate_manifest(put_in(wire, ["skills"], [fn -> 1 end]))
+    assert {:error, [_ | _]} = Wire.validate_manifest("nope")
+  end
+
+  test "results round-trip through encode and decode" do
+    for value <- [:ok, {:ok, "s"}, {:ok, %{"a" => 1}}, {:continue, %{"a" => 1}}, {:deny, "no"}] do
+      assert value |> Wire.encode_result() |> Wire.decode_result() == value
+    end
+
+    assert Wire.encode_result({:error, %RuntimeError{message: "x"}}) ==
+             %{"error" => %{"code" => "exception", "message" => "x"}}
+
+    assert Wire.encode_result({:error, %Yach.Error.Tool.Failed{name: "t", reason: "r"}}) ==
+             %{"error" => %{"code" => "tool", "message" => ~s(Tool t failed: "r")}}
+
+    assert {:error, %{code: "bad_return"}} = Wire.decode_result(Wire.encode_result(:whatever))
+    assert {:error, %{code: "bad_return"}} = Wire.decode_result(Wire.encode_result({:ok, :atom}))
+    assert {:error, %{code: "invalid_result"}} = Wire.decode_result(%{"nope" => 1})
+    assert {:error, %{code: "invalid_result"}} = Wire.decode_result(%{"ok" => :atom})
+  end
+end

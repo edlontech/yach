@@ -1,0 +1,63 @@
+defmodule Yach.SDK.FixturePlugin do
+  @moduledoc "A complete plugin used by the SDK tests and by host node tests."
+  @behaviour Yach.Plugin
+
+  @impl true
+  def manifest do
+    %{
+      tools: [__MODULE__.Echo],
+      commands: [__MODULE__.Cmd],
+      hooks: [%{id: "policy", event: "before_tool_call", module: __MODULE__.Policy}],
+      skills: ["test/support/skills"]
+    }
+  end
+
+  defmodule Echo do
+    @moduledoc false
+    @behaviour Yach.Tool
+
+    @impl true
+    def spec do
+      %{
+        name: "fixture_echo",
+        description: "echoes text",
+        parameters: %{
+          "type" => "object",
+          "properties" => %{"text" => %{"type" => "string"}},
+          "required" => ["text"]
+        }
+      }
+    end
+
+    @impl true
+    def call(%{"text" => "raise"}, _ctx), do: raise("fixture boom")
+    def call(%{"text" => "sleep"}, _ctx), do: Process.sleep(:infinity)
+    def call(%{"text" => text}, _ctx), do: {:ok, text}
+  end
+
+  defmodule Cmd do
+    @moduledoc false
+    @behaviour Yach.Command
+
+    @impl true
+    def name, do: "fixture_cmd"
+    @impl true
+    def description, do: "fixture command"
+    @impl true
+    def call(_args, _ctx), do: :ok
+  end
+
+  defmodule Policy do
+    @moduledoc false
+    @behaviour Yach.Hook
+
+    @impl true
+    def call("before_tool_call", %{"arguments" => %{"text" => "deny"}}, _ctx),
+      do: {:deny, "fixture policy denies"}
+
+    def call("before_tool_call", %{"arguments" => %{"text" => text}} = payload, _ctx),
+      do: {:continue, put_in(payload, ["arguments", "text"], String.upcase(text))}
+
+    def call(_event, _payload, _ctx), do: :ok
+  end
+end
