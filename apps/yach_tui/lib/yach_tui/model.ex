@@ -1,0 +1,358 @@
+defmodule YachTui.Model do
+  @moduledoc """
+  All TUI state and its transitions, as pure functions.
+
+  Transitions return effects (`t:effect/0`) instead of performing them.
+  `YachTui.App` runs each effect against `Yach.Session` or `Yach.Sessions`
+  and feeds the outcome back through `effect_result/3`. The only mutable
+  thing touched here is the `Textarea` NIF reference.
+
+  Status is set only from `:status_changed` events and from attach; it is
+  never inferred from other events.
+  """
+
+  alias ExRatatui.Event.Key
+  alias Yach.Error.Invalid.SessionBusy
+  alias Yach.Error.Invalid.SessionNotFound
+  alias YachTui.Commands
+  alias YachTui.Picker
+  alias YachTui.Transcript
+
+  defstruct session_id: nil,
+            model_name: nil,
+            cwd: nil,
+            status: :idle,
+            turn_started_at: nil,
+            elapsed: 0,
+            timer: nil,
+            transcript: %Transcript{},
+            queue: [],
+            queue_selected: 0,
+            textarea: nil,
+            focus: :input,
+            picker: nil,
+            notice: nil,
+            width: 0,
+            height: 0
+
+  @type focus :: :input | :transcript | :queue | :picker
+  @type effect ::
+          :attach
+          | {:prompt, String.t()}
+          | :cancel
+          | {:dequeue, String.t()}
+          | {:open_picker, :sessions}
+          | {:start, keyword()}
+          | {:resume, String.t()}
+          | {:fork, String.t()}
+          | {:switch, String.t()}
+          | {:timer, :start | :stop}
+  @type t :: %__MODULE__{
+          session_id: String.t(),
+          model_name: String.t() | nil,
+          cwd: Path.t() | nil,
+          status: :idle | :generating | :running_tools,
+          turn_started_at: integer() | nil,
+          elapsed: non_neg_integer(),
+          timer: term(),
+          transcript: Transcript.t(),
+          queue: [%{prompt_id: String.t(), text: String.t()}],
+          queue_selected: non_neg_integer(),
+          textarea: reference(),
+          focus: focus(),
+          picker: Picker.t() | nil,
+          notice: String.t() | nil,
+          width: non_neg_integer(),
+          height: non_neg_integer()
+        }
+
+  @doc "Builds the initial model; `opts` requires `:textarea` and accepts `:width` and `:height`."
+  @spec new(String.t(), keyword()) :: {t(), [effect()]}
+  def new(session_id, opts) do
+    model = %__MODULE__{session_id: session_id, textarea: Keyword.fetch!(opts, :textarea)}
+    {resize(model, Keyword.get(opts, :width, 0), Keyword.get(opts, :height, 0)), [:attach]}
+  end
+
+  @doc """
+  Applies a session event. `quiet?` tells whether the caller's mailbox is
+  empty; deferred transcript measurement runs only then. Events from any
+  session other than the attached one (left in the mailbox after a switch)
+  are ignored.
+  """
+  @spec apply_event(t(), Yach.Event.t(), boolean()) :: {t(), [effect()]}
+  def apply_event(model, event, quiet? \\ true)
+
+  def apply_event(%__MODULE__{session_id: id} = model, %Yach.Event{session_id: other}, _quiet?)
+      when other != id,
+      do: {model, []}
+
+  def apply_event(model, %Yach.Event{type: type, data: data}, quiet?) do
+    {model, effects} = event(model, type, data, quiet?)
+    model = if quiet?, do: transcript(model, &Transcript.measure_dirty/1), else: model
+    {sync(model), effects}
+  end
+
+  defp event(m, :turn_started, _data, _quiet?),
+    do: {%{m | turn_started_at: now(), elapsed: 0}, start_timer(m)}
+
+  defp event(m, :message, %{message: row}, _quiet?),
+    do: {transcript(m, &Transcript.replace_open(&1, row)), []}
+
+  defp event(%__MODULE__{status: :idle} = m, delta, _data, _quiet?)
+       when delta in [:text_delta, :reasoning_delta],
+       do: {m, []}
+
+  defp event(m, :text_delta, %{text: text}, quiet?),
+    do: {transcript(m, &Transcript.append_delta(&1, :assistant, text, quiet?)), []}
+
+  defp event(m, :reasoning_delta, %{text: text}, quiet?),
+    do: {transcript(m, &Transcript.append_delta(&1, :reasoning, text, quiet?)), []}
+
+  defp event(m, :tool_call_started, %{tool_call: call}, _quiet?),
+    do: {transcript(m, &Transcript.tool_started(&1, call)), []}
+
+  defp event(m, :tool_call_finished, %{tool_call: call, result: result}, _quiet?),
+    do: {transcript(m, &Transcript.tool_finished(&1, call, result)), []}
+
+  defp event(m, :turn_finished, %{outcome: outcome}, _quiet?) do
+    m = transcript(m, &Transcript.finalize_turn/1)
+
+    m =
+      case outcome do
+        :cancelled -> transcript(m, &Transcript.notice(&1, "cancelled"))
+        :error -> transcript(m, &Transcript.notice(&1, "turn failed"))
+        _ -> m
+      end
+
+    {%{m | turn_started_at: nil}, stop_timer(m)}
+  end
+
+  defp event(m, :error, %{error: error}, _quiet?),
+    do: {transcript(m, &Transcript.notice(&1, message(error))), []}
+
+  defp event(m, :status_changed, %{status: status}, _quiet?), do: {%{m | status: status}, []}
+
+  defp event(m, :prompt_queued, item, _quiet?), do: {add_queued(m, item), []}
+
+  defp event(m, :prompt_dequeued, %{prompt_id: id}, _quiet?),
+    do: {%{m | queue: Enum.reject(m.queue, &(&1.prompt_id == id))}, []}
+
+  defp event(m, :session_started, _data, _quiet?),
+    do: {%{m | notice: "session recovered"}, [:attach]}
+
+  defp event(m, _type, _data, _quiet?), do: {m, []}
+
+  @doc "Feeds back the outcome of an effect run by the App."
+  @spec effect_result(t(), effect(), term()) :: {t(), [effect()]}
+  def effect_result(model, effect, result) do
+    {model, effects} = result(model, effect, result)
+    {sync(model), effects}
+  end
+
+  defp result(m, :attach, %{info: info, status: status, history: history, queue: queue}) do
+    m = %{
+      m
+      | model_name: info.model,
+        cwd: info.cwd,
+        status: status,
+        queue: queue,
+        transcript: Transcript.from_history(history, m.width, m.transcript.viewport)
+    }
+
+    case status do
+      :idle -> {%{m | turn_started_at: nil}, stop_timer(m)}
+      _busy -> {%{m | turn_started_at: m.turn_started_at || now()}, start_timer(m)}
+    end
+  end
+
+  defp result(m, :attach, {:error, error}), do: {notice(m, message(error)), []}
+
+  defp result(m, {:prompt, text}, {:queued, id}),
+    do: {add_queued(m, %{prompt_id: id, text: text}), []}
+
+  defp result(m, {:prompt, text}, {:error, %SessionBusy{}}) do
+    ExRatatui.textarea_set_value(m.textarea, text)
+    {notice(m, "queue full"), []}
+  end
+
+  defp result(m, {:prompt, _text}, {:error, %SessionNotFound{}}),
+    do: {notice(m, "session gone, resuming"), [{:resume, m.session_id}]}
+
+  defp result(m, {:open_picker, :sessions}, sessions) when is_list(sessions),
+    do: {open_picker(m, :sessions, sessions), []}
+
+  defp result(m, {action, _arg}, {:ok, id}) when action in [:start, :resume, :fork],
+    do: {m, [{:switch, id}]}
+
+  defp result(m, {action, _arg}, {:error, error}) when action in [:start, :resume, :fork],
+    do: {notice(m, message(error)), []}
+
+  defp result(m, {:switch, id}, :ok) do
+    still_running = if m.status == :idle, do: "", else: "; previous session still running"
+    {notice(%{m | session_id: id}, "switched to #{short(id)}" <> still_running), [:attach]}
+  end
+
+  defp result(m, {:timer, :start}, {:ok, timer}), do: {%{m | timer: timer}, []}
+  defp result(m, {:timer, :stop}, _result), do: {%{m | timer: nil}, []}
+  defp result(m, _effect, _result), do: {m, []}
+
+  @doc """
+  Routes a key press by focus. Ctrl-C quits from anywhere; key releases are
+  ignored.
+  """
+  @spec handle_key(t(), ExRatatui.Event.Key.t()) :: {:noreply | :stop, t(), [effect()]}
+  def handle_key(model, key) do
+    case key(model, key) do
+      {:stop, model, effects} -> {:stop, model, effects}
+      {model, effects} -> {:noreply, sync(model), effects}
+    end
+  end
+
+  defp key(m, %Key{kind: "release"}), do: {m, []}
+  defp key(m, %Key{code: "c", modifiers: ["ctrl"]}), do: {:stop, m, []}
+
+  defp key(%__MODULE__{focus: :input} = m, %Key{code: "enter", modifiers: []}) do
+    text = m.textarea |> ExRatatui.textarea_get_value() |> String.trim()
+    ExRatatui.textarea_set_value(m.textarea, "")
+
+    case Commands.parse(text) do
+      :text when text == "" ->
+        {m, []}
+
+      :text ->
+        {m, [{:prompt, text}]}
+
+      {:command, :quit} ->
+        {:stop, m, []}
+
+      {:command, :new} ->
+        {m, [{:start, model: m.model_name, cwd: m.cwd}]}
+
+      {:command, :resume} ->
+        {m, [{:open_picker, :sessions}]}
+
+      {:command, :fork} ->
+        {open_picker(m, :messages, Transcript.fork_candidates(m.transcript)), []}
+
+      {:unknown, command} ->
+        {notice(m, "unknown command #{command}"), []}
+    end
+  end
+
+  defp key(%__MODULE__{focus: :input} = m, %Key{code: "enter"}), do: forward(m, "enter", [])
+  defp key(%__MODULE__{focus: :input} = m, %Key{code: "esc"}), do: {m, [:cancel]}
+  defp key(%__MODULE__{focus: :input} = m, %Key{code: "tab"}), do: {%{m | focus: :transcript}, []}
+
+  defp key(%__MODULE__{focus: :input} = m, %Key{code: code, modifiers: modifiers}),
+    do: forward(m, code, modifiers)
+
+  defp key(%__MODULE__{focus: :transcript} = m, %Key{code: code})
+       when code in ["up", "down", "page_up", "page_down"],
+       do: {transcript(m, &Transcript.select(&1, String.to_existing_atom(code))), []}
+
+  defp key(%__MODULE__{focus: :transcript} = m, %Key{code: "enter"}),
+    do: {transcript(m, &Transcript.toggle_selected/1), []}
+
+  defp key(%__MODULE__{focus: :transcript, queue: []} = m, %Key{code: "tab"}),
+    do: {%{m | focus: :input}, []}
+
+  defp key(%__MODULE__{focus: :transcript} = m, %Key{code: "tab"}), do: {%{m | focus: :queue}, []}
+
+  defp key(%__MODULE__{focus: :queue} = m, %Key{code: "up"}),
+    do: {%{m | queue_selected: max(m.queue_selected - 1, 0)}, []}
+
+  defp key(%__MODULE__{focus: :queue} = m, %Key{code: "down"}),
+    do: {%{m | queue_selected: m.queue_selected + 1}, []}
+
+  defp key(%__MODULE__{focus: :queue} = m, %Key{code: code}) when code in ["delete", "backspace"],
+    do: {m, [{:dequeue, Enum.at(m.queue, m.queue_selected).prompt_id}]}
+
+  defp key(%__MODULE__{focus: :queue} = m, %Key{code: "tab"}), do: {%{m | focus: :input}, []}
+
+  defp key(%__MODULE__{focus: :picker} = m, %Key{code: direction})
+       when direction in ["up", "down"],
+       do: {%{m | picker: Picker.move(m.picker, String.to_existing_atom(direction))}, []}
+
+  defp key(%__MODULE__{focus: :picker, picker: picker} = m, %Key{code: "enter"}) do
+    closed = %{m | picker: nil, focus: :input}
+
+    case {picker.kind, Picker.selected_value(picker)} do
+      {_kind, nil} -> {closed, []}
+      {:sessions, id} -> {closed, [{:resume, id}]}
+      {:messages, row_id} -> {closed, [{:fork, row_id}]}
+    end
+  end
+
+  defp key(%__MODULE__{focus: :picker} = m, %Key{code: "esc"}),
+    do: {%{m | picker: nil, focus: :input}, []}
+
+  defp key(%__MODULE__{focus: focus} = m, %Key{code: "esc"}) when focus in [:transcript, :queue],
+    do: {%{m | focus: :input}, []}
+
+  defp key(m, _key), do: {m, []}
+
+  defp forward(m, code, modifiers) do
+    ExRatatui.textarea_handle_key(m.textarea, code, modifiers)
+    {m, []}
+  end
+
+  @doc "Opens a picker over sessions (from `Yach.Sessions.list/0`) or fork candidates."
+  @spec open_picker(t(), :sessions | :messages, [term()]) :: t()
+  def open_picker(model, :sessions, items),
+    do: %{model | picker: Picker.sessions(items), focus: :picker}
+
+  def open_picker(model, :messages, items),
+    do: %{model | picker: Picker.messages(items), focus: :picker}
+
+  @doc "Applies a new terminal size."
+  @spec resize(t(), non_neg_integer(), non_neg_integer()) :: t()
+  def resize(model, width, height), do: sync(%{model | width: width, height: height})
+
+  @doc "Advances the elapsed clock of the running turn."
+  @spec tick(t()) :: t()
+  def tick(%__MODULE__{turn_started_at: nil} = model), do: model
+  def tick(model), do: %{model | elapsed: div(now() - model.turn_started_at, 1000)}
+
+  @doc "Rows taken by the queue and the input box; shared with `YachTui.View`."
+  @spec rows(t()) :: %{queue: non_neg_integer(), input: pos_integer()}
+  def rows(model) do
+    %{
+      queue: min(length(model.queue), 3),
+      input: min(ExRatatui.textarea_line_count(model.textarea) + 2, 8)
+    }
+  end
+
+  defp sync(m) do
+    rows = rows(m)
+    viewport = max(m.height - 1 - rows.queue - rows.input, 0)
+    t = m.transcript
+
+    m =
+      if {t.width, t.viewport} == {m.width, viewport},
+        do: m,
+        else: %{m | transcript: Transcript.resize(t, m.width, viewport)}
+
+    m = %{m | queue_selected: min(m.queue_selected, max(length(m.queue) - 1, 0))}
+    if m.focus == :queue and m.queue == [], do: %{m | focus: :input}, else: m
+  end
+
+  defp transcript(m, fun), do: %{m | transcript: fun.(m.transcript)}
+
+  defp add_queued(m, %{prompt_id: id, text: text}),
+    do: %{m | queue: Enum.uniq_by(m.queue ++ [%{prompt_id: id, text: text}], & &1.prompt_id)}
+
+  defp start_timer(%__MODULE__{timer: nil}), do: [{:timer, :start}]
+  defp start_timer(_m), do: []
+
+  defp stop_timer(%__MODULE__{timer: nil}), do: []
+  defp stop_timer(_m), do: [{:timer, :stop}]
+
+  defp notice(m, text), do: %{m | notice: text}
+
+  defp message(error) when is_exception(error), do: Exception.message(error)
+  defp message(error), do: inspect(error)
+
+  defp short(id), do: String.slice(id, 0, 8)
+
+  defp now, do: System.monotonic_time(:millisecond)
+end

@@ -1,0 +1,291 @@
+defmodule YachTui.ModelTest do
+  use ExUnit.Case, async: true
+
+  alias ExRatatui.Event.Key
+  alias Sycophant.Message
+  alias Sycophant.ToolCall
+  alias Yach.Error.Invalid.SessionBusy
+  alias Yach.Error.Invalid.SessionNotFound
+  alias YachTui.Model
+
+  @call %ToolCall{id: "c1", name: "read", arguments: %{"path" => "a.ex"}}
+
+  setup do
+    {m, effects} =
+      Model.new("session-1", textarea: ExRatatui.textarea_new(), width: 80, height: 24)
+
+    {m, []} = Model.effect_result(m, :attach, attach_result())
+    %{m: m, effects: effects}
+  end
+
+  describe "attach" do
+    test "new/2 asks to attach and attach loads the session", %{m: m, effects: effects} do
+      assert effects == [:attach]
+      assert {m.model_name, m.cwd, m.status} == {"fake:m", "/tmp", :idle}
+      assert [%{kind: :user, text: "hi"}] = m.transcript.entries
+      assert m.transcript.viewport == 24 - 1 - 0 - 3
+    end
+
+    test "attaching to a busy session starts the clock, an idle one stops it", %{m: m} do
+      {m, effects} = Model.effect_result(m, :attach, attach_result(status: :generating))
+      assert effects == [{:timer, :start}]
+      {m, []} = Model.effect_result(m, {:timer, :start}, {:ok, :tref})
+      assert {_m, [{:timer, :stop}]} = Model.effect_result(m, :attach, attach_result())
+    end
+
+    test "a failed attach shows a notice", %{m: m} do
+      {m, []} = Model.effect_result(m, :attach, {:error, %SessionNotFound{session_id: "x"}})
+      assert m.notice =~ "x"
+    end
+  end
+
+  describe "apply_event/3" do
+    test "a full turn streams into the transcript", %{m: m} do
+      {m, [{:timer, :start}]} = event(m, :turn_started, %{turn_id: "t"})
+      {m, []} = Model.effect_result(m, {:timer, :start}, {:ok, :tref})
+      {m, []} = event(m, :message, %{message: row("u2", Message.user("read it"))})
+      {m, []} = event(m, :status_changed, %{status: :generating})
+      {m, []} = event(m, :reasoning_delta, %{text: "thinking"})
+      {m, []} = event(m, :text_delta, %{text: "let me"})
+
+      {m, []} =
+        event(m, :message, %{
+          message: row("a2", %Message{role: :assistant, content: "let me", tool_calls: [@call]})
+        })
+
+      {m, []} = event(m, :tool_call_started, %{tool_call: @call})
+      {m, []} = event(m, :status_changed, %{status: :running_tools})
+      {m, []} = event(m, :tool_call_finished, %{tool_call: @call, result: {:ok, "body"}})
+      {m, []} = event(m, :status_changed, %{status: :idle})
+      {m, [{:timer, :stop}]} = event(m, :turn_finished, %{turn_id: "t", outcome: :completed})
+
+      assert Enum.map(m.transcript.entries, & &1.kind) == [:user, :user, :assistant, :tool]
+      assert m.status == :idle
+      assert m.turn_started_at == nil
+    end
+
+    test "deltas while idle are ignored", %{m: m} do
+      {m2, []} = event(m, :text_delta, %{text: "late"})
+      assert m2.transcript == m.transcript
+    end
+
+    test "deltas while busy only measure when the mailbox is quiet", %{m: m} do
+      {m, []} = event(m, :status_changed, %{status: :generating})
+
+      {m, []} =
+        Model.apply_event(
+          m,
+          %Yach.Event{session_id: "session-1", type: :text_delta, data: %{text: "x"}},
+          false
+        )
+
+      assert List.last(m.transcript.entries).dirty?
+      {m, []} = event(m, :status_changed, %{status: :generating})
+      refute List.last(m.transcript.entries).dirty?
+    end
+
+    test "cancelled and failed turns, and errors, add notices", %{m: m} do
+      {m, []} = event(m, :turn_finished, %{turn_id: "t", outcome: :cancelled})
+      {m, []} = event(m, :error, %{error: %RuntimeError{message: "provider down"}})
+      {m, []} = event(m, :turn_finished, %{turn_id: "t", outcome: :error})
+
+      assert m.transcript.entries |> Enum.drop(1) |> Enum.map(&{&1.kind, &1.text}) == [
+               notice: "cancelled",
+               notice: "provider down",
+               notice: "turn failed"
+             ]
+    end
+
+    test "mirrors the prompt queue without duplicates", %{m: m} do
+      {m, []} = Model.effect_result(m, {:prompt, "one"}, {:queued, "q1"})
+      {m, []} = event(m, :prompt_queued, %{prompt_id: "q1", text: "one"})
+      {m, []} = event(m, :prompt_queued, %{prompt_id: "q2", text: "two"})
+      assert Enum.map(m.queue, & &1.prompt_id) == ["q1", "q2"]
+      assert m.transcript.viewport == 24 - 1 - 2 - 3
+
+      {m, []} = event(m, :prompt_dequeued, %{prompt_id: "q1", reason: :started})
+      assert m.queue == [%{prompt_id: "q2", text: "two"}]
+    end
+
+    test "ignores events from a previously attached session", %{m: m} do
+      {m, []} = event(m, :status_changed, %{status: :generating})
+      stale = %Yach.Event{session_id: "old", type: :status_changed, data: %{status: :idle}}
+      assert {^m, []} = Model.apply_event(m, stale)
+    end
+
+    test "a restarted server triggers a re-attach", %{m: m} do
+      {m, effects} = event(m, :session_started, %{recovered: true, repaired_orphans: 0})
+      assert effects == [:attach]
+      assert m.notice == "session recovered"
+    end
+  end
+
+  describe "effect_result/3" do
+    test "prompt outcomes", %{m: m} do
+      assert {^m, []} = Model.effect_result(m, {:prompt, "hi"}, :ok)
+
+      {busy, []} =
+        Model.effect_result(m, {:prompt, "keep me"}, {:error, %SessionBusy{session_id: "s"}})
+
+      assert busy.notice == "queue full"
+      assert ExRatatui.textarea_get_value(busy.textarea) == "keep me"
+
+      {gone, effects} =
+        Model.effect_result(m, {:prompt, "x"}, {:error, %SessionNotFound{session_id: "s"}})
+
+      assert effects == [{:resume, "session-1"}]
+      assert gone.notice == "session gone, resuming"
+    end
+
+    test "session actions switch on success and notify on failure", %{m: m} do
+      for effect <- [{:start, model: "fake:m"}, {:resume, "s2"}, {:fork, "row"}] do
+        assert {_m, [{:switch, "s2"}]} = Model.effect_result(m, effect, {:ok, "s2"})
+
+        {failed, []} =
+          Model.effect_result(m, effect, {:error, %SessionNotFound{session_id: "s2"}})
+
+        assert failed.notice =~ "s2"
+      end
+    end
+
+    test "switching re-attaches and warns when the old session is busy", %{m: m} do
+      {switched, [:attach]} = Model.effect_result(m, {:switch, "abcdefgh-123"}, :ok)
+      assert switched.session_id == "abcdefgh-123"
+      assert switched.notice == "switched to abcdefgh"
+
+      {busy, []} = event(m, :status_changed, %{status: :generating})
+      {switched, [:attach]} = Model.effect_result(busy, {:switch, "abcdefgh-123"}, :ok)
+      assert switched.notice == "switched to abcdefgh; previous session still running"
+    end
+
+    test "session list opens the picker; timer and fire-and-forget results", %{m: m} do
+      sessions = [session("s1")]
+      {picked, []} = Model.effect_result(m, {:open_picker, :sessions}, sessions)
+      assert {picked.focus, picked.picker.kind} == {:picker, :sessions}
+
+      assert {^m, []} = Model.effect_result(m, :cancel, :ok)
+      assert {^m, []} = Model.effect_result(m, {:dequeue, "q"}, :ok)
+      {timed, []} = Model.effect_result(m, {:timer, :start}, {:ok, :tref})
+      assert {%{timer: nil}, []} = Model.effect_result(timed, {:timer, :stop}, :ok)
+    end
+
+    test "tick advances elapsed seconds only during a turn", %{m: m} do
+      assert Model.tick(m).elapsed == 0
+      m = %{m | turn_started_at: System.monotonic_time(:millisecond) - 3_500}
+      assert Model.tick(m).elapsed == 3
+    end
+  end
+
+  describe "handle_key/2 in the input" do
+    test "Enter submits text and clears the input", %{m: m} do
+      type(m, "hello")
+      assert {:noreply, m, [{:prompt, "hello"}]} = Model.handle_key(m, key("enter"))
+      assert ExRatatui.textarea_get_value(m.textarea) == ""
+      assert {:noreply, _m, []} = Model.handle_key(m, key("enter"))
+    end
+
+    test "Enter runs slash commands", %{m: m} do
+      assert {:noreply, _, [{:open_picker, :sessions}]} = submit(m, "/resume")
+      assert {:noreply, _, [{:start, [model: "fake:m", cwd: "/tmp"]}]} = submit(m, "/new")
+      assert {:stop, _, []} = submit(m, "/quit")
+      assert {:noreply, unknown, []} = submit(m, "/model x")
+      assert unknown.notice == "unknown command /model"
+
+      {:noreply, fork, []} = submit(m, "/fork")
+      assert {fork.focus, fork.picker.kind} == {:picker, :messages}
+      assert fork.picker.items == [{"user  hi", "u1"}]
+    end
+
+    test "Shift-Enter and Alt-Enter insert newlines and grow the input", %{m: m} do
+      type(m, "a")
+      {:noreply, m, []} = Model.handle_key(m, key("enter", ["shift"]))
+      type(m, "b")
+      {:noreply, m, []} = Model.handle_key(m, key("enter", ["alt"]))
+      assert ExRatatui.textarea_get_value(m.textarea) == "a\nb\n"
+      assert Model.rows(m).input == 5
+      assert m.transcript.viewport == 24 - 1 - 5
+    end
+
+    test "Esc cancels, Ctrl-C quits, Tab moves to the transcript, releases are ignored", %{m: m} do
+      assert {:noreply, _, [:cancel]} = Model.handle_key(m, key("esc"))
+      assert {:stop, _, []} = Model.handle_key(m, key("c", ["ctrl"]))
+      assert {:noreply, %{focus: :transcript}, []} = Model.handle_key(m, key("tab"))
+      assert {:noreply, ^m, []} = Model.handle_key(m, %Key{code: "x", kind: "release"})
+    end
+  end
+
+  describe "handle_key/2 in other focuses" do
+    test "transcript navigation and expansion", %{m: m} do
+      {:noreply, m, []} = Model.handle_key(m, key("tab"))
+      {:noreply, m, []} = Model.handle_key(m, key("up"))
+      assert m.transcript.selected == 0
+      {:noreply, m, []} = Model.handle_key(m, key("enter"))
+      assert hd(m.transcript.entries).expanded?
+      assert {:noreply, %{focus: :input}, []} = Model.handle_key(m, key("tab"))
+      assert {:noreply, %{focus: :input}, []} = Model.handle_key(m, key("esc"))
+
+      {m, []} = Model.effect_result(m, {:prompt, "q"}, {:queued, "q1"})
+      assert {:noreply, %{focus: :queue}, []} = Model.handle_key(m, key("tab"))
+    end
+
+    test "queue selection and removal", %{m: m} do
+      {m, []} = Model.effect_result(m, {:prompt, "one"}, {:queued, "q1"})
+      {m, []} = Model.effect_result(m, {:prompt, "two"}, {:queued, "q2"})
+      m = %{m | focus: :queue}
+
+      assert {:noreply, _, [{:dequeue, "q1"}]} = Model.handle_key(m, key("delete"))
+      {:noreply, m, []} = Model.handle_key(m, key("down"))
+      assert {:noreply, _, [{:dequeue, "q2"}]} = Model.handle_key(m, key("backspace"))
+      assert {:noreply, %{focus: :input}, []} = Model.handle_key(m, key("esc"))
+
+      {emptied, []} = event(m, :prompt_dequeued, %{prompt_id: "q1", reason: :removed})
+      {emptied, []} = event(emptied, :prompt_dequeued, %{prompt_id: "q2", reason: :removed})
+      assert emptied.focus == :input
+    end
+
+    test "picker selection emits resume or fork and closes", %{m: m} do
+      picker = Model.open_picker(m, :sessions, [session("s9")])
+
+      assert {:noreply, %{picker: nil, focus: :input}, [{:resume, "s9"}]} =
+               Model.handle_key(picker, key("enter"))
+
+      assert {:noreply, %{picker: nil, focus: :input}, []} = Model.handle_key(picker, key("esc"))
+
+      forks = Model.open_picker(m, :messages, [{"user  a", "r1"}, {"user  b", "r2"}])
+      {:noreply, forks, []} = Model.handle_key(forks, key("up"))
+      assert {:noreply, _, [{:fork, "r1"}]} = Model.handle_key(forks, key("enter"))
+
+      empty = Model.open_picker(m, :messages, [])
+      assert {:noreply, %{picker: nil}, []} = Model.handle_key(empty, key("enter"))
+    end
+  end
+
+  defp session(id),
+    do: %{id: id, root_session_id: id, model: "fake:m", updated_at: ~U[2026-10-06 10:00:00Z]}
+
+  defp type(m, text), do: ExRatatui.textarea_insert_str(m.textarea, text)
+
+  defp submit(m, text) do
+    ExRatatui.textarea_set_value(m.textarea, text)
+    Model.handle_key(m, key("enter"))
+  end
+
+  defp event(m, type, data),
+    do: Model.apply_event(m, %Yach.Event{session_id: "session-1", type: type, data: data})
+
+  defp attach_result(overrides \\ []) do
+    Map.merge(
+      %{
+        info: %{id: "session-1", root_session_id: "session-1", model: "fake:m", cwd: "/tmp"},
+        status: :idle,
+        history: [row("u1", Message.user("hi"))],
+        queue: []
+      },
+      Map.new(overrides)
+    )
+  end
+
+  defp row(id, message), do: %Yach.Store.Message{id: id, message: message}
+
+  defp key(code, modifiers \\ []), do: %Key{code: code, kind: "press", modifiers: modifiers}
+end
