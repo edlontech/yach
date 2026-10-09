@@ -165,8 +165,21 @@ defmodule YachTui.Model do
     {%{m | turn_started_at: nil}, stop_timer(m)}
   end
 
-  defp event(m, :compaction_finished, %{outcome: {:error, error}}),
-    do: {transcript(m, &Transcript.notice(&1, "compaction failed: " <> message(error))), []}
+  defp event(m, :compaction_started, %{reason: :manual}),
+    do: {%{m | turn_started_at: now(), elapsed: 0}, start_timer(m)}
+
+  defp event(m, :compaction_finished, %{reason: reason, outcome: outcome}) do
+    m =
+      case outcome do
+        {:error, error} ->
+          transcript(m, &Transcript.notice(&1, "compaction failed: " <> message(error)))
+
+        _ ->
+          m
+      end
+
+    if reason == :manual, do: {%{m | turn_started_at: nil}, stop_timer(m)}, else: {m, []}
+  end
 
   defp event(m, :error, %{error: error}),
     do: {transcript(m, &Transcript.notice(&1, message(error))), []}

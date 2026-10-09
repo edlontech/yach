@@ -136,4 +136,47 @@ defmodule YachTui.CompactionTest do
     assert m.status == :compacting
     assert [%{kind: :notice, text: "compaction failed: provider down"}] = m.transcript.entries
   end
+
+  test "a manual compaction runs the status clock from zero and stops it when finished" do
+    {m, [:attach]} =
+      Model.new("session-1", textarea: ExRatatui.textarea_new(), width: 80, height: 24)
+
+    m = %{m | elapsed: 37}
+
+    apply =
+      &Model.apply_event(&2, %Yach.Event{
+        session_id: "session-1",
+        type: elem(&1, 0),
+        data: elem(&1, 1)
+      })
+
+    {m, [{:timer, :start}]} = apply.({:compaction_started, %{reason: :manual}}, m)
+    assert m.elapsed == 0
+    assert is_integer(m.turn_started_at)
+    {m, []} = Model.effect_result(m, {:timer, :start}, {:ok, :tref})
+
+    {m, [{:timer, :stop}]} =
+      apply.({:compaction_finished, %{reason: :manual, outcome: :ok, tokens_before: nil}}, m)
+
+    assert m.turn_started_at == nil
+  end
+
+  test "auto compaction inside a turn leaves the turn clock alone" do
+    {m, [:attach]} =
+      Model.new("session-1", textarea: ExRatatui.textarea_new(), width: 80, height: 24)
+
+    m = %{m | turn_started_at: 1, elapsed: 5, timer: :tref}
+
+    apply =
+      &Model.apply_event(&2, %Yach.Event{
+        session_id: "session-1",
+        type: elem(&1, 0),
+        data: elem(&1, 1)
+      })
+
+    assert {^m, []} = apply.({:compaction_started, %{reason: :auto}}, m)
+
+    assert {^m, []} =
+             apply.({:compaction_finished, %{reason: :auto, outcome: :ok, tokens_before: 1}}, m)
+  end
 end
