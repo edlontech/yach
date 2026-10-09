@@ -24,10 +24,10 @@ defmodule Yach.Tools do
 
   @impl true
   def init(_opts) do
-    Enum.reduce_while(builtins(), {:ok, []}, fn module, {:ok, registered} ->
+    Enum.find_value(builtins(), {:ok, nil}, fn module ->
       case Registry.register(Entry.from_module(module)) do
-        :ok -> {:cont, {:ok, [module | registered]}}
-        {:error, reason} -> {:halt, {:stop, reason}}
+        :ok -> nil
+        {:error, reason} -> {:stop, reason}
       end
     end)
   end

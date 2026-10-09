@@ -13,9 +13,6 @@ defmodule Yach.Session.Server do
     defstruct [
       :session,
       :history,
-      :cwd,
-      :model,
-      :system_prompt,
       :tasks,
       :request_ref,
       :request_pid,
@@ -50,23 +47,18 @@ defmodule Yach.Session.Server do
     history = History.load(session.head_message_id)
     orphans = History.orphaned_tool_calls(history)
 
-    data = %Data{
-      session: session,
-      history: history,
-      cwd: session.cwd,
-      model: session.model,
-      system_prompt: session.system_prompt,
-      tasks: Registry.whereis({:tasks, session.id}),
-      tool_timeout: Keyword.get(Keyword.get(opts, :opts, []), :tool_timeout) || 120_000,
-      command_timeout: Keyword.get(Keyword.get(opts, :opts, []), :command_timeout) || 60_000,
-      started_at: System.monotonic_time()
-    }
-
     data =
-      Enum.reduce(orphans, data, fn call, acc ->
-        result = Sycophant.Message.tool_result(call, "interrupted")
-        persist(acc, %{result | metadata: Map.put(result.metadata, "status", "interrupted")})
-      end)
+      struct!(
+        Data,
+        [
+          session: session,
+          history: history,
+          tasks: Registry.whereis({:tasks, session.id}),
+          started_at: System.monotonic_time()
+        ] ++ Keyword.take(opts, [:tool_timeout, :command_timeout])
+      )
+
+    data = Enum.reduce(orphans, data, &persist(&2, interrupted_result(&1)))
 
     :telemetry.execute(
       [:yach, :session, :start],
@@ -218,18 +210,13 @@ defmodule Yach.Session.Server do
     finish_tool(data, ref, {:error, crashed}, nil)
   end
 
-  def running_tools({:timeout, call_id}, :tool_timeout, data) do
+  def running_tools({:timeout, call_id}, {:tool_timeout, timeout}, data) do
     case Enum.find(data.pending, fn {_, {call, _}} -> call.id == call_id end) do
       {ref, {call, pid}} ->
         Task.Supervisor.terminate_child(data.tasks, pid)
         Process.demonitor(ref, [:flush])
-
-        finish_tool(
-          data,
-          ref,
-          {:error, %Yach.Error.Tool.Timeout{name: call.name, timeout: data.tool_timeout}},
-          nil
-        )
+        error = %Yach.Error.Tool.Timeout{name: call.name, timeout: timeout}
+        finish_tool(data, ref, {:error, error}, nil)
 
       nil ->
         {:keep_state, data}
@@ -243,9 +230,7 @@ defmodule Yach.Session.Server do
       Enum.reduce(data.pending, {data, []}, fn {ref, {call, pid}}, {acc, actions} ->
         Task.Supervisor.terminate_child(acc.tasks, pid)
         Process.demonitor(ref, [:flush])
-        result = Sycophant.Message.tool_result(call, "interrupted")
-        message = %{result | metadata: Map.put(result.metadata, "status", "interrupted")}
-        acc = persist(acc, message, false)
+        acc = persist(acc, interrupted_result(call), false)
 
         broadcast(acc, :tool_call_finished, %{
           tool_call: call,
@@ -283,9 +268,15 @@ defmodule Yach.Session.Server do
     request_model(data)
   end
 
+  defp interrupted_result(call) do
+    result = Sycophant.Message.tool_result(call, "interrupted")
+    %{result | metadata: Map.put(result.metadata, "status", "interrupted")}
+  end
+
   defp enqueue(from, text, data) do
     if :queue.len(data.queue) >= @queue_limit do
-      busy(from, data)
+      busy = %Yach.Error.Invalid.SessionBusy{session_id: data.session.id}
+      {:keep_state, data, [{:reply, from, {:error, busy}}]}
     else
       id = Ecto.UUID.generate()
       broadcast(data, :prompt_queued, %{prompt_id: id, text: text})
@@ -293,11 +284,6 @@ defmodule Yach.Session.Server do
       {:keep_state, %{data | queue: :queue.in({id, text}, data.queue)},
        [{:reply, from, {:queued, id}}]}
     end
-  end
-
-  defp busy(from, data) do
-    {:keep_state, data,
-     [{:reply, from, {:error, %Yach.Error.Invalid.SessionBusy{session_id: data.session.id}}}]}
   end
 
   defp handle_common(state, {:call, from}, :status, data) do
@@ -331,7 +317,7 @@ defmodule Yach.Session.Server do
     case Store.update_session(data.session, %{model: model}) do
       {:ok, session} ->
         broadcast(data, :model_changed, %{model: model})
-        {:keep_state, %{data | session: session, model: model}, [{:reply, from, :ok}]}
+        {:keep_state, %{data | session: session}, [{:reply, from, :ok}]}
 
       {:error, _changeset} = error ->
         {:keep_state, data, [{:reply, from, error}]}
@@ -344,9 +330,11 @@ defmodule Yach.Session.Server do
   end
 
   defp handle_common(_state, {:call, from}, {:command, name, args}, data) do
-    case Enum.find(Yach.Plugins.entries(data.cwd).commands, &(&1.name == name)) do
+    %{id: session_id, cwd: cwd, model: model} = data.session
+
+    case Enum.find(Yach.Plugins.entries(cwd).commands, &(&1.name == name)) do
       %Yach.Command.Entry{} = entry ->
-        context = %{session_id: data.session.id, cwd: data.cwd, model: data.model, server: self()}
+        context = %{session_id: session_id, cwd: cwd, model: model, server: self()}
 
         task =
           Task.Supervisor.async_nolink(data.tasks, fn -> run_command(entry, args, context) end)
@@ -456,22 +444,21 @@ defmodule Yach.Session.Server do
     {:keep_state, close_request(data, request_id, {:error, :timeout})}
   end
 
-  defp handle_common(_state, {:call, from}, {:attach_client}, data) do
+  defp handle_common(_state, {:call, from}, :attach_client, data) do
     {pid, _tag} = from
     client = %{pid: pid, ref: Process.monitor(pid), id: Ecto.UUID.generate()}
     {:keep_state, %{data | clients: data.clients ++ [client]}, [{:reply, from, {:ok, client.id}}]}
   end
 
-  defp handle_common(_state, {:call, from}, {:detach_client}, data) do
+  defp handle_common(_state, {:call, from}, :detach_client, data) do
     {pid, _tag} = from
     {:keep_state, drop_client(data, pid, {:error, :cancelled}), [{:reply, from, :ok}]}
   end
 
   defp handle_common(_state, :cast, {:prepared, call_id, arguments}, data) do
     if Enum.any?(data.pending, fn {_ref, {call, _pid}} -> call.id == call_id end) do
-      data = %{data | prepared: Map.put(data.prepared, call_id, arguments)}
       broadcast(data, :tool_call_prepared, %{tool_call_id: call_id, arguments: arguments})
-      {:keep_state, data}
+      {:keep_state, %{data | prepared: Map.put(data.prepared, call_id, arguments)}}
     else
       {:keep_state, data}
     end
@@ -510,7 +497,7 @@ defmodule Yach.Session.Server do
     do: handle_common(state, :cast, {:clear_source, plugin_id}, data)
 
   defp handle_common(_state, :info, {:plugins, :restarted}, data) do
-    cwd = data.cwd
+    cwd = data.session.cwd
     Task.Supervisor.start_child(data.tasks, fn -> Yach.Plugins.reload(cwd) end)
     {:keep_state, data}
   end
@@ -528,18 +515,9 @@ defmodule Yach.Session.Server do
     stream_ref = make_ref()
     stream = &send(server, {:chunk, stream_ref, &1})
     rows = data.history
-    model = data.model
-    base = data.system_prompt
-    cwd = data.cwd
-    metadata = %{session_id: data.session.id, model: model}
-
-    context = %{
-      session_id: data.session.id,
-      cwd: cwd,
-      model: model,
-      server: server,
-      source: "core"
-    }
+    %{id: session_id, model: model, system_prompt: base, cwd: cwd} = data.session
+    metadata = %{session_id: session_id, model: model}
+    context = %{session_id: session_id, cwd: cwd, model: model, server: server, source: "core"}
 
     task =
       Task.Supervisor.async_nolink(data.tasks, fn ->
@@ -571,6 +549,8 @@ defmodule Yach.Session.Server do
     end
   end
 
+  # Re-raises any provider crash as a generic error so the original reason,
+  # which may carry request contents, never reaches the crash log.
   defp safe_request(model, system_prompt, history, stream, specs) do
     Yach.Provider.request(model, system_prompt, history, stream, tools: specs)
   catch
@@ -582,14 +562,15 @@ defmodule Yach.Session.Server do
   end
 
   defp start_tools(data, calls) do
-    case Yach.Plugins.snapshot(data.cwd) do
+    case Yach.Plugins.snapshot(data.session.cwd) do
       {:ok, snapshot} -> start_tool_tasks(data, calls, snapshot)
       {:error, error} -> fail_tools(data, calls, error)
     end
   end
 
   defp start_tool_tasks(data, calls, snapshot) do
-    context = %{session_id: data.session.id, cwd: data.cwd, server: self(), source: "core"}
+    %{id: session_id, cwd: cwd} = data.session
+    context = %{session_id: session_id, cwd: cwd, server: self(), source: "core"}
     timeout = Yach.Hooks.budget(snapshot, "before_tool_call") + data.tool_timeout
 
     pending =
@@ -601,7 +582,7 @@ defmodule Yach.Session.Server do
         {task.ref, {call, task.pid}}
       end)
 
-    actions = for call <- calls, do: {{:timeout, call.id}, timeout, :tool_timeout}
+    actions = for call <- calls, do: {{:timeout, call.id}, timeout, {:tool_timeout, timeout}}
     {%{data | pending: pending}, actions}
   end
 
@@ -621,7 +602,7 @@ defmodule Yach.Session.Server do
     :telemetry.span([:yach, :tool_call], metadata, fn ->
       {result, audit} = execute_tool(call, context, snapshot)
       stop = Map.merge(metadata, %{policy: audit.policy, hook_id: audit.hook_id})
-      {{normalize(call, result), audit}, stop}
+      {{result, audit}, stop}
     end)
   end
 
@@ -630,8 +611,7 @@ defmodule Yach.Session.Server do
       {:ok, arguments, hook_id} ->
         GenServer.cast(context.server, {:prepared, call.id, arguments})
         entry = Enum.find(snapshot.tools, &(&1.spec.name == call.name))
-        audit = %{policy: "allowed", hook_id: hook_id, effective_arguments: arguments}
-        {Yach.Tool.Entry.call(entry, arguments, context), audit}
+        {Yach.Tool.Entry.call(entry, arguments, context), %{policy: "allowed", hook_id: hook_id}}
 
       {:error, %Yach.Error.Hook.Denied{} = error} ->
         {{:error, error}, %{policy: "denied", hook_id: error.hook_id}}
@@ -670,7 +650,7 @@ defmodule Yach.Session.Server do
     audit = audit || %{policy: if(prepared, do: "allowed", else: "unavailable"), hook_id: nil}
 
     audit_metadata = %{
-      "effective_arguments" => prepared || audit[:effective_arguments],
+      "effective_arguments" => prepared,
       "policy" => audit.policy,
       "hook_id" => audit.hook_id
     }
@@ -700,10 +680,11 @@ defmodule Yach.Session.Server do
 
   defp maybe_skill_loaded(data, %{name: "read", arguments: %{"path" => path}}, {:ok, _})
        when is_binary(path) do
-    path = Path.expand(path, data.cwd)
+    cwd = data.session.cwd
+    path = Path.expand(path, cwd)
 
     with "SKILL.md" <- Path.basename(path),
-         %Yach.Skill{} = skill <- Enum.find(Yach.Skills.list(data.cwd), &(&1.path == path)) do
+         %Yach.Skill{} = skill <- Enum.find(Yach.Skills.list(cwd), &(&1.path == path)) do
       broadcast(data, :skill_loaded, %{name: skill.name, path: path, source: :model})
     else
       _ -> :ok

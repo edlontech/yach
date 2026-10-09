@@ -65,26 +65,12 @@ defmodule Yach.Command.Registry do
     end
   end
 
+  @doc "Finds a built-in entry by name."
   @spec lookup(String.t(), Registry.registry()) :: {:ok, Entry.t()} | :error
   def lookup(name, registry \\ __MODULE__) do
     case Registry.lookup(registry, name) do
       [{_pid, entry}] -> {:ok, entry}
       [] -> :error
-    end
-  end
-
-  @doc "Finds `name` among built-ins, then among the given scopes in order."
-  @spec lookup_visible(String.t(), [String.t()], Registry.registry()) :: {:ok, Entry.t()} | :error
-  def lookup_visible(name, scope_keys, registry \\ __MODULE__) do
-    with :error <- lookup(name, registry) do
-      Enum.find_value(scope_keys, :error, &scoped_lookup(registry, &1, name))
-    end
-  end
-
-  defp scoped_lookup(registry, scope_key, name) do
-    case Registry.select(registry, [{{{scope_key, :_, name}, :_, :"$1"}, [], [:"$1"]}]) do
-      [entry | _] -> {:ok, entry}
-      [] -> nil
     end
   end
 
@@ -98,13 +84,4 @@ defmodule Yach.Command.Registry do
   @spec list_owned(String.t(), String.t(), Registry.registry()) :: [Entry.t()]
   def list_owned(scope_key, plugin_id, registry \\ __MODULE__),
     do: Registry.select(registry, [{{{scope_key, plugin_id, :_}, :_, :"$1"}, [], [:"$1"]}])
-
-  @doc "Built-in entries followed by the scoped entries visible to `scope_keys`."
-  @spec list_visible([String.t()], Registry.registry()) :: [Entry.t()]
-  def list_visible(scope_keys, registry \\ __MODULE__) do
-    list(registry) ++
-      Enum.flat_map(scope_keys, fn scope_key ->
-        Registry.select(registry, [{{{scope_key, :_, :_}, :_, :"$1"}, [], [:"$1"]}])
-      end)
-  end
 end

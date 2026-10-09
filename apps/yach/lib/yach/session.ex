@@ -69,10 +69,10 @@ defmodule Yach.Session do
   and closes its open requests when it exits.
   """
   @spec attach_client(String.t()) :: {:ok, String.t()} | {:error, SessionNotFound.t()}
-  def attach_client(id), do: call(id, {:attach_client})
+  def attach_client(id), do: call(id, :attach_client)
 
   @spec detach_client(String.t()) :: :ok | {:error, SessionNotFound.t()}
-  def detach_client(id), do: call(id, {:detach_client})
+  def detach_client(id), do: call(id, :detach_client)
 
   @doc """
   Answers a `:ui_request` addressed to the calling client. `result` is

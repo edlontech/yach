@@ -30,15 +30,10 @@ defmodule Yach.Sessions do
 
   @spec resume(String.t()) :: {:ok, String.t()} | {:error, SessionNotFound.t()}
   def resume(id) do
-    case Registry.whereis({:server, id}) do
-      pid when is_pid(pid) ->
-        {:ok, id}
-
-      nil ->
-        case Store.fetch_session(id) do
-          {:ok, session} -> start_child(session, [])
-          :error -> {:error, %SessionNotFound{session_id: id}}
-        end
+    if Registry.whereis({:server, id}) do
+      {:ok, id}
+    else
+      with {:ok, session} <- find_session(id), do: start_child(session, [])
     end
   end
 
@@ -47,23 +42,19 @@ defmodule Yach.Sessions do
     with {:ok, session} <- find_session(id),
          {:ok, message} <- find_message(message_id),
          {:ok, owner} <- Store.fetch_session(message.session_id),
-         true <- owner.root_session_id == session.root_session_id do
-      fork_id = Ecto.UUID.generate()
-
-      with {:ok, fork} <-
-             Store.insert_session(%{
-               id: fork_id,
-               root_session_id: session.root_session_id,
-               model: session.model,
-               system_prompt: session.system_prompt,
-               cwd: session.cwd,
-               head_message_id: message_id
-             }) do
-        start_child(fork, [])
-      end
+         true <- owner.root_session_id == session.root_session_id,
+         {:ok, fork} <-
+           Store.insert_session(%{
+             id: Ecto.UUID.generate(),
+             root_session_id: session.root_session_id,
+             model: session.model,
+             system_prompt: session.system_prompt,
+             cwd: session.cwd,
+             head_message_id: message_id
+           }) do
+      start_child(fork, [])
     else
-      false -> {:error, %MessageNotFound{message_id: message_id}}
-      :error -> {:error, %MessageNotFound{message_id: message_id}}
+      bad when bad in [false, :error] -> {:error, %MessageNotFound{message_id: message_id}}
       error -> error
     end
   end
@@ -101,8 +92,7 @@ defmodule Yach.Sessions do
     case DynamicSupervisor.start_child(
            __MODULE__,
            {Yach.Session.Supervisor,
-            session: session,
-            opts: [tool_timeout: opts[:tool_timeout], command_timeout: opts[:command_timeout]]}
+            [session: session] ++ Keyword.take(opts, [:tool_timeout, :command_timeout])}
          ) do
       {:ok, _pid} -> {:ok, session.id}
       {:error, {:already_started, _pid}} -> {:ok, session.id}

@@ -15,6 +15,11 @@ defmodule Yach.Session.HooksTest do
     def call(_event, _payload, _ctx), do: {:deny, "not today"}
   end
 
+  defmodule Pass do
+    @moduledoc false
+    def call(_event, _payload, _ctx), do: :ok
+  end
+
   defmodule Extra do
     @moduledoc false
     def call("before_model_request", payload, _ctx),
@@ -50,6 +55,18 @@ defmodule Yach.Session.HooksTest do
     assert result.message.metadata["policy"] == "allowed"
     assert result.message.metadata["hook_id"] == "rewrite"
     assert result.message.metadata["status"] == "ok"
+  end
+
+  test "a tool timeout reports the budget it was given, hook time included" do
+    stub_snapshot([%{hook("pass", "before_tool_call", Pass) | timeout: 50}])
+    script_tool_turn(%Sycophant.ToolCall{id: "c1", name: "read", arguments: %{"path" => "x"}})
+    Mimic.stub(Yach.Tools.Read, :call, fn _args, _ctx -> Process.sleep(5_000) end)
+
+    id = start_session(tool_timeout: 100)
+    assert :ok = Session.prompt(id, "read")
+
+    assert %{result: {:error, %Yach.Error.Tool.Timeout{timeout: 150}}} =
+             List.last(events_until(:tool_call_finished)).data
   end
 
   test "a denying hook yields an error result and the turn continues" do
@@ -151,7 +168,7 @@ defmodule Yach.Session.HooksTest do
       scope_keys: ["global"],
       safety: false,
       hooks: hooks,
-      tools: Yach.Tool.Registry.list_visible(["global"]),
+      tools: Yach.Tool.Registry.list(),
       commands: []
     }
   end

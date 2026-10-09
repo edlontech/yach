@@ -26,7 +26,7 @@ defmodule Yach.Tools.Read do
     path = Path.expand(path, cwd)
 
     case File.read(path) do
-      {:ok, content} -> select_lines(content, args)
+      {:ok, content} -> select_lines(content, Map.get(args, "offset", 1), Map.get(args, "limit"))
       {:error, :enoent} -> {:error, "no such file: #{path}"}
       {:error, reason} -> {:error, "#{reason}: #{path}"}
     end
@@ -34,21 +34,15 @@ defmodule Yach.Tools.Read do
 
   def call(_, _), do: {:error, "missing path"}
 
-  defp select_lines(content, args) do
-    offset = Map.get(args, "offset", 1)
-    limit = Map.get(args, "limit")
+  defp select_lines(content, 1, nil), do: {:ok, content}
 
-    cond do
-      not is_integer(offset) or offset < 1 or
-          (not is_nil(limit) and (not is_integer(limit) or limit < 0)) ->
-        {:error, "offset must be positive and limit must be non-negative integers"}
-
-      offset == 1 and is_nil(limit) ->
-        {:ok, content}
-
-      true ->
-        lines = String.split(content, ~r/(?<=\n)/, trim: true)
-        {:ok, lines |> Enum.slice(offset - 1, limit || length(lines)) |> Enum.join()}
-    end
+  defp select_lines(content, offset, limit)
+       when is_integer(offset) and offset > 0 and
+              (is_nil(limit) or (is_integer(limit) and limit >= 0)) do
+    lines = String.split(content, ~r/(?<=\n)/, trim: true)
+    {:ok, lines |> Enum.slice(offset - 1, limit || length(lines)) |> Enum.join()}
   end
+
+  defp select_lines(_content, _offset, _limit),
+    do: {:error, "offset must be positive and limit must be non-negative integers"}
 end

@@ -17,7 +17,7 @@ defmodule Yach.Session.Supervisor do
 
     children = [
       {Task.Supervisor, name: Registry.via({:tasks, session.id})},
-      {Yach.Session.Server, session: session, opts: Keyword.get(opts, :opts, [])}
+      {Yach.Session.Server, opts}
     ]
 
     Supervisor.init(children, strategy: :one_for_all)

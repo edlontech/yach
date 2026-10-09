@@ -29,17 +29,16 @@ defmodule Yach.Hooks do
 
   @type hook_ref :: Yach.Plugins.hook_ref() | %{node: :local, module: module()}
 
-  @doc "The hooks that run for `event`, safety last when enabled."
-  @spec chain(Yach.Plugins.snapshot(), String.t()) :: [hook_ref()]
-  def chain(snapshot, event) do
-    hooks = Enum.filter(snapshot.hooks, &(&1.event == event))
-    if snapshot.safety and event == "before_tool_call", do: hooks ++ [@safety], else: hooks
-  end
-
-  @doc "The sum of the chain's timeouts for `event`."
+  @doc "The sum of the timeouts of the hooks that run for `event`."
   @spec budget(Yach.Plugins.snapshot(), String.t()) :: non_neg_integer()
   def budget(snapshot, event),
     do: snapshot |> chain(event) |> Enum.map(& &1.timeout) |> Enum.sum()
+
+  @spec chain(Yach.Plugins.snapshot(), String.t()) :: [hook_ref()]
+  defp chain(snapshot, event) do
+    hooks = Enum.filter(snapshot.hooks, &(&1.event == event))
+    if snapshot.safety and event == "before_tool_call", do: hooks ++ [@safety], else: hooks
+  end
 
   @doc "Runs `before_tool_call`; returns the effective arguments and the last hook that changed them."
   @spec before_tool(

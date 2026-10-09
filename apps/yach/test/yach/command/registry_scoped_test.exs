@@ -21,15 +21,13 @@ defmodule Yach.Command.RegistryScopedTest do
              Registry.register_scoped(entry("quit"), "global", "p", @reg)
   end
 
-  test "built-ins come first in the visible list and scoped lookups respect scopes" do
+  test "built-ins and scoped entries are listed apart, scoped ones per scope" do
     assert :ok = Registry.register_scoped(entry("review"), "project:/a", "p1", @reg)
     assert :ok = Registry.register(entry("tools"), @reg)
 
-    assert Enum.map(Registry.list_visible(["global", "project:/a"], @reg), & &1.name) ==
-             ["tools", "review"]
-
-    assert {:ok, %Entry{name: "review"}} = Registry.lookup_visible("review", ["project:/a"], @reg)
-    assert :error = Registry.lookup_visible("review", ["global"], @reg)
+    assert Enum.map(Registry.list(@reg), & &1.name) == ["tools"]
+    assert [%Entry{name: "review"}] = Registry.list_owned("project:/a", "p1", @reg)
+    assert Registry.list_owned("global", "p1", @reg) == []
 
     assert {:error, {:invalid_name, "/x"}} =
              Registry.register_scoped(entry("/x"), "global", "p", @reg)

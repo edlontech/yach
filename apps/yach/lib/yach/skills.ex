@@ -19,10 +19,10 @@ defmodule Yach.Skills do
 
   `trusted?:` (default `Yach.ProjectTrust.trusted?/1`) decides whether the
   project folders are included; `plugin_dirs:` (default
-  `Yach.Plugins.skill_dirs/1`) are appended as `{:plugin, dir, plugin_id}`.
+  `Yach.Plugins.skill_dirs/1`) are appended. Entries are `{scope, dir, plugin_id}`,
+  where `plugin_id` is `nil` outside plugins.
   """
-  @spec dirs(Path.t(), Path.t(), keyword()) ::
-          [{Skill.scope(), Path.t()} | {:plugin, Path.t(), String.t()}]
+  @spec dirs(Path.t(), Path.t(), keyword()) :: [{Skill.scope(), Path.t(), String.t() | nil}]
   def dirs(cwd, home, opts \\ []) do
     cwd = Path.expand(cwd)
     home = Path.expand(home)
@@ -30,8 +30,8 @@ defmodule Yach.Skills do
     project =
       if Keyword.get_lazy(opts, :trusted?, fn -> Yach.ProjectTrust.trusted?(cwd) end),
         do: [
-          {:project_yach, Path.join(cwd, ".yach/skills")},
-          {:project_agents, Path.join(cwd, ".agents/skills")}
+          {:project_yach, Path.join(cwd, ".yach/skills"), nil},
+          {:project_agents, Path.join(cwd, ".agents/skills"), nil}
         ],
         else: []
 
@@ -39,8 +39,8 @@ defmodule Yach.Skills do
 
     project ++
       [
-        {:home_yach, Path.join(home, ".yach/skills")},
-        {:home_agents, Path.join(home, ".agents/skills")}
+        {:home_yach, Path.join(home, ".yach/skills"), nil},
+        {:home_agents, Path.join(home, ".agents/skills"), nil}
       ] ++ for({id, dir} <- plugins, do: {:plugin, dir, id})
   end
 
@@ -50,8 +50,7 @@ defmodule Yach.Skills do
     home = Keyword.get(opts, :home, System.user_home!())
 
     for(
-      entry <- dirs(cwd, home, opts),
-      {scope, dir, plugin} = source(entry),
+      {scope, dir, plugin} <- dirs(cwd, home, opts),
       skill_dir <- dir |> Path.join("*") |> Path.wildcard() |> Enum.sort(),
       path = Path.join(skill_dir, "SKILL.md"),
       File.regular?(path),
@@ -60,9 +59,6 @@ defmodule Yach.Skills do
     )
     |> Enum.uniq_by(& &1.name)
   end
-
-  defp source({:plugin, dir, plugin}), do: {:plugin, dir, plugin}
-  defp source({scope, dir}), do: {scope, dir, nil}
 
   @doc "Finds the skill named `name` visible from `cwd`; same options as `list/2`."
   @spec fetch(Path.t(), String.t(), keyword()) :: {:ok, Skill.t()} | :error

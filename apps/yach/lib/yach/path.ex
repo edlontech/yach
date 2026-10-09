@@ -30,15 +30,18 @@ defmodule Yach.Path do
   defp walk(current, [component | rest], links) do
     candidate = Path.join(current, component)
 
-    with {:ok, %File.Stat{type: type}} <- File.lstat(candidate),
-         {:symlink, {:ok, target}} <- {type, type == :symlink and File.read_link(candidate)} do
-      [root | components] = target |> Path.absname(current) |> Path.split()
-      walk(root, components ++ rest, links + 1)
-    else
-      {_type, false} -> walk(candidate, rest, links)
+    case File.lstat(candidate) do
+      {:ok, %File.Stat{type: :symlink}} -> follow(candidate, current, rest, links)
+      {:ok, _stat} -> walk(candidate, rest, links)
       {:error, :enoent} -> walk(candidate, rest, links)
       {:error, reason} -> {:error, reason}
-      {:symlink, {:error, reason}} -> {:error, reason}
+    end
+  end
+
+  defp follow(link, current, rest, links) do
+    with {:ok, target} <- File.read_link(link) do
+      [root | components] = target |> Path.absname(current) |> Path.split()
+      walk(root, components ++ rest, links + 1)
     end
   end
 end
