@@ -81,7 +81,7 @@ defmodule YachTui.Model do
           session_id: String.t(),
           model_name: String.t() | nil,
           cwd: Path.t() | nil,
-          status: :idle | :generating | :running_tools,
+          status: :idle | :generating | :running_tools | :compacting,
           turn_started_at: integer() | nil,
           elapsed: non_neg_integer(),
           timer: term(),
@@ -164,6 +164,9 @@ defmodule YachTui.Model do
 
     {%{m | turn_started_at: nil}, stop_timer(m)}
   end
+
+  defp event(m, :compaction_finished, %{outcome: {:error, error}}),
+    do: {transcript(m, &Transcript.notice(&1, "compaction failed: " <> message(error))), []}
 
   defp event(m, :error, %{error: error}),
     do: {transcript(m, &Transcript.notice(&1, message(error))), []}

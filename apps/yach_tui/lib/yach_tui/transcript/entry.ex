@@ -1,7 +1,9 @@
 defmodule YachTui.Transcript.Entry do
   @moduledoc """
   One transcript block: a user or assistant message, a reasoning block, a tool
-  call with its result, or a notice.
+  call with its result, a compaction marker, or a notice.
+
+  Compaction entries keep their collapsed label in `result`.
 
   `height` memoizes the measured row count; `dirty?` marks text that changed
   without being re-measured yet.
@@ -20,7 +22,7 @@ defmodule YachTui.Transcript.Entry do
             height: 1,
             dirty?: false
 
-  @type kind :: :user | :assistant | :reasoning | :tool | :notice
+  @type kind :: :user | :assistant | :reasoning | :tool | :compaction | :notice
   @type status :: :pending | :ok | :error | :interrupted | nil
   @type t :: %__MODULE__{
           id: integer() | String.t() | nil,

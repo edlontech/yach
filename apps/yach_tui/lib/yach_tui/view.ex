@@ -116,7 +116,14 @@ defmodule YachTui.View do
 
   defp status_text(model) do
     glyph = Enum.at(@spinner, rem(model.elapsed, length(@spinner)))
-    label = if model.status == :running_tools, do: "running tools", else: "generating"
+
+    label =
+      case model.status do
+        :compacting -> "compacting"
+        :running_tools -> "running tools"
+        :generating -> "generating"
+      end
+
     glyph <> " " <> label
   end
 

@@ -13,6 +13,7 @@ defmodule YachTui.Transcript do
   alias ExRatatui.Style
   alias ExRatatui.Widgets.Markdown
   alias ExRatatui.Widgets.Paragraph
+  alias Yach.Session.Compaction
   alias YachTui.Measure
   alias YachTui.Transcript.Entry
 
@@ -85,10 +86,10 @@ defmodule YachTui.Transcript do
   the open streamed entry. Rows already shown and tool results are ignored.
   """
   @spec replace_open(t(), Yach.Store.Message.t()) :: t()
-  def replace_open(t, %{id: id, message: message}) do
+  def replace_open(t, %{id: id, message: message} = row) do
     cond do
       Enum.any?(t.entries, &(&1.row_id == id)) -> t
-      message.role == :user -> append(t, new(:user, user_text(message), row_id: id))
+      message.role == :user -> append(t, user_entry(row))
       message.role == :assistant -> replace_assistant(t, id, message.content || "")
       true -> t
     end
@@ -247,6 +248,17 @@ defmodule YachTui.Transcript do
     end
   end
 
+  defp user_entry(%{id: id, message: message} = row) do
+    if Compaction.marker?(row) do
+      %{"reason" => reason, "tokens_before" => tokens} = message.metadata["compaction"]
+      token_label = if tokens == nil, do: "", else: ", ~#{round(tokens / 1000)}k tokens"
+      label = "context compacted (#{reason}#{token_label})"
+      new(:compaction, message.content, row_id: id, result: label)
+    else
+      new(:user, user_text(message), row_id: id)
+    end
+  end
+
   defp user_text(%{metadata: %{"skills" => [_ | _] = names, "prompt" => prompt}}),
     do: "[skill: #{Enum.join(names, ", ")}] #{prompt}"
 
@@ -261,8 +273,8 @@ defmodule YachTui.Transcript do
 
   defp append(t, entry), do: follow(%{t | entries: t.entries ++ [measure(entry, t.width)]})
 
-  defp history_entry(%{id: id, message: %{role: :user} = message}, acc),
-    do: [new(:user, user_text(message), row_id: id) | acc]
+  defp history_entry(%{message: %{role: :user}} = row, acc),
+    do: [user_entry(row) | acc]
 
   defp history_entry(%{id: id, message: %{role: :assistant} = message}, acc) do
     acc =
@@ -316,6 +328,12 @@ defmodule YachTui.Transcript do
 
   defp widget_for(%Entry{kind: :reasoning, text: text}, _width),
     do: %Paragraph{text: "▾ thinking\n" <> text, style: @dim, wrap: true}
+
+  defp widget_for(%Entry{kind: :compaction, expanded?: false, result: label}, width),
+    do: %Paragraph{text: truncate("▸ " <> label, width), style: @dim}
+
+  defp widget_for(%Entry{kind: :compaction, text: text}, _width),
+    do: %Paragraph{text: "▾ context compacted\n" <> text, style: @dim, wrap: true}
 
   defp widget_for(%Entry{kind: :tool, expanded?: false} = e, width),
     do: %Paragraph{text: truncate("▸ " <> tool_header(e), width)}
