@@ -134,6 +134,16 @@ defmodule YachTui.AppTest do
     assert_screen(pid, "/quit  exit")
   end
 
+  test "the command menu lists runtime commands and Enter runs the selected one" do
+    {_id, pid} = start_app()
+
+    for char <- String.graphemes("/to"), do: press(pid, char)
+    assert_screen(pid, "/tools  list the registered tools")
+
+    press(pid, "enter")
+    assert_screen(pid, "bash:")
+  end
+
   defp start_app(opts \\ []) do
     id = start_session(opts)
     :ok = Session.subscribe(id)

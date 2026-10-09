@@ -70,6 +70,18 @@ defmodule YachTui.ViewTest do
     assert m |> Model.open_picker(:messages, []) |> draw() =~ "no messages"
   end
 
+  test "shows the command menu right above the input", %{m: m} do
+    commands = [{"/models", "switch the model"}, {"/new", "start a fresh session"}]
+    menu = %{m | completion: YachTui.Completion.match(commands, "/")}
+    lines = menu |> draw() |> String.split("\n")
+
+    assert Enum.at(lines, 30 - 3 - 3) =~ "/models  switch the model"
+    assert Enum.at(lines, 30 - 3 - 2) =~ "/new     start a fresh session"
+
+    refute draw(%{m | completion: YachTui.Completion.match(commands, "/x")}) =~ "/models"
+    refute draw(%{menu | focus: :transcript}) =~ "/models"
+  end
+
   test "asks for a bigger terminal below 20x6", %{m: m} do
     assert draw(m, 19, 5) =~ "terminal too small"
     refute draw(m, 19, 5) =~ "question"

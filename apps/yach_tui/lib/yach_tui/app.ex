@@ -43,9 +43,9 @@ defmodule YachTui.App do
     {reply, run(model, effects)}
   end
 
-  def handle_event(%Event.Paste{content: content}, %Model{focus: :input} = model) do
-    ExRatatui.textarea_insert_str(model.textarea, content)
-    {:noreply, Model.resize(model, model.width, model.height)}
+  def handle_event(%Event.Paste{content: content}, model) do
+    {model, effects} = Model.paste(model, content)
+    {:noreply, run(model, effects)}
   end
 
   def handle_event(%Event.Resize{width: width, height: height}, model),
@@ -108,16 +108,8 @@ defmodule YachTui.App do
   defp execute({:command, name, args}, model),
     do: Session.command(model.session_id, name, args)
 
-  defp execute(:help, model) do
-    commands =
-      if model.cwd,
-        do: Yach.Plugins.entries(model.cwd).commands,
-        else: Yach.Command.Registry.list()
-
-    runtime = for entry <- commands, do: {"/" <> entry.name, entry.description}
-
-    {:ok, Commands.list() ++ Enum.sort(runtime)}
-  end
+  defp execute(:help, model), do: {:ok, command_list(model)}
+  defp execute(:load_commands, model), do: command_list(model)
 
   defp execute(:cancel, model), do: Session.cancel(model.session_id)
   defp execute({:dequeue, prompt_id}, model), do: Session.dequeue(model.session_id, prompt_id)
@@ -135,6 +127,16 @@ defmodule YachTui.App do
 
   defp execute({:timer, :start}, _model), do: :timer.send_interval(1_000, :tick)
   defp execute({:timer, :stop}, model), do: :timer.cancel(model.timer)
+
+  defp command_list(model) do
+    commands =
+      if model.cwd,
+        do: Yach.Plugins.entries(model.cwd).commands,
+        else: Yach.Command.Registry.list()
+
+    runtime = for entry <- commands, do: {"/" <> entry.name, entry.description}
+    Commands.list() ++ Enum.sort(runtime)
+  end
 
   defp ask_trust?(cwd) do
     project? =

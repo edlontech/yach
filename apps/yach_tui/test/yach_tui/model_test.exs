@@ -219,6 +219,54 @@ defmodule YachTui.ModelTest do
     end
   end
 
+  describe "command completion" do
+    @commands [{"/models", "switch the model"}, {"/new", "start"}, {"/tools", "list tools"}]
+
+    test "typing a slash loads the commands once and filters by prefix", %{m: m} do
+      {:noreply, m, [:load_commands]} = Model.handle_key(m, key("/"))
+      {m, []} = Model.effect_result(m, :load_commands, @commands)
+      assert length(m.completion.items) == 3
+
+      {:noreply, m, []} = Model.handle_key(m, key("n"))
+      assert m.completion.items == [{"/new", "start"}]
+
+      {:noreply, m, []} = Model.handle_key(m, key(" "))
+      assert m.completion == nil
+    end
+
+    test "Enter runs the selected command, Up and Down move", %{m: m} do
+      m = typed(m, "/")
+      {:noreply, m, []} = Model.handle_key(m, key("down"))
+      {:noreply, m, []} = Model.handle_key(m, key("down"))
+      {:noreply, m, []} = Model.handle_key(m, key("up"))
+
+      assert {:noreply, %{completion: nil}, [{:start, _}]} = Model.handle_key(m, key("enter"))
+      assert ExRatatui.textarea_get_value(m.textarea) == ""
+    end
+
+    test "Tab completes the word and leaves the cursor after it", %{m: m} do
+      m = typed(m, "/to")
+      {:noreply, m, []} = Model.handle_key(m, key("tab"))
+      assert {m.focus, m.completion} == {:input, nil}
+
+      {:noreply, m, []} = Model.handle_key(m, key("x"))
+      assert ExRatatui.textarea_get_value(m.textarea) == "/tools x"
+    end
+
+    test "with no match the keys keep their usual meaning", %{m: m} do
+      m = typed(m, "/zz")
+      assert m.completion.items == []
+      assert {:noreply, _, [{:command, "zz", ""}]} = Model.handle_key(m, key("enter"))
+    end
+
+    test "pasting updates the menu", %{m: m} do
+      m = typed(m, "/to")
+      {m, []} = Model.paste(m, "ols a")
+      assert m.completion == nil
+      assert {:noreply, _, [{:command, "tools", "a"}]} = Model.handle_key(m, key("enter"))
+    end
+  end
+
   describe "handle_key/2 in other focuses" do
     test "transcript navigation and expansion", %{m: m} do
       {:noreply, m, []} = Model.handle_key(m, key("tab"))
@@ -350,6 +398,19 @@ defmodule YachTui.ModelTest do
     do: %{id: id, root_session_id: id, model: "fake:m", updated_at: ~U[2026-10-06 10:00:00Z]}
 
   defp type(m, text), do: ExRatatui.textarea_insert_str(m.textarea, text)
+
+  defp typed(m, text) do
+    text
+    |> String.graphemes()
+    |> Enum.reduce(m, fn char, m ->
+      {:noreply, m, effects} = Model.handle_key(m, key(char))
+
+      Enum.reduce(effects, m, fn :load_commands, m ->
+        {m, []} = Model.effect_result(m, :load_commands, @commands)
+        m
+      end)
+    end)
+  end
 
   defp submit(m, text) do
     ExRatatui.textarea_set_value(m.textarea, text)

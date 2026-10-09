@@ -13,11 +13,13 @@ defmodule YachTui.View do
   alias ExRatatui.Text.Line
   alias ExRatatui.Text.Span
   alias ExRatatui.Widgets.Block
+  alias ExRatatui.Widgets.Clear
   alias ExRatatui.Widgets.List
   alias ExRatatui.Widgets.Paragraph
   alias ExRatatui.Widgets.Popup
   alias ExRatatui.Widgets.Textarea
   alias ExRatatui.Widgets.WidgetList
+  alias YachTui.Completion
   alias YachTui.Dialog
   alias YachTui.Model
   alias YachTui.Transcript
@@ -54,9 +56,36 @@ defmodule YachTui.View do
          }, input}
       ] ++
         queue_rows(model, queue) ++
-        widget_rows(model, widgets) ++ picker(model, area) ++ dialog(model, area)
+        widget_rows(model, widgets) ++
+        completion(model, input) ++ picker(model, area) ++ dialog(model, area)
     end
   end
+
+  defp completion(
+         %Model{focus: :input, completion: %Completion{items: [_ | _] = items} = c},
+         input
+       ) do
+    pad = items |> Enum.map(&String.length(elem(&1, 0))) |> Enum.max()
+
+    lines =
+      for {word, description} <- items, do: String.pad_trailing(word, pad + 2) <> description
+
+    width = min(Enum.max(Enum.map(lines, &String.length/1)) + 2, input.width)
+    height = min(length(lines) + 2, min(10, input.y))
+    rect = %Rect{x: input.x, y: input.y - height, width: width, height: height}
+
+    [
+      {%Clear{}, rect},
+      {%List{
+         items: lines,
+         selected: c.selected,
+         highlight_style: @selected,
+         block: %Block{borders: [:all]}
+       }, rect}
+    ]
+  end
+
+  defp completion(_model, _input), do: []
 
   defp transcript(%Model{transcript: t, focus: focus}) do
     %WidgetList{

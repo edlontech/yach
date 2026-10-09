@@ -19,6 +19,7 @@ defmodule YachTui.Model do
   alias Yach.Error.Invalid.SessionBusy
   alias Yach.Error.Invalid.SessionNotFound
   alias YachTui.Commands
+  alias YachTui.Completion
   alias YachTui.Dialog
   alias YachTui.Picker
   alias YachTui.Transcript
@@ -40,6 +41,8 @@ defmodule YachTui.Model do
             client_id: nil,
             dialog: %Dialog{},
             widgets: %{},
+            commands: [],
+            completion: nil,
             width: 0,
             height: 0
 
@@ -60,6 +63,7 @@ defmodule YachTui.Model do
           | {:timer, :start | :stop}
           | {:command, String.t(), String.t()}
           | :help
+          | :load_commands
           | {:ui_reply, reference(), {:ok, boolean()} | {:error, :cancelled}}
           | {:trust, Path.t()}
           | {:check_trust, Path.t()}
@@ -81,6 +85,8 @@ defmodule YachTui.Model do
           client_id: String.t() | nil,
           dialog: Dialog.t(),
           widgets: %{{String.t(), String.t()} => [String.t()]},
+          commands: [Completion.item()],
+          completion: Completion.t() | nil,
           width: non_neg_integer(),
           height: non_neg_integer()
         }
@@ -230,6 +236,9 @@ defmodule YachTui.Model do
   defp result(m, {:check_trust, cwd}, ask?),
     do: {%{m | dialog: ask_trust(m.dialog, ask?, cwd)}, []}
 
+  defp result(m, :load_commands, pairs) when is_list(pairs),
+    do: {%{m | commands: pairs, completion: Completion.match(pairs, input(m))}, []}
+
   defp result(m, :help, {:ok, pairs}),
     do:
       {transcript(
@@ -289,9 +298,26 @@ defmodule YachTui.Model do
   defp key(%__MODULE__{dialog: %Dialog{queue: [request | _]}} = m, %Key{} = key),
     do: dialog_key(m, request, key)
 
-  defp key(%__MODULE__{focus: :input} = m, %Key{code: "enter", modifiers: []}) do
-    text = m.textarea |> ExRatatui.textarea_get_value() |> String.trim()
+  defp key(
+         %__MODULE__{focus: :input, completion: %Completion{items: [_ | _]} = c} = m,
+         %Key{code: code, modifiers: []}
+       )
+       when code in ["up", "down"],
+       do: {%{m | completion: Completion.move(c, String.to_existing_atom(code))}, []}
+
+  defp key(
+         %__MODULE__{focus: :input, completion: %Completion{items: [_ | _]} = c} = m,
+         %Key{code: "tab", modifiers: []}
+       ) do
     ExRatatui.textarea_set_value(m.textarea, "")
+    ExRatatui.textarea_insert_str(m.textarea, Completion.selected(c) <> " ")
+    {%{m | completion: nil}, []}
+  end
+
+  defp key(%__MODULE__{focus: :input} = m, %Key{code: "enter", modifiers: []}) do
+    text = submitted(m)
+    ExRatatui.textarea_set_value(m.textarea, "")
+    m = %{m | completion: nil}
 
     case Commands.parse(text) do
       :text when text == "" ->
@@ -424,8 +450,33 @@ defmodule YachTui.Model do
 
   defp forward(m, code, modifiers) do
     ExRatatui.textarea_handle_key(m.textarea, code, modifiers)
-    {m, []}
+    input_changed(m)
   end
+
+  @doc "Inserts pasted `content` into the input when it has focus."
+  @spec paste(t(), String.t()) :: {t(), [effect()]}
+  def paste(%__MODULE__{focus: :input} = model, content) do
+    ExRatatui.textarea_insert_str(model.textarea, content)
+    {model, effects} = input_changed(model)
+    {sync(model), effects}
+  end
+
+  def paste(model, _content), do: {model, []}
+
+  # Refreshes the command menu; asks for the current command list each time a
+  # `/word` starts, so plugin commands registered since the last one show up.
+  defp input_changed(m) do
+    completion = Completion.match(m.commands, input(m))
+    load = if m.completion == nil and completion != nil, do: [:load_commands], else: []
+    {%{m | completion: completion}, load}
+  end
+
+  defp input(m), do: ExRatatui.textarea_get_value(m.textarea)
+
+  defp submitted(%__MODULE__{completion: %Completion{items: [_ | _]} = c}),
+    do: Completion.selected(c)
+
+  defp submitted(m), do: m |> input() |> String.trim()
 
   @doc """
   Opens a picker over sessions (from `Yach.Sessions.list/0`), fork candidates
