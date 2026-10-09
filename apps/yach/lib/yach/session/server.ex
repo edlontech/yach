@@ -31,6 +31,7 @@ defmodule Yach.Session.Server do
       clients: [],
       requests: %{},
       widgets: %{},
+      prepared: %{},
       queue: :queue.new()
     ]
   end
@@ -78,6 +79,9 @@ defmodule Yach.Session.Server do
       }
     )
 
+    Yach.Plugins.attach(session.cwd)
+    Yach.Plugins.subscribe(session.cwd)
+
     broadcast(data, :session_started, %{
       recovered: history != [],
       repaired_orphans: length(orphans)
@@ -117,7 +121,8 @@ defmodule Yach.Session.Server do
         turn_started_at: nil,
         request_ref: nil,
         request_pid: nil,
-        pending: %{}
+        pending: %{},
+        prepared: %{}
     }
 
     case :queue.out(data.queue) do
@@ -200,16 +205,17 @@ defmodule Yach.Session.Server do
   def running_tools(:enter, _old_state, data),
     do: {:keep_state, status(data, :running_tools)}
 
-  def running_tools(:info, {ref, result}, %{pending: pending} = data)
+  def running_tools(:info, {ref, {result, audit}}, %{pending: pending} = data)
       when is_map_key(pending, ref) do
     Process.demonitor(ref, [:flush])
-    finish_tool(data, ref, result)
+    finish_tool(data, ref, result, audit)
   end
 
   def running_tools(:info, {:DOWN, ref, :process, _pid, reason}, %{pending: pending} = data)
       when is_map_key(pending, ref) do
     {call, _} = Map.fetch!(pending, ref)
-    finish_tool(data, ref, {:error, %Yach.Error.Tool.Crashed{name: call.name, reason: reason}})
+    crashed = %Yach.Error.Tool.Crashed{name: call.name, reason: reason}
+    finish_tool(data, ref, {:error, crashed}, nil)
   end
 
   def running_tools({:timeout, call_id}, :tool_timeout, data) do
@@ -221,7 +227,8 @@ defmodule Yach.Session.Server do
         finish_tool(
           data,
           ref,
-          {:error, %Yach.Error.Tool.Timeout{name: call.name, timeout: data.tool_timeout}}
+          {:error, %Yach.Error.Tool.Timeout{name: call.name, timeout: data.tool_timeout}},
+          nil
         )
 
       nil ->
@@ -460,6 +467,16 @@ defmodule Yach.Session.Server do
     {:keep_state, drop_client(data, pid, {:error, :cancelled}), [{:reply, from, :ok}]}
   end
 
+  defp handle_common(_state, :cast, {:prepared, call_id, arguments}, data) do
+    if Enum.any?(data.pending, fn {_ref, {call, _pid}} -> call.id == call_id end) do
+      data = %{data | prepared: Map.put(data.prepared, call_id, arguments)}
+      broadcast(data, :tool_call_prepared, %{tool_call_id: call_id, arguments: arguments})
+      {:keep_state, data}
+    else
+      {:keep_state, data}
+    end
+  end
+
   defp handle_common(_state, :cast, {:clear_source, source}, data) do
     data =
       Enum.reduce(data.widgets, data, fn
@@ -489,6 +506,9 @@ defmodule Yach.Session.Server do
     end
   end
 
+  defp handle_common(state, :info, {:plugins, :node_down, plugin_id}, data),
+    do: handle_common(state, :cast, {:clear_source, plugin_id}, data)
+
   defp handle_common(_state, :info, _message, data), do: {:keep_state, data}
 
   defp handle_common(_state, {:call, from}, _request, data) do
@@ -501,26 +521,52 @@ defmodule Yach.Session.Server do
     server = self()
     stream_ref = make_ref()
     stream = &send(server, {:chunk, stream_ref, &1})
-    history = Enum.map(data.history, & &1.message)
+    rows = data.history
     model = data.model
     base = data.system_prompt
     cwd = data.cwd
     metadata = %{session_id: data.session.id, model: model}
 
+    context = %{
+      session_id: data.session.id,
+      cwd: cwd,
+      model: model,
+      server: server,
+      source: "core"
+    }
+
     task =
       Task.Supervisor.async_nolink(data.tasks, fn ->
-        system_prompt = Yach.Prompt.system(base, cwd, Yach.Skills.list(cwd))
-
         :telemetry.span([:yach, :model_request], metadata, fn ->
-          {safe_request(model, system_prompt, history, stream), metadata}
+          {prepare_request(base, rows, model, stream, context), metadata}
         end)
       end)
 
     %{data | request_ref: task.ref, request_pid: task.pid, stream_ref: stream_ref}
   end
 
-  defp safe_request(model, system_prompt, history, stream) do
-    Yach.Provider.request(model, system_prompt, history, stream)
+  defp prepare_request(base, rows, model, stream, context) do
+    system_prompt = Yach.Prompt.system(base, context.cwd, Yach.Skills.list(context.cwd))
+
+    with {:ok, snapshot} <- Yach.Plugins.snapshot(%{cwd: context.cwd}),
+         specs = Enum.map(snapshot.tools, & &1.spec),
+         payload = Yach.Plugin.Payload.model_payload(system_prompt, rows, model, specs),
+         {:ok, %{system_prompt: prompt, context: blocks}} <-
+           Yach.Hooks.before_model(snapshot, payload, context) do
+      history = Enum.map(rows, & &1.message)
+      safe_request(model, join_prompt([prompt | blocks]), history, stream, specs)
+    end
+  end
+
+  defp join_prompt(parts) do
+    case Enum.reject(parts, &is_nil/1) do
+      [] -> nil
+      parts -> Enum.join(parts, "\n\n")
+    end
+  end
+
+  defp safe_request(model, system_prompt, history, stream, specs) do
+    Yach.Provider.request(model, system_prompt, history, stream, tools: specs)
   catch
     _, _ -> raise request_failed()
   end
@@ -530,37 +576,63 @@ defmodule Yach.Session.Server do
   end
 
   defp start_tools(data, calls) do
-    context = %{session_id: data.session.id, cwd: data.cwd, server: self()}
+    case Yach.Plugins.snapshot(%{cwd: data.cwd}) do
+      {:ok, snapshot} -> start_tool_tasks(data, calls, snapshot)
+      {:error, error} -> fail_tools(data, calls, error)
+    end
+  end
+
+  defp start_tool_tasks(data, calls, snapshot) do
+    context = %{session_id: data.session.id, cwd: data.cwd, server: self(), source: "core"}
+    timeout = Yach.Hooks.budget(snapshot, "before_tool_call") + data.tool_timeout
 
     pending =
       Map.new(calls, fn call ->
-        task = Task.Supervisor.async_nolink(data.tasks, fn -> run_tool(call, context) end)
+        task =
+          Task.Supervisor.async_nolink(data.tasks, fn -> run_tool(call, context, snapshot) end)
+
         broadcast(data, :tool_call_started, %{tool_call: call})
         {task.ref, {call, task.pid}}
       end)
 
-    actions =
-      for {_ref, {call, _pid}} <- pending,
-          do: {{:timeout, call.id}, data.tool_timeout, :tool_timeout}
-
+    actions = for call <- calls, do: {{:timeout, call.id}, timeout, :tool_timeout}
     {%{data | pending: pending}, actions}
   end
 
-  defp run_tool(call, context) do
+  defp fail_tools(data, calls, error) do
+    audit = %{policy: "unavailable", hook_id: nil}
+    for call <- calls, do: broadcast(data, :tool_call_started, %{tool_call: call})
+    refs = Enum.map(calls, &{make_ref(), &1})
+    pending = Map.new(refs, fn {ref, call} -> {ref, {call, nil}} end)
+    actions = for {ref, _call} <- refs, do: {:next_event, :info, {ref, {{:error, error}, audit}}}
+    {%{data | pending: pending}, actions}
+  end
+
+  defp run_tool(call, context, snapshot) do
+    context = Map.put(context, :tool_call_id, call.id)
     metadata = %{session_id: context.session_id, tool_call_id: call.id, tool_name: call.name}
 
     :telemetry.span([:yach, :tool_call], metadata, fn ->
-      result =
-        case Yach.Tool.Registry.lookup(call.name) do
-          {:ok, entry} ->
-            Yach.Tool.Entry.call(entry, call.arguments, Map.put(context, :tool_call_id, call.id))
-
-          :error ->
-            {:error, %Yach.Error.Tool.UnknownTool{name: call.name}}
-        end
-
-      {normalize(call, result), metadata}
+      {result, audit} = execute_tool(call, context, snapshot)
+      stop = Map.merge(metadata, %{policy: audit.policy, hook_id: audit.hook_id})
+      {{normalize(call, result), audit}, stop}
     end)
+  end
+
+  defp execute_tool(call, context, snapshot) do
+    case Yach.Hooks.before_tool(snapshot, call, context) do
+      {:ok, arguments, hook_id} ->
+        GenServer.cast(context.server, {:prepared, call.id, arguments})
+        entry = Enum.find(snapshot.tools, &(&1.spec.name == call.name))
+        audit = %{policy: "allowed", hook_id: hook_id, effective_arguments: arguments}
+        {Yach.Tool.Entry.call(entry, arguments, context), audit}
+
+      {:error, %Yach.Error.Hook.Denied{} = error} ->
+        {{:error, error}, %{policy: "denied", hook_id: error.hook_id}}
+
+      {:error, error} ->
+        {{:error, error}, %{policy: "failed", hook_id: Map.get(error, :hook_id)}}
+    end
   end
 
   defp run_command(entry, args, context) do
@@ -586,13 +658,30 @@ defmodule Yach.Session.Server do
   defp normalize_command(name, other),
     do: {:error, %Yach.Error.Command.Failed{name: name, reason: {:bad_return, other}}}
 
-  defp finish_tool(data, ref, result) do
+  defp finish_tool(data, ref, result, audit) do
     {{call, _pid}, pending} = Map.pop(data.pending, ref)
+    {prepared, prepared_rest} = Map.pop(data.prepared, call.id)
+    audit = audit || %{policy: if(prepared, do: "allowed", else: "unavailable"), hook_id: nil}
+
+    audit_metadata = %{
+      "effective_arguments" => prepared || audit[:effective_arguments],
+      "policy" => audit.policy,
+      "hook_id" => audit.hook_id
+    }
+
     result = normalize(call, result)
-    data = persist(data, tool_result_message(call, result), false)
+
+    data =
+      persist(
+        %{data | prepared: prepared_rest},
+        tool_result_message(call, result, audit_metadata),
+        false
+      )
+
     broadcast(data, :tool_call_finished, %{tool_call: call, result: result})
     broadcast(data, :message, %{message: List.last(data.history)})
-    maybe_skill_loaded(data, call, result)
+    effective = audit_metadata["effective_arguments"] || call.arguments
+    maybe_skill_loaded(data, %{call | arguments: effective}, result)
     data = %{data | pending: pending}
     actions = [{{:timeout, call.id}, :cancel}]
 
@@ -623,7 +712,7 @@ defmodule Yach.Session.Server do
   defp normalize(call, {:error, reason}),
     do: {:error, %Yach.Error.Tool.Failed{name: call.name, reason: reason}}
 
-  defp tool_result_message(call, result) do
+  defp tool_result_message(call, result, audit_metadata) do
     {content, status} =
       case result do
         {:ok, text} -> {text, "ok"}
@@ -631,7 +720,11 @@ defmodule Yach.Session.Server do
       end
 
     message = Sycophant.Message.tool_result(call, content)
-    %{message | metadata: Map.put(message.metadata, "status", status)}
+
+    %{
+      message
+      | metadata: message.metadata |> Map.merge(audit_metadata) |> Map.put("status", status)
+    }
   end
 
   defp close_request(data, request_id, reply) do

@@ -8,6 +8,9 @@ defmodule Yach.Event do
   `%{message: Yach.Store.Message.t()}` (the persisted row).
   `:tool_call_started` has `%{tool_call: Sycophant.ToolCall.t()}` and
   `:tool_call_finished` adds `result: {:ok, String.t()} | {:error, Exception.t()}`.
+  `:tool_call_prepared` has `%{tool_call_id: String.t(), arguments: map()}` once
+  the hook chain approves a call; `arguments` are the effective arguments the
+  tool runs with, and it precedes the call's `:tool_call_finished`.
   `:error` has `%{error: Exception.t()}`.
 
   `:status_changed` has `%{status: :idle | :generating | :running_tools}` and is
@@ -46,6 +49,7 @@ defmodule Yach.Event do
           | :reasoning_delta
           | :message
           | :tool_call_started
+          | :tool_call_prepared
           | :tool_call_finished
           | :turn_finished
           | :error

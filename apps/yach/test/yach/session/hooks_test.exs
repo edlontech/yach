@@ -1,0 +1,191 @@
+defmodule Yach.Session.HooksTest do
+  use Yach.DataCase
+
+  alias Yach.Session
+  alias Yach.Sessions
+
+  defmodule Rewrite do
+    @moduledoc false
+    def call("before_tool_call", payload, _ctx),
+      do: {:continue, put_in(payload, ["arguments", "path"], "b.txt")}
+  end
+
+  defmodule Deny do
+    @moduledoc false
+    def call(_event, _payload, _ctx), do: {:deny, "not today"}
+  end
+
+  defmodule Extra do
+    @moduledoc false
+    def call("before_model_request", payload, _ctx),
+      do: {:continue, Map.update!(payload, "context", &(&1 ++ ["EXTRA"]))}
+  end
+
+  setup do
+    Mimic.set_mimic_global()
+    :ok
+  end
+
+  @tag :tmp_dir
+  test "a rewriting hook runs the tool with effective arguments and audits them", %{tmp_dir: cwd} do
+    File.write!(Path.join(cwd, "a.txt"), "A\n")
+    File.write!(Path.join(cwd, "b.txt"), "B\n")
+    stub_snapshot([hook("rewrite", "before_tool_call", Rewrite)])
+    script_tool_turn(%Sycophant.ToolCall{id: "c1", name: "read", arguments: %{"path" => "a.txt"}})
+
+    id = start_session(cwd: cwd)
+    assert :ok = Session.prompt(id, "read")
+
+    before_finish = events_until(:tool_call_finished)
+
+    assert %{tool_call_id: "c1", arguments: %{"path" => "b.txt"}} =
+             Enum.find_value(before_finish, &(&1.type == :tool_call_prepared && &1.data))
+
+    assert %{result: {:ok, "B\n"}} = List.last(before_finish).data
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+
+    [_user, assistant, result, _final] = Session.history(id)
+    assert [%{arguments: %{"path" => "a.txt"}}] = assistant.message.tool_calls
+    assert result.message.metadata["effective_arguments"] == %{"path" => "b.txt"}
+    assert result.message.metadata["policy"] == "allowed"
+    assert result.message.metadata["hook_id"] == "rewrite"
+    assert result.message.metadata["status"] == "ok"
+  end
+
+  test "a denying hook yields an error result and the turn continues" do
+    stub_snapshot([hook("deny", "before_tool_call", Deny)])
+    script_tool_turn(%Sycophant.ToolCall{id: "c1", name: "read", arguments: %{"path" => "x"}})
+    Mimic.reject(&Yach.Tools.Read.call/2)
+
+    id = start_session()
+    assert :ok = Session.prompt(id, "read")
+
+    assert_receive %Yach.Event{
+      type: :tool_call_finished,
+      data: %{result: {:error, %Yach.Error.Hook.Denied{hook_id: "deny"}}}
+    }
+
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+    [_user, _assistant, result, final] = Session.history(id)
+    assert result.message.metadata["status"] == "error"
+    assert result.message.metadata["policy"] == "denied"
+    assert result.message.metadata["hook_id"] == "deny"
+    assert final.message.content == "done"
+  end
+
+  test "unavailable policy fails tool calls closed without running the tool" do
+    unavailable = %Yach.Error.Plugin.Unavailable{reason: "p needs install"}
+    Mimic.expect(Yach.Plugins, :snapshot, fn _ -> {:ok, snapshot([])} end)
+    Mimic.expect(Yach.Plugins, :snapshot, fn _ -> {:error, unavailable} end)
+    Mimic.expect(Yach.Plugins, :snapshot, fn _ -> {:ok, snapshot([])} end)
+    script_tool_turn(%Sycophant.ToolCall{id: "c1", name: "read", arguments: %{"path" => "x"}})
+    Mimic.reject(&Yach.Tools.Read.call/2)
+
+    id = start_session()
+    assert :ok = Session.prompt(id, "read")
+
+    assert_receive %Yach.Event{
+      type: :tool_call_finished,
+      data: %{result: {:error, ^unavailable}}
+    }
+
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+    [_user, _assistant, result, _final] = Session.history(id)
+    assert result.message.metadata["policy"] == "unavailable"
+    assert result.message.metadata["status"] == "error"
+  end
+
+  test "a model hook adds context to the system prompt" do
+    owner = self()
+    stub_snapshot([hook("extra", "before_model_request", Extra)])
+
+    Mimic.expect(Sycophant, :generate_text, fn model, messages, _opts ->
+      send(owner, {:system, hd(messages)})
+      response(model, messages, "ok")
+    end)
+
+    id = start_session()
+    assert :ok = Session.prompt(id, "hi")
+    assert_receive {:system, %Sycophant.Message{role: :system, content: content}}
+    assert String.ends_with?(content, "\n\nEXTRA")
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+  end
+
+  test "a denying model hook ends the turn with an error and no model call" do
+    stub_snapshot([hook("deny", "before_model_request", Deny)])
+    Mimic.reject(&Sycophant.generate_text/3)
+
+    id = start_session()
+    assert :ok = Session.prompt(id, "hi")
+    assert_receive %Yach.Event{type: :error, data: %{error: %Yach.Error.Hook.Denied{}}}, 1_000
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :error}}, 1_000
+  end
+
+  test "a lost plugin node clears its widgets" do
+    id = start_session()
+    server = Yach.Session.Registry.whereis({:server, id})
+    :ok = GenServer.call(server, {:ui, :widget, "p", "w", ["line"]})
+    assert_receive %Yach.Event{type: :ui_widget, data: %{source: "p", lines: ["line"]}}
+    send(server, {:plugins, :node_down, "p"})
+    assert_receive %Yach.Event{type: :ui_widget, data: %{source: "p", key: "w", lines: nil}}
+  end
+
+  defp events_until(type, acc \\ []) do
+    assert_receive %Yach.Event{} = event, 1_000
+    acc = acc ++ [event]
+    if event.type == type, do: acc, else: events_until(type, acc)
+  end
+
+  defp hook(id, event, module),
+    do: %{
+      plugin_id: "test",
+      hook_id: id,
+      event: event,
+      timeout: 1_000,
+      node: :local,
+      module: module
+    }
+
+  defp snapshot(hooks) do
+    %{
+      scope_keys: ["global"],
+      safety: false,
+      hooks: hooks,
+      tools: Yach.Tool.Registry.list_visible(["global"]),
+      commands: []
+    }
+  end
+
+  defp stub_snapshot(hooks),
+    do: Mimic.stub(Yach.Plugins, :snapshot, fn _ -> {:ok, snapshot(hooks)} end)
+
+  defp script_tool_turn(call) do
+    Mimic.expect(Sycophant, :generate_text, 2, fn model, messages, _opts ->
+      if List.last(messages).role == :user,
+        do: response(model, messages, nil, [call]),
+        else: response(model, messages, "done")
+    end)
+  end
+
+  defp start_session(opts \\ []) do
+    {:ok, id} = Sessions.start(Keyword.merge([model: "fake:m"], opts))
+    on_exit(fn -> Sessions.stop(id) end)
+    Session.subscribe(id)
+    on_exit(fn -> Session.unsubscribe(id) end)
+    id
+  end
+
+  defp response(model, messages, text, calls \\ []) do
+    assistant = %Sycophant.Message{role: :assistant, content: text, tool_calls: calls}
+
+    {:ok,
+     %Sycophant.Response{
+       model: model,
+       text: text,
+       tool_calls: calls,
+       finish_reason: if(calls == [], do: :stop, else: :tool_use),
+       usage: %Sycophant.Usage{input_tokens: 1, output_tokens: 1},
+       context: %Sycophant.Context{messages: messages ++ [assistant]}
+     }}
+  end
+end

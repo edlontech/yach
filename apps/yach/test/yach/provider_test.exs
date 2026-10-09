@@ -6,8 +6,18 @@ defmodule Yach.ProviderTest do
     :ok
   end
 
-  test "passes registry tools and system prompt, forwards chunks, and stamps metadata" do
+  test "to_sycophant/1 builds a provider tool without a callable" do
+    spec = Yach.Tools.Read.spec() |> Yach.Tool.normalize_spec!()
+
+    assert %Sycophant.Tool{name: "read", function: nil, parameters: parameters} =
+             Yach.Provider.to_sycophant(spec)
+
+    assert parameters == spec.parameters
+  end
+
+  test "passes the given tools and system prompt, forwards chunks, and stamps metadata" do
     caller = self()
+    specs = Enum.map([Yach.Tools.Read, Yach.Tools.Bash], &Yach.Tool.normalize_spec!(&1.spec()))
 
     Mimic.expect(Sycophant, :generate_text, fn model, messages, opts ->
       assert model == "fake:model"
@@ -17,8 +27,8 @@ defmodule Yach.ProviderTest do
                %Sycophant.Message{role: :user, content: "hi"}
              ] = messages
 
-      assert opts[:tools] == Yach.Provider.tool_specs()
-      assert Enum.sort(Enum.map(opts[:tools], & &1.name)) == ["bash", "edit", "read", "write"]
+      assert opts[:tools] == Enum.map(specs, &Yach.Provider.to_sycophant/1)
+      assert Enum.map(opts[:tools], & &1.name) == ["read", "bash"]
       assert Enum.all?(opts[:tools], &is_nil(&1.function))
 
       for fragment <- ["hello", " world"] do
@@ -45,7 +55,8 @@ defmodule Yach.ProviderTest do
                "fake:model",
                "be brief",
                [Sycophant.Message.user("hi")],
-               &send(self(), {:chunk, &1})
+               &send(self(), {:chunk, &1}),
+               tools: specs
              )
 
     assert assistant.content == "hello world"
@@ -67,7 +78,7 @@ defmodule Yach.ProviderTest do
     end)
 
     assert {:error, %Yach.Error.Provider.RequestFailed{cause: ^cause}} =
-             Yach.Provider.request("fake:m", nil, [], &send(self(), {:chunk, &1}))
+             Yach.Provider.request("fake:m", nil, [], &send(self(), {:chunk, &1}), tools: [])
 
     assert_receive {:chunk, %Sycophant.StreamChunk{type: :failed}}
   end

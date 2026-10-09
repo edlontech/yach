@@ -1,17 +1,24 @@
 defmodule Yach.Provider do
   @moduledoc "Sycophant request boundary for streamed session turns."
 
-  @doc "Requests a completion, passing every stream chunk to `stream`."
+  @doc """
+  Requests a completion, passing every stream chunk to `stream`.
+
+  `opts` must carry `tools:`, the plain specs the session's snapshot exposes;
+  only those are advertised to the model.
+  """
   @spec request(
           String.t(),
           String.t() | nil,
           [Sycophant.Message.t()],
-          (Sycophant.StreamChunk.t() -> any())
+          (Sycophant.StreamChunk.t() -> any()),
+          tools: [Yach.Tool.specification()]
         ) ::
           {:ok, Sycophant.Message.t()} | {:error, Yach.Error.Provider.RequestFailed.t()}
-  def request(model, system_prompt, history, stream) do
+  def request(model, system_prompt, history, stream, opts) do
     messages = maybe_system(system_prompt) ++ history
-    opts = [tools: tool_specs(), stream: stream]
+    tools = opts |> Keyword.fetch!(:tools) |> Enum.map(&to_sycophant/1)
+    opts = [tools: tools, stream: stream]
 
     case Sycophant.generate_text(model, messages, opts) do
       {:ok, response} ->
@@ -31,12 +38,9 @@ defmodule Yach.Provider do
     end
   end
 
-  @spec tool_specs() :: [Sycophant.Tool.t()]
-  def tool_specs, do: Yach.Tool.Registry.list() |> Enum.map(&to_sycophant(&1.spec))
-
   @doc "Converts a plain `Yach.Tool.specification/0` into the provider's tool struct."
   @spec to_sycophant(Yach.Tool.specification()) :: Sycophant.Tool.t()
-  def to_sycophant(spec), do: struct(Sycophant.Tool, spec)
+  def to_sycophant(spec), do: struct(Sycophant.Tool, Map.put(spec, :function, nil))
 
   defp maybe_system(nil), do: []
   defp maybe_system(prompt), do: [Sycophant.Message.system(prompt)]
