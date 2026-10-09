@@ -33,6 +33,21 @@ defmodule YachTui.ModelTest do
       assert {_m, [{:timer, :stop}]} = Model.effect_result(m, :attach, attach_result())
     end
 
+    test "attaching while tools run keeps their calls pending", %{m: m} do
+      history = [
+        row("u1", Message.user("go")),
+        row("a1", %Message{role: :assistant, content: "", tool_calls: [@call]})
+      ]
+
+      {busy, _} =
+        Model.effect_result(m, :attach, attach_result(status: :running_tools, history: history))
+
+      assert %{kind: :tool, status: :pending} = List.last(busy.transcript.entries)
+
+      {idle, _} = Model.effect_result(m, :attach, attach_result(history: history))
+      assert %{kind: :tool, status: :interrupted} = List.last(idle.transcript.entries)
+    end
+
     test "a failed attach shows a notice", %{m: m} do
       {m, []} = Model.effect_result(m, :attach, {:error, %SessionNotFound{session_id: "x"}})
       assert m.notice =~ "x"
@@ -193,7 +208,7 @@ defmodule YachTui.ModelTest do
       assert {:noreply, _, [{:open_picker, :sessions}]} = submit(m, "/resume")
       assert {:noreply, _, [{:start, [model: "fake:m", cwd: "/tmp"]}]} = submit(m, "/new")
       assert {:stop, _, []} = submit(m, "/quit")
-      assert {:noreply, _, [:help]} = submit(m, "/help")
+      assert {:noreply, _, []} = submit(m, "/help")
       assert {:noreply, _, [{:command, "tools", "a b"}]} = submit(m, "/tools a b")
 
       {:noreply, fork, []} = submit(m, "/fork")
@@ -323,7 +338,8 @@ defmodule YachTui.ModelTest do
 
     test "/help lists the merged command table in the transcript", %{m: m} do
       pairs = [{"/new", "start a fresh session"}, {"/tools", "list the registered tools"}]
-      {m, []} = Model.effect_result(m, :help, {:ok, pairs})
+      {m, []} = Model.effect_result(m, :load_commands, pairs)
+      {:noreply, m, []} = submit(m, "/help")
       assert %{kind: :notice, text: text} = List.last(m.transcript.entries)
       assert text == "/new  start a fresh session\n/tools  list the registered tools"
     end

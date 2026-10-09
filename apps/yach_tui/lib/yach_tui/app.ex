@@ -63,9 +63,6 @@ defmodule YachTui.App do
   def handle_info(:tick, model), do: {:noreply, Model.tick(model)}
   def handle_info(_message, model), do: {:noreply, model}
 
-  @impl true
-  def terminate(_reason, _model), do: :ok
-
   defp run(model, []), do: model
 
   defp run(model, [effect | rest]) do
@@ -108,7 +105,6 @@ defmodule YachTui.App do
   defp execute({:command, name, args}, model),
     do: Session.command(model.session_id, name, args)
 
-  defp execute(:help, model), do: {:ok, command_list(model)}
   defp execute(:load_commands, model), do: command_list(model)
 
   defp execute(:cancel, model), do: Session.cancel(model.session_id)

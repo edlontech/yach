@@ -20,7 +20,6 @@ defmodule YachTui.Model do
   alias Yach.Error.Invalid.SessionNotFound
   alias YachTui.Commands
   alias YachTui.Completion
-  alias YachTui.Dialog
   alias YachTui.Picker
   alias YachTui.Transcript
 
@@ -39,7 +38,7 @@ defmodule YachTui.Model do
             picker: nil,
             notice: nil,
             client_id: nil,
-            dialog: %Dialog{},
+            dialogs: [],
             widgets: %{},
             commands: [],
             completion: nil,
@@ -62,11 +61,22 @@ defmodule YachTui.Model do
           | {:switch, String.t()}
           | {:timer, :start | :stop}
           | {:command, String.t(), String.t()}
-          | :help
           | :load_commands
           | {:ui_reply, reference(), {:ok, boolean()} | {:error, :cancelled}}
           | {:trust, Path.t()}
           | {:check_trust, Path.t()}
+  @typedoc """
+  A modal request waiting for an answer. Confirm requests come from
+  `:ui_request` events addressed to this client; the trust prompt is a local
+  request with id `:trust`. `dialogs` is first in, first out and only its head
+  is shown.
+  """
+  @type request :: %{
+          request_id: reference() | :trust,
+          kind: :confirm | :trust,
+          prompt: String.t(),
+          source: String.t()
+        }
   @type t :: %__MODULE__{
           session_id: String.t(),
           model_name: String.t() | nil,
@@ -83,7 +93,7 @@ defmodule YachTui.Model do
           picker: Picker.t() | nil,
           notice: String.t() | nil,
           client_id: String.t() | nil,
-          dialog: Dialog.t(),
+          dialogs: [request()],
           widgets: %{{String.t(), String.t()} => [String.t()]},
           commands: [Completion.item()],
           completion: Completion.t() | nil,
@@ -112,37 +122,37 @@ defmodule YachTui.Model do
       do: {model, []}
 
   def apply_event(model, %Yach.Event{type: type, data: data}, quiet?) do
-    {model, effects} = event(model, type, data, quiet?)
+    {model, effects} = event(model, type, data)
     model = if quiet?, do: transcript(model, &Transcript.measure_dirty/1), else: model
     {sync(model), effects}
   end
 
-  defp event(m, :turn_started, _data, _quiet?),
+  defp event(m, :turn_started, _data),
     do: {%{m | turn_started_at: now(), elapsed: 0}, start_timer(m)}
 
-  defp event(m, :message, %{message: row}, _quiet?),
+  defp event(m, :message, %{message: row}),
     do: {transcript(m, &Transcript.replace_open(&1, row)), []}
 
-  defp event(%__MODULE__{status: :idle} = m, delta, _data, _quiet?)
+  defp event(%__MODULE__{status: :idle} = m, delta, _data)
        when delta in [:text_delta, :reasoning_delta],
        do: {m, []}
 
-  defp event(m, :text_delta, %{text: text}, quiet?),
-    do: {transcript(m, &Transcript.append_delta(&1, :assistant, text, quiet?)), []}
+  defp event(m, :text_delta, %{text: text}),
+    do: {transcript(m, &Transcript.append_delta(&1, :assistant, text)), []}
 
-  defp event(m, :reasoning_delta, %{text: text}, quiet?),
-    do: {transcript(m, &Transcript.append_delta(&1, :reasoning, text, quiet?)), []}
+  defp event(m, :reasoning_delta, %{text: text}),
+    do: {transcript(m, &Transcript.append_delta(&1, :reasoning, text)), []}
 
-  defp event(m, :tool_call_started, %{tool_call: call}, _quiet?),
+  defp event(m, :tool_call_started, %{tool_call: call}),
     do: {transcript(m, &Transcript.tool_started(&1, call)), []}
 
-  defp event(m, :tool_call_prepared, %{tool_call_id: id, arguments: arguments}, _quiet?),
+  defp event(m, :tool_call_prepared, %{tool_call_id: id, arguments: arguments}),
     do: {transcript(m, &Transcript.tool_prepared(&1, id, arguments)), []}
 
-  defp event(m, :tool_call_finished, %{tool_call: call, result: result}, _quiet?),
+  defp event(m, :tool_call_finished, %{tool_call: call, result: result}),
     do: {transcript(m, &Transcript.tool_finished(&1, call, result)), []}
 
-  defp event(m, :turn_finished, %{outcome: outcome}, _quiet?) do
+  defp event(m, :turn_finished, %{outcome: outcome}) do
     m = transcript(m, &Transcript.finalize_turn/1)
 
     m =
@@ -155,46 +165,46 @@ defmodule YachTui.Model do
     {%{m | turn_started_at: nil}, stop_timer(m)}
   end
 
-  defp event(m, :error, %{error: error}, _quiet?),
+  defp event(m, :error, %{error: error}),
     do: {transcript(m, &Transcript.notice(&1, message(error))), []}
 
-  defp event(m, :status_changed, %{status: status}, _quiet?), do: {%{m | status: status}, []}
+  defp event(m, :status_changed, %{status: status}), do: {%{m | status: status}, []}
 
-  defp event(m, :prompt_queued, item, _quiet?), do: {add_queued(m, item), []}
+  defp event(m, :prompt_queued, item), do: {add_queued(m, item), []}
 
-  defp event(m, :prompt_dequeued, %{prompt_id: id}, _quiet?),
+  defp event(m, :prompt_dequeued, %{prompt_id: id}),
     do: {%{m | queue: Enum.reject(m.queue, &(&1.prompt_id == id))}, []}
 
-  defp event(m, :session_started, _data, _quiet?),
+  defp event(m, :session_started, _data),
     do: {%{m | notice: "session recovered"}, [:attach]}
 
-  defp event(m, :model_changed, %{model: model}, _quiet?), do: {%{m | model_name: model}, []}
+  defp event(m, :model_changed, %{model: model}), do: {%{m | model_name: model}, []}
 
-  defp event(m, :ui_notify, %{text: text}, _quiet?),
+  defp event(m, :ui_notify, %{text: text}),
     do: {transcript(m, &Transcript.notice(&1, text)), []}
 
-  defp event(m, :ui_status, %{text: text}, _quiet?), do: {notice(m, text), []}
+  defp event(m, :ui_status, %{text: text}), do: {notice(m, text), []}
 
-  defp event(%__MODULE__{client_id: id} = m, :ui_request, %{client_id: id} = request, _quiet?)
+  defp event(%__MODULE__{client_id: id} = m, :ui_request, %{client_id: id} = request)
        when is_binary(id),
-       do: {%{m | dialog: Dialog.push(m.dialog, Map.take(request, @request_keys))}, []}
+       do: {%{m | dialogs: m.dialogs ++ [Map.take(request, @request_keys)]}, []}
 
-  defp event(m, :ui_request_closed, %{request_id: id}, _quiet?),
-    do: {%{m | dialog: Dialog.close(m.dialog, id)}, []}
+  defp event(m, :ui_request_closed, %{request_id: id}),
+    do: {close_dialog(m, id), []}
 
-  defp event(m, :ui_widget, %{source: source, key: key, lines: nil}, _quiet?),
+  defp event(m, :ui_widget, %{source: source, key: key, lines: nil}),
     do: {%{m | widgets: Map.delete(m.widgets, {source, key})}, []}
 
-  defp event(m, :ui_widget, %{source: source, key: key, lines: lines}, _quiet?),
+  defp event(m, :ui_widget, %{source: source, key: key, lines: lines}),
     do: {%{m | widgets: Map.put(m.widgets, {source, key}, lines)}, []}
 
-  defp event(m, :skill_loaded, %{name: name}, _quiet?),
+  defp event(m, :skill_loaded, %{name: name}),
     do: {transcript(m, &Transcript.notice(&1, "skill loaded: #{name}")), []}
 
-  defp event(m, :command_finished, %{name: name, result: {:error, error}}, _quiet?),
+  defp event(m, :command_finished, %{name: name, result: {:error, error}}),
     do: {transcript(m, &Transcript.notice(&1, "/#{name} failed: #{message(error)}")), []}
 
-  defp event(m, _type, _data, _quiet?), do: {m, []}
+  defp event(m, _type, _data), do: {m, []}
 
   @doc "Feeds back the outcome of an effect run by the App."
   @spec effect_result(t(), effect(), term()) :: {t(), [effect()]}
@@ -210,11 +220,14 @@ defmodule YachTui.Model do
         cwd: info.cwd,
         status: status,
         queue: queue,
-        transcript: Transcript.from_history(history, m.width, m.transcript.viewport),
+        transcript:
+          Transcript.from_history(history, m.width, m.transcript.viewport, status == :idle),
         client_id: r[:client_id],
-        dialog: ask_trust(%Dialog{}, r[:ask_trust?], info.cwd),
+        dialogs: [],
         widgets: %{}
     }
+
+    m = ask_trust(m, r[:ask_trust?], info.cwd)
 
     case status do
       :idle -> {%{m | turn_started_at: nil}, stop_timer(m)}
@@ -234,17 +247,10 @@ defmodule YachTui.Model do
        do: {m, [{:check_trust, cwd}]}
 
   defp result(m, {:check_trust, cwd}, ask?),
-    do: {%{m | dialog: ask_trust(m.dialog, ask?, cwd)}, []}
+    do: {ask_trust(m, ask?, cwd), []}
 
   defp result(m, :load_commands, pairs) when is_list(pairs),
     do: {%{m | commands: pairs, completion: Completion.match(pairs, input(m))}, []}
-
-  defp result(m, :help, {:ok, pairs}),
-    do:
-      {transcript(
-         m,
-         &Transcript.notice(&1, Enum.map_join(pairs, "\n", fn {w, d} -> "#{w}  #{d}" end))
-       ), []}
 
   defp result(m, {:prompt, text}, {:queued, id}),
     do: {add_queued(m, %{prompt_id: id, text: text}), []}
@@ -295,7 +301,7 @@ defmodule YachTui.Model do
   defp key(m, %Key{kind: "release"}), do: {m, []}
   defp key(m, %Key{code: "c", modifiers: ["ctrl"]}), do: {:stop, m, []}
 
-  defp key(%__MODULE__{dialog: %Dialog{queue: [request | _]}} = m, %Key{} = key),
+  defp key(%__MODULE__{dialogs: [request | _]} = m, %Key{} = key),
     do: dialog_key(m, request, key)
 
   defp key(
@@ -317,36 +323,7 @@ defmodule YachTui.Model do
   defp key(%__MODULE__{focus: :input} = m, %Key{code: "enter", modifiers: []}) do
     text = submitted(m)
     ExRatatui.textarea_set_value(m.textarea, "")
-    m = %{m | completion: nil}
-
-    case Commands.parse(text) do
-      :text when text == "" ->
-        {m, []}
-
-      :text ->
-        {m, [{:prompt, text}]}
-
-      {:command, :quit} ->
-        {:stop, m, []}
-
-      {:command, :new} ->
-        {m, [{:start, model: m.model_name, cwd: m.cwd}]}
-
-      {:command, :resume} ->
-        {m, [{:open_picker, :sessions}]}
-
-      {:command, :models} ->
-        {m, [{:open_picker, :models}]}
-
-      {:command, :fork} ->
-        {open_picker(m, :messages, Transcript.fork_candidates(m.transcript)), []}
-
-      {:command, :help} ->
-        {m, [:help]}
-
-      {:runtime, name, args} ->
-        {m, [{:command, name, args}]}
-    end
+    submit(%{m | completion: nil}, text, Commands.parse(text))
   end
 
   defp key(%__MODULE__{focus: :input} = m, %Key{code: "enter"}), do: forward(m, "enter", [])
@@ -401,7 +378,7 @@ defmodule YachTui.Model do
     do: {%{m | picker: Picker.filter(m.picker, :backspace)}, []}
 
   defp key(%__MODULE__{focus: :picker} = m, %Key{code: code, modifiers: modifiers})
-       when modifiers in [[], ["shift"]] and byte_size(code) <= 4 do
+       when modifiers in [[], ["shift"]] do
     if String.length(code) == 1,
       do: {%{m | picker: Picker.filter(m.picker, code)}, []},
       else: {m, []}
@@ -414,19 +391,19 @@ defmodule YachTui.Model do
 
   defp dialog_key(m, _request, %Key{code: "g", modifiers: ["ctrl"]}), do: {m, [:cancel]}
 
-  defp dialog_key(m, request, %Key{code: code, modifiers: []}) do
-    case code do
-      code when code in ["y", "enter"] -> answer(m, request, {:ok, true})
-      "n" -> answer(m, request, {:ok, false})
-      "esc" -> answer(m, request, {:error, :cancelled})
-      _ -> {m, []}
-    end
-  end
+  defp dialog_key(m, request, %Key{code: code, modifiers: []}) when code in ["y", "enter"],
+    do: answer(m, request, {:ok, true})
+
+  defp dialog_key(m, request, %Key{code: "n", modifiers: []}),
+    do: answer(m, request, {:ok, false})
+
+  defp dialog_key(m, request, %Key{code: "esc", modifiers: []}),
+    do: answer(m, request, {:error, :cancelled})
 
   defp dialog_key(m, _request, _key), do: {m, []}
 
   defp answer(m, %{request_id: id} = request, reply) do
-    m = %{m | dialog: Dialog.close(m.dialog, id)}
+    m = close_dialog(m, id)
 
     case {request.kind, reply} do
       {:trust, {:ok, true}} -> {m, [{:trust, m.cwd}]}
@@ -435,18 +412,38 @@ defmodule YachTui.Model do
     end
   end
 
-  defp ask_trust(dialog, true, cwd) do
-    dialog
-    |> Dialog.close(:trust)
-    |> Dialog.push(%{
+  defp submit(m, "", :text), do: {m, []}
+  defp submit(m, text, :text), do: {m, [{:prompt, text}]}
+  defp submit(m, _text, {:command, :quit}), do: {:stop, m, []}
+  defp submit(m, _text, {:command, :new}), do: {m, [{:start, model: m.model_name, cwd: m.cwd}]}
+  defp submit(m, _text, {:command, :resume}), do: {m, [{:open_picker, :sessions}]}
+  defp submit(m, _text, {:command, :models}), do: {m, [{:open_picker, :models}]}
+
+  defp submit(m, _text, {:command, :fork}),
+    do: {open_picker(m, :messages, Transcript.fork_candidates(m.transcript)), []}
+
+  defp submit(m, _text, {:command, :help}),
+    do: {transcript(m, &Transcript.notice(&1, help(m.commands))), []}
+
+  defp submit(m, _text, {:runtime, name, args}), do: {m, [{:command, name, args}]}
+
+  defp help(commands), do: Enum.map_join(commands, "\n", fn {w, d} -> "#{w}  #{d}" end)
+
+  defp close_dialog(m, id), do: %{m | dialogs: Enum.reject(m.dialogs, &(&1.request_id == id))}
+
+  defp ask_trust(m, true, cwd) do
+    request = %{
       request_id: :trust,
       kind: :trust,
       prompt: "Trust project #{cwd}? Its plugins.exs and skills will be loaded.",
       source: "core"
-    })
+    }
+
+    m = close_dialog(m, :trust)
+    %{m | dialogs: m.dialogs ++ [request]}
   end
 
-  defp ask_trust(dialog, _ask?, _cwd), do: dialog
+  defp ask_trust(m, _ask?, _cwd), do: m
 
   defp forward(m, code, modifiers) do
     ExRatatui.textarea_handle_key(m.textarea, code, modifiers)

@@ -7,16 +7,16 @@ defmodule YachTui.Picker do
   `all` keeps the unfiltered list.
   """
 
-  defstruct title: "", items: [], all: [], query: "", selected: 0, kind: nil
+  @enforce_keys [:kind]
+  defstruct [:kind, items: [], all: [], query: "", selected: 0]
 
   @type item :: {String.t(), String.t()}
   @type t :: %__MODULE__{
-          title: String.t(),
           items: [item()],
           all: [item()],
           query: String.t(),
           selected: non_neg_integer(),
-          kind: :sessions | :messages | :models | nil
+          kind: :sessions | :messages | :models
         }
 
   @doc "Builds a session picker from `Yach.Sessions.list/0`, keeping its order."
@@ -28,14 +28,13 @@ defmodule YachTui.Picker do
         {"#{String.slice(s.id, 0, 8)}  #{s.model}  #{updated}", s.id}
       end
 
-    %__MODULE__{title: "resume session", items: items, all: items, kind: :sessions}
+    %__MODULE__{items: items, all: items, kind: :sessions}
   end
 
   @doc "Builds a fork picker from `YachTui.Transcript.fork_candidates/1`, selecting the newest."
   @spec messages([item()]) :: t()
   def messages(candidates) do
     %__MODULE__{
-      title: "fork from message",
       items: candidates,
       all: candidates,
       selected: max(length(candidates) - 1, 0),
@@ -49,13 +48,7 @@ defmodule YachTui.Picker do
     items = for m <- models, do: {"#{m.spec}  #{m.name}", m.spec}
     selected = Enum.find_index(items, fn {_label, spec} -> spec == current end) || 0
 
-    %__MODULE__{
-      title: "select model",
-      items: items,
-      all: items,
-      selected: selected,
-      kind: :models
-    }
+    %__MODULE__{items: items, all: items, selected: selected, kind: :models}
   end
 
   @spec move(t(), :up | :down) :: t()

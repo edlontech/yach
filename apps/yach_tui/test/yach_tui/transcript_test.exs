@@ -8,7 +8,7 @@ defmodule YachTui.TranscriptTest do
   @read %ToolCall{id: "c1", name: "read", arguments: %{"path" => "lib/a.ex"}}
   @bash %ToolCall{id: "c2", name: "bash", arguments: %{"command" => "ls"}}
 
-  describe "from_history/3" do
+  describe "from_history/4" do
     test "derives entries, pairs tool results and keeps row ids on messages" do
       rows = [
         row("u1", Message.user("read things")),
@@ -18,7 +18,7 @@ defmodule YachTui.TranscriptTest do
         row("a2", %Message{role: :assistant, content: "all done"})
       ]
 
-      t = Transcript.from_history(rows, 80, 20)
+      t = Transcript.from_history(rows, 80, 20, true)
 
       assert Enum.map(t.entries, &{&1.kind, &1.row_id, &1.status}) == [
                {:user, "u1", nil},
@@ -36,14 +36,22 @@ defmodule YachTui.TranscriptTest do
         | metadata: %{"skills" => ["ponytail"], "prompt" => "simplify"}
       }
 
-      t = Transcript.from_history([row("u1", skilled), row("u2", Message.user("plain"))], 80, 20)
+      t =
+        Transcript.from_history(
+          [row("u1", skilled), row("u2", Message.user("plain"))],
+          80,
+          20,
+          true
+        )
 
       assert Enum.map(t.entries, &{&1.kind, &1.text}) == [
                user: "[skill: ponytail] simplify",
                user: "plain"
              ]
 
-      live = Transcript.replace_open(Transcript.from_history([], 80, 20), row("u3", skilled))
+      live =
+        Transcript.replace_open(Transcript.from_history([], 80, 20, true), row("u3", skilled))
+
       assert [%{kind: :user, text: "[skill: ponytail] simplify"}] = live.entries
     end
 
@@ -53,7 +61,7 @@ defmodule YachTui.TranscriptTest do
         row("a1", %Message{role: :assistant, content: "on it", tool_calls: [@read]})
       ]
 
-      t = Transcript.from_history(rows, 80, 20)
+      t = Transcript.from_history(rows, 80, 20, true)
 
       assert Enum.map(t.entries, &{&1.kind, &1.status}) == [
                user: nil,
@@ -61,14 +69,26 @@ defmodule YachTui.TranscriptTest do
                tool: :interrupted
              ]
     end
+
+    test "keeps tool calls without a result pending while the session is busy" do
+      rows = [
+        row("u1", Message.user("go")),
+        row("a1", %Message{role: :assistant, content: "", tool_calls: [@read]})
+      ]
+
+      t = Transcript.from_history(rows, 80, 20, false)
+
+      assert Enum.map(t.entries, &{&1.kind, &1.status}) == [user: nil, tool: :pending]
+      assert Transcript.items(t) |> List.last() |> elem(0) |> Map.fetch!(:text) =~ "running…"
+    end
   end
 
   describe "streaming" do
     test "defers measurement while busy and measures dirty entries later" do
       t =
-        Transcript.from_history([], 20, 10)
-        |> Transcript.append_delta(:assistant, "hello", true)
-        |> Transcript.append_delta(:assistant, String.duplicate(" word", 20), false)
+        Transcript.from_history([], 20, 10, true)
+        |> Transcript.append_delta(:assistant, "hello")
+        |> Transcript.append_delta(:assistant, String.duplicate(" word", 20))
 
       assert [%{kind: :assistant, dirty?: true, height: 1}] = t.entries
 
@@ -79,10 +99,10 @@ defmodule YachTui.TranscriptTest do
 
     test "starts a new entry when the delta kind changes" do
       t =
-        Transcript.from_history([], 40, 10)
-        |> Transcript.append_delta(:reasoning, "hmm", true)
-        |> Transcript.append_delta(:assistant, "hi", true)
-        |> Transcript.append_delta(:assistant, " there", true)
+        Transcript.from_history([], 40, 10, true)
+        |> Transcript.append_delta(:reasoning, "hmm")
+        |> Transcript.append_delta(:assistant, "hi")
+        |> Transcript.append_delta(:assistant, " there")
 
       assert Enum.map(t.entries, &{&1.kind, &1.text}) == [reasoning: "hmm", assistant: "hi there"]
     end
@@ -92,9 +112,9 @@ defmodule YachTui.TranscriptTest do
       assistant = row("a1", %Message{role: :assistant, content: "final text"})
 
       t =
-        Transcript.from_history([], 40, 10)
+        Transcript.from_history([], 40, 10, true)
         |> Transcript.replace_open(user)
-        |> Transcript.append_delta(:assistant, "fin", true)
+        |> Transcript.append_delta(:assistant, "fin")
         |> Transcript.replace_open(assistant)
         |> Transcript.replace_open(assistant)
         |> Transcript.replace_open(user)
@@ -107,7 +127,7 @@ defmodule YachTui.TranscriptTest do
 
     test "follows the bottom as entries grow" do
       t =
-        Enum.reduce(1..6, Transcript.from_history([], 40, 4), fn n, t ->
+        Enum.reduce(1..6, Transcript.from_history([], 40, 4, true), fn n, t ->
           Transcript.replace_open(t, row("u#{n}", Message.user("m#{n}")))
         end)
 
@@ -118,7 +138,7 @@ defmodule YachTui.TranscriptTest do
   describe "tools and turn end" do
     test "tracks a tool call from pending to its result" do
       t =
-        Transcript.from_history([], 60, 10)
+        Transcript.from_history([], 60, 10, true)
         |> Transcript.tool_started(@read)
         |> Transcript.tool_started(@bash)
 
@@ -150,12 +170,12 @@ defmodule YachTui.TranscriptTest do
 
     test "finalize_turn drops collapsed reasoning and keeps expanded reasoning" do
       t =
-        Transcript.from_history([], 40, 10)
-        |> Transcript.append_delta(:reasoning, "keep", true)
+        Transcript.from_history([], 40, 10, true)
+        |> Transcript.append_delta(:reasoning, "keep")
         |> Transcript.select(:up)
         |> Transcript.toggle_selected()
         |> Transcript.replace_open(row("u1", Message.user("next")))
-        |> Transcript.append_delta(:reasoning, "drop", true)
+        |> Transcript.append_delta(:reasoning, "drop")
         |> Transcript.finalize_turn()
 
       assert Enum.map(t.entries, &{&1.kind, &1.text}) == [reasoning: "keep", user: "next"]
@@ -163,9 +183,9 @@ defmodule YachTui.TranscriptTest do
 
     test "finalize_turn keeps the same entry selected when reasoning above it is dropped" do
       t =
-        Transcript.from_history([], 60, 10)
+        Transcript.from_history([], 60, 10, true)
         |> Transcript.replace_open(row("u1", Message.user("go")))
-        |> Transcript.append_delta(:reasoning, "hmm", true)
+        |> Transcript.append_delta(:reasoning, "hmm")
         |> Transcript.tool_started(@read)
         |> Transcript.select(:up)
 
@@ -173,13 +193,13 @@ defmodule YachTui.TranscriptTest do
       assert Enum.map(t.entries, & &1.kind) == [:user, :tool]
       assert {t.selected, t.follow?} == {1, false}
 
-      t = t |> Transcript.select(:up) |> Transcript.append_delta(:reasoning, "x", true)
+      t = t |> Transcript.select(:up) |> Transcript.append_delta(:reasoning, "x")
       t = t |> Transcript.select(:down) |> Transcript.select(:down) |> Transcript.finalize_turn()
       assert {t.selected, t.follow?} == {nil, true}
     end
 
     test "notice appends a notice entry" do
-      t = Transcript.notice(Transcript.from_history([], 40, 10), "cancelled")
+      t = Transcript.notice(Transcript.from_history([], 40, 10, true), "cancelled")
       assert [%{kind: :notice, text: "cancelled"}] = t.entries
     end
   end
@@ -187,7 +207,7 @@ defmodule YachTui.TranscriptTest do
   describe "navigation" do
     setup do
       rows = for n <- 1..6, do: row("u#{n}", Message.user("m#{n}"))
-      %{t: Transcript.from_history(rows, 40, 4)}
+      %{t: Transcript.from_history(rows, 40, 4, true)}
     end
 
     test "selecting up stops following and down past the end resumes it", %{t: t} do
@@ -220,7 +240,7 @@ defmodule YachTui.TranscriptTest do
     output = Enum.map_join(1..500, "\n", &"line #{&1}")
 
     t =
-      Transcript.from_history([], 80, 10)
+      Transcript.from_history([], 80, 10, true)
       |> Transcript.tool_started(@read)
       |> Transcript.tool_finished(@read, {:ok, output})
 
@@ -233,7 +253,14 @@ defmodule YachTui.TranscriptTest do
   end
 
   test "resize re-measures entries for the new width" do
-    t = Transcript.from_history([row("u1", Message.user(String.duplicate("word ", 12)))], 80, 10)
+    t =
+      Transcript.from_history(
+        [row("u1", Message.user(String.duplicate("word ", 12)))],
+        80,
+        10,
+        true
+      )
+
     assert [%{height: 1}] = t.entries
     assert [%{height: 4}] = Transcript.resize(t, 20, 10).entries
   end

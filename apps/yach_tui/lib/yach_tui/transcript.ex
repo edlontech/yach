@@ -30,33 +30,42 @@ defmodule YachTui.Transcript do
   @result_lines 200
   @dim %Style{modifiers: [:dim]}
 
-  @spec from_history([Yach.Store.Message.t()], non_neg_integer(), non_neg_integer()) :: t()
-  def from_history(rows, width, viewport) do
+  @doc """
+  Builds the transcript from persisted history. Tool calls without a result
+  are shown as interrupted when the session is `idle?`; otherwise they are
+  still running and stay pending.
+  """
+  @spec from_history(
+          [Yach.Store.Message.t()],
+          non_neg_integer(),
+          non_neg_integer(),
+          boolean()
+        ) :: t()
+  def from_history(rows, width, viewport, idle?) do
     entries =
       rows
       |> Enum.reduce([], &history_entry/2)
       |> Enum.reverse()
       |> Enum.map(fn
-        %Entry{kind: :tool, status: :pending} = e -> %{e | status: :interrupted}
-        e -> e
+        %Entry{kind: :tool, status: :pending} = e when idle? ->
+          measure(%{e | status: :interrupted}, width)
+
+        e ->
+          measure(e, width)
       end)
-      |> Enum.map(&measure(&1, width))
 
     follow(%__MODULE__{entries: entries, width: width, viewport: viewport})
   end
 
   @doc """
   Appends streamed text to the open entry of `kind`, opening one if needed.
-
-  When `quiet?` is false (more messages are waiting) the entry is only marked
-  dirty; `measure_dirty/1` measures it on the next quiet transition.
+  The entry is only marked dirty; `measure_dirty/1` measures it.
   """
-  @spec append_delta(t(), :assistant | :reasoning, String.t(), boolean()) :: t()
-  def append_delta(t, kind, text, quiet?) do
+  @spec append_delta(t(), :assistant | :reasoning, String.t()) :: t()
+  def append_delta(t, kind, text) do
     t = ensure_open(t, kind)
     {last, rest} = List.pop_at(t.entries, -1)
-    t = %{t | entries: rest ++ [%{last | text: last.text <> text, dirty?: true}]}
-    if quiet?, do: measure_dirty(t), else: follow(t)
+    follow(%{t | entries: rest ++ [%{last | text: last.text <> text, dirty?: true}]})
   end
 
   @doc "Measures every dirty entry."
@@ -85,17 +94,6 @@ defmodule YachTui.Transcript do
     end
   end
 
-  @doc """
-  Display text of a user message. A prompt that carried armed skills is
-  folded to `[skill: a, b] <typed text>` using its metadata; any other
-  message shows its content.
-  """
-  @spec user_text(Sycophant.Message.t()) :: String.t()
-  def user_text(%{metadata: %{"skills" => [_ | _] = names, "prompt" => prompt}}),
-    do: "[skill: #{Enum.join(names, ", ")}] #{prompt}"
-
-  def user_text(message), do: message.content || ""
-
   @doc "Appends a pending tool entry for a started call."
   @spec tool_started(t(), Sycophant.ToolCall.t()) :: t()
   def tool_started(t, call),
@@ -112,7 +110,7 @@ defmodule YachTui.Transcript do
         {:error, e} -> {:error, Exception.message(e)}
       end
 
-    update(t, &match?(%Entry{kind: :tool, tool_call: %{id: id}} when id == call.id, &1), fn e ->
+    update_tool(t, call.id, fn e ->
       duration = e.started_at && System.monotonic_time(:millisecond) - e.started_at
       %{e | status: status, result: text, duration_ms: duration}
     end)
@@ -121,7 +119,7 @@ defmodule YachTui.Transcript do
   @doc "Shows the effective arguments a hook-approved call runs with."
   @spec tool_prepared(t(), String.t(), map()) :: t()
   def tool_prepared(t, call_id, arguments) do
-    update(t, &match?(%Entry{kind: :tool, tool_call: %{id: ^call_id}}, &1), fn e ->
+    update_tool(t, call_id, fn e ->
       %{e | tool_call: %{e.tool_call | arguments: arguments}}
     end)
   end
@@ -222,30 +220,37 @@ defmodule YachTui.Transcript do
         do: {"#{kind}  #{text |> first_line() |> String.slice(0, 60)}", id}
   end
 
-  defp update(t, match?, fun) do
+  defp update_tool(t, call_id, fun) do
     entries =
-      Enum.map(t.entries, fn e -> if match?.(e), do: measure(fun.(e), t.width), else: e end)
+      Enum.map(t.entries, fn
+        %Entry{kind: :tool, tool_call: %{id: ^call_id}} = e -> measure(fun.(e), t.width)
+        e -> e
+      end)
 
     follow(%{t | entries: entries})
   end
 
   defp replace_assistant(t, id, text) do
-    case List.last(t.entries) do
-      %Entry{kind: :assistant, row_id: nil} = open ->
-        rest = Enum.drop(t.entries, -1)
+    case {List.last(t.entries), text} do
+      {%Entry{kind: :assistant, row_id: nil}, ""} ->
+        follow(%{t | entries: Enum.drop(t.entries, -1)})
 
-        if text == "",
-          do: follow(%{t | entries: rest}),
-          else:
-            follow(%{t | entries: rest ++ [measure(%{open | text: text, row_id: id}, t.width)]})
+      {%Entry{kind: :assistant, row_id: nil} = open, text} ->
+        open = measure(%{open | text: text, row_id: id}, t.width)
+        follow(%{t | entries: Enum.drop(t.entries, -1) ++ [open]})
 
-      _ when text == "" ->
+      {_last, ""} ->
         t
 
-      _ ->
+      {_last, text} ->
         append(t, new(:assistant, text, row_id: id))
     end
   end
+
+  defp user_text(%{metadata: %{"skills" => [_ | _] = names, "prompt" => prompt}}),
+    do: "[skill: #{Enum.join(names, ", ")}] #{prompt}"
+
+  defp user_text(message), do: message.content || ""
 
   defp ensure_open(t, kind) do
     case List.last(t.entries) do

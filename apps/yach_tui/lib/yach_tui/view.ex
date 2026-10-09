@@ -20,7 +20,6 @@ defmodule YachTui.View do
   alias ExRatatui.Widgets.Textarea
   alias ExRatatui.Widgets.WidgetList
   alias YachTui.Completion
-  alias YachTui.Dialog
   alias YachTui.Model
   alias YachTui.Transcript
 
@@ -136,22 +135,16 @@ defmodule YachTui.View do
     end)
   end
 
-  defp widget_rows(%Model{widgets: widgets}, _area) when widgets == %{}, do: []
-
   defp widget_rows(model, area),
     do: [{%Paragraph{text: model |> Model.widget_lines() |> Enum.join("\n")}, area}]
 
-  defp dialog(model, area) do
-    case Dialog.current(model.dialog) do
-      nil ->
-        []
-
-      request ->
-        text = request.prompt <> "\n\n[y] yes  [n] no  [esc] cancel"
-        block = %Block{title: request.source, borders: [:all]}
-        [{%Popup{content: %Paragraph{text: text, wrap: true}, block: block}, area}]
-    end
+  defp dialog(%Model{dialogs: [request | _]}, area) do
+    text = request.prompt <> "\n\n[y] yes  [n] no  [esc] cancel"
+    block = %Block{title: request.source, borders: [:all]}
+    [{%Popup{content: %Paragraph{text: text, wrap: true}, block: block}, area}]
   end
+
+  defp dialog(_model, _area), do: []
 
   defp picker(%Model{picker: nil}, _area), do: []
 
@@ -169,9 +162,13 @@ defmodule YachTui.View do
           }
       end
 
-    title = if picker.query == "", do: picker.title, else: "#{picker.title}: #{picker.query}"
+    title = if picker.query == "", do: title(picker), else: "#{title(picker)}: #{picker.query}"
     [{%Popup{content: content, block: %Block{title: title, borders: [:all]}}, area}]
   end
+
+  defp title(%{kind: :sessions}), do: "resume session"
+  defp title(%{kind: :messages}), do: "fork from message"
+  defp title(%{kind: :models}), do: "select model"
 
   defp empty_label(%{query: query}) when query != "", do: "no matches"
   defp empty_label(%{kind: :sessions}), do: "no sessions"
