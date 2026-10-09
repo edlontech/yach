@@ -24,8 +24,7 @@ defmodule Yach.Plugin.ConfigTest do
     assert Config.load(write(tmp, "%{plugins: [], safety: false}"), []) ==
              {:ok, %{safety: false, plugins: []}}
 
-    assert Config.load(Path.join(tmp, "nope.exs"), []) == {:ok, Config.empty()}
-    assert Config.empty() == %{safety: true, plugins: []}
+    assert Config.load(Path.join(tmp, "nope.exs"), []) == {:ok, %{safety: true, plugins: []}}
   end
 
   test "rejects duplicates, credential urls, unknown keys and the wrong shape", %{tmp_dir: tmp} do

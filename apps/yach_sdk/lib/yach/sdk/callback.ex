@@ -12,9 +12,9 @@ defmodule Yach.SDK.Callback do
   @spec run(String.t(), map(), map()) :: map()
   def run(id, payload, context) do
     case Map.fetch(Bootstrap.callbacks(), id) do
-      {:ok, {mod, fun, extra}} ->
+      {:ok, mod} ->
         try do
-          Wire.encode_result(apply(mod, fun, extra ++ args(id, payload, context)))
+          Wire.encode_result(apply(mod, :call, args(id, payload, context)))
         rescue
           error -> %{"error" => Wire.encode_error(error)}
         catch

@@ -45,8 +45,6 @@ defmodule Yach.Plugin.BuildTest do
       %{
         "sdk_version" => "0.1.3",
         "wire_version" => 1,
-        "otp_release" => "29",
-        "elixir_version" => "1.20.4",
         "manifest" => @manifest
       },
       overrides
@@ -63,16 +61,13 @@ defmodule Yach.Plugin.BuildTest do
     )
   end
 
-  test "builds an artifact with copied resources and a relative skills path", ctx do
+  test "builds an artifact with copied resources and the manifest as reported", ctx do
     assert {:ok, result} = run(ctx.declaration, ctx.home)
     assert result.digest =~ ~r/\A[0-9a-f]{64}\z/
-    assert result.manifest["skills"] == ["resources/0"]
-    assert result.sdk_version == "0.1.3"
-    assert result.wire_version == 1
-    assert result.lock =~ "p"
-    assert result.artifact_dir == Path.join(Build.artifacts_dir(ctx.home), result.digest)
-    assert File.exists?(Path.join(result.artifact_dir, "resources/0/s/SKILL.md"))
-    assert File.exists?(Path.join(result.artifact_dir, "_build/prod/lib/p/ebin"))
+    assert result.manifest == @manifest
+    artifact_dir = Path.join(Build.artifacts_dir(ctx.home), result.digest)
+    assert File.exists?(Path.join(artifact_dir, "resources/0/s/SKILL.md"))
+    assert File.exists?(Path.join(artifact_dir, "_build/prod/lib/p/ebin"))
     assert Path.wildcard(Path.join(ctx.home, ".yach/plugins/work/*/*")) == []
   end
 
@@ -123,16 +118,9 @@ defmodule Yach.Plugin.BuildTest do
       dir, args -> scripted_mix(dir, args)
     end
 
-    assert {:ok, %{lock: ""}} = run(ctx.declaration, ctx.home, mix: no_lock)
-
-    recorded = ~s|%{"p" => {:path, "recorded"}}\n|
-    seen = fn dir, ["deps.get"] -> {:ok, File.read!(Path.join(dir, "mix.lock"))} end
-
-    reuse = fn dir, args ->
-      if args == ["deps.get"], do: seen.(dir, args), else: scripted_mix(dir, args)
-    end
-
-    assert {:ok, %{lock: ^recorded}} = run(ctx.declaration, ctx.home, mix: reuse, lock: recorded)
+    assert {:ok, %{digest: without_lock}} = run(ctx.declaration, ctx.home, mix: no_lock)
+    assert {:ok, %{digest: with_lock}} = run(ctx.declaration, ctx.home)
+    assert without_lock != with_lock
 
     File.ln_s!(ctx.home, Path.join(ctx.plugin, "priv/skills/out"))
 

@@ -12,9 +12,10 @@ defmodule Yach.SDK.Wire do
   @doc """
   Reads `module.manifest/0` on the plugin node and returns the wire manifest
   plus the callback table (`"tool:<name>"`, `"command:<name>"`, `"hook:<id>"`
-  to MFA) that stays on this node.
+  to the module whose `call` runs it) that stays on this node.
   """
-  @spec export_manifest(module()) :: {:ok, map(), %{String.t() => mfa()}} | {:error, [String.t()]}
+  @spec export_manifest(module()) ::
+          {:ok, map(), %{String.t() => module()}} | {:error, [String.t()]}
   def export_manifest(module) do
     manifest = module.manifest()
 
@@ -30,8 +31,7 @@ defmodule Yach.SDK.Wire do
         "skills" => skills
       }
 
-      callbacks =
-        Map.new(tools ++ commands ++ hooks, fn {_entry, key, mod} -> {key, {mod, :call, []}} end)
+      callbacks = Map.new(tools ++ commands ++ hooks, fn {_entry, key, mod} -> {key, mod} end)
 
       {:ok, wire, callbacks}
     else
@@ -40,8 +40,8 @@ defmodule Yach.SDK.Wire do
   end
 
   @doc """
-  Host-side check of a decoded manifest: the exact exported shape, holding only
-  binaries, integers, booleans, lists and maps.
+  Host-side check of a decoded manifest: the exact exported shape with every
+  key present, holding only binaries, integers, booleans, lists and maps.
   """
   @spec validate_manifest(term()) :: {:ok, map()} | {:error, [String.t()]}
   def validate_manifest(%{} = manifest) do
@@ -76,7 +76,7 @@ defmodule Yach.SDK.Wire do
              &if(is_binary(&1), do: :ok, else: {:error, "skill path must be a string"})
            ),
          true <-
-           Enum.all?(Map.get(manifest, "hooks", []), &(&1["event"] in Yach.Hook.events())) ||
+           Enum.all?(manifest["hooks"], &(&1["event"] in Yach.Hook.events())) ||
              {:error, "unknown hook event"} do
       {:ok, manifest}
     else
@@ -89,7 +89,7 @@ defmodule Yach.SDK.Wire do
   @doc "Encodes a callback return value for the wire."
   @spec encode_result(term()) :: map()
   def encode_result(:ok), do: %{"ok" => nil}
-  def encode_result({:ok, value}) when is_binary(value) or is_map(value), do: %{"ok" => value}
+  def encode_result({:ok, value}) when is_binary(value), do: %{"ok" => value}
   def encode_result({:continue, %{} = payload}), do: %{"continue" => payload}
   def encode_result({:deny, reason}) when is_binary(reason), do: %{"deny" => reason}
   def encode_result({:error, error}), do: %{"error" => encode_error(error)}
@@ -100,12 +100,12 @@ defmodule Yach.SDK.Wire do
   @doc "Decodes a wire result back into the callback return shape."
   @spec decode_result(term()) ::
           :ok
-          | {:ok, term()}
+          | {:ok, String.t()}
           | {:continue, map()}
           | {:deny, String.t()}
           | {:error, %{code: String.t(), message: String.t()}}
   def decode_result(%{"ok" => nil}), do: :ok
-  def decode_result(%{"ok" => value}) when is_binary(value) or is_map(value), do: {:ok, value}
+  def decode_result(%{"ok" => value}) when is_binary(value), do: {:ok, value}
   def decode_result(%{"continue" => %{} = payload}), do: {:continue, payload}
   def decode_result(%{"deny" => reason}) when is_binary(reason), do: {:deny, reason}
 
@@ -127,9 +127,10 @@ defmodule Yach.SDK.Wire do
   def encode_error(other), do: %{"code" => "error", "message" => inspect(other)}
 
   defp each(manifest, key, fun) do
-    case Map.get(manifest, key, []) do
-      list when is_list(list) -> first_error(list, fun)
-      _ -> {:error, "manifest #{key} must be a list"}
+    case Map.fetch(manifest, key) do
+      {:ok, list} when is_list(list) -> first_error(list, fun)
+      {:ok, _} -> {:error, "manifest #{key} must be a list"}
+      :error -> {:error, "manifest #{key} is missing"}
     end
   end
 
@@ -151,9 +152,7 @@ defmodule Yach.SDK.Wire do
   defp validate_shape(_, _), do: {:error, "entry must be a map"}
 
   defp validate_field(map, key, type) do
-    value = Map.get(map, key)
-    optional? = is_nil(value) and key in ["strict", "timeout"]
-    if optional? or typed?(value, type), do: :ok, else: {:error, "entry #{key} must be #{type}"}
+    if typed?(Map.get(map, key), type), do: :ok, else: {:error, "entry #{key} must be #{type}"}
   end
 
   defp typed?(value, :binary), do: is_binary(value)
@@ -245,7 +244,9 @@ defmodule Yach.SDK.Wire do
 
   defp export_skills(_), do: {:error, "manifest skills must be a list"}
 
-  defp tool_spec(spec) do
+  @doc "A tool spec as plain wire data, `strict` defaulting to false."
+  @spec tool_spec(Yach.Tool.specification()) :: map()
+  def tool_spec(spec) do
     %{
       "name" => spec.name,
       "description" => spec.description,

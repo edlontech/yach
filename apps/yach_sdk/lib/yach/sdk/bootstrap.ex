@@ -27,15 +27,13 @@ defmodule Yach.SDK.Bootstrap do
        %{
          "sdk_version" => Yach.SDK.version(),
          "wire_version" => Yach.SDK.wire_version(),
-         "otp_release" => System.otp_release(),
-         "elixir_version" => System.version(),
          "manifest" => wire
        }}
     end
   end
 
   @doc "The callback table stored by the last `run/1` on this node."
-  @spec callbacks() :: %{String.t() => mfa()}
+  @spec callbacks() :: %{String.t() => module()}
   def callbacks, do: :persistent_term.get(@callbacks_key, %{})
 
   defp find_app(app) do

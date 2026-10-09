@@ -13,15 +13,12 @@ defmodule Yach.Plugin.Node do
   use GenServer, restart: :temporary
 
   alias Yach.Distribution
+  alias Yach.Plugin.Build
   alias Yach.Plugin.Call
-
-  @bootstrap_timeout 30_000
 
   @type instance :: %{
           key: {String.t(), String.t()},
           number: pos_integer(),
-          plugin_id: String.t(),
-          scope_key: String.t(),
           artifact_dir: Path.t(),
           manifest: map(),
           home: Path.t(),
@@ -38,7 +35,7 @@ defmodule Yach.Plugin.Node do
 
   @impl true
   def handle_continue(:boot, state) do
-    ebins = Path.wildcard(Path.join(state.artifact_dir, "_build/prod/lib/*/ebin"))
+    ebins = Build.ebins(state.artifact_dir)
 
     with :ok <- Distribution.ensure_started(),
          {:ok, peer, node} <-
@@ -56,7 +53,7 @@ defmodule Yach.Plugin.Node do
   end
 
   defp activate(state) do
-    with {:ok, result} <- bootstrap(state.node, state.plugin_id),
+    with {:ok, result} <- Build.bootstrap(state.node, elem(state.key, 1)),
          :ok <- same_manifest(result["manifest"], state.manifest),
          :ok <- GenServer.call(state.catalog, {:check_names, state.key, names(state.manifest)}) do
       register(state)
@@ -81,15 +78,6 @@ defmodule Yach.Plugin.Node do
   def terminate(_reason, %{peer: peer}) when is_pid(peer), do: Distribution.stop_peer(peer)
   def terminate(_reason, _state), do: :ok
 
-  defp bootstrap(node, plugin_id) do
-    case :erpc.call(node, Yach.SDK.Bootstrap, :run, [plugin_id], @bootstrap_timeout) do
-      {:ok, result} -> {:ok, result}
-      {:error, %{"message" => message}} -> {:error, message}
-    end
-  catch
-    kind, reason -> {:error, Exception.format_banner(kind, reason)}
-  end
-
   defp same_manifest(reported, installed) when reported == installed, do: :ok
   defp same_manifest(_reported, _installed), do: {:error, "manifest changed; reinstall"}
 
@@ -97,7 +85,7 @@ defmodule Yach.Plugin.Node do
     {Enum.map(manifest["tools"], & &1["name"]), Enum.map(manifest["commands"], & &1["name"])}
   end
 
-  defp register(%{scope_key: scope, plugin_id: id, node: node, manifest: manifest}) do
+  defp register(%{key: {scope, id}, node: node, manifest: manifest}) do
     tools =
       for tool <- manifest["tools"] do
         entry = %Yach.Tool.Entry{
@@ -122,7 +110,7 @@ defmodule Yach.Plugin.Node do
     Enum.find(tools ++ commands, :ok, &(&1 != :ok))
   end
 
-  defp hooks(%{plugin_id: id, node: node, manifest: manifest}) do
+  defp hooks(%{key: {_scope, id}, node: node, manifest: manifest}) do
     for hook <- manifest["hooks"] do
       %{
         plugin_id: id,

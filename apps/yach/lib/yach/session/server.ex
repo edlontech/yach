@@ -79,7 +79,7 @@ defmodule Yach.Session.Server do
       }
     )
 
-    Yach.Plugins.attach(session.cwd)
+    Yach.Plugins.reload(session.cwd)
     Yach.Plugins.subscribe(session.cwd)
 
     broadcast(data, :session_started, %{
@@ -511,7 +511,7 @@ defmodule Yach.Session.Server do
 
   defp handle_common(_state, :info, {:plugins, :restarted}, data) do
     cwd = data.cwd
-    Task.Supervisor.start_child(data.tasks, fn -> Yach.Plugins.attach(cwd) end)
+    Task.Supervisor.start_child(data.tasks, fn -> Yach.Plugins.reload(cwd) end)
     {:keep_state, data}
   end
 
@@ -554,7 +554,7 @@ defmodule Yach.Session.Server do
   defp prepare_request(base, rows, model, stream, context) do
     system_prompt = Yach.Prompt.system(base, context.cwd, Yach.Skills.list(context.cwd))
 
-    with {:ok, snapshot} <- Yach.Plugins.snapshot(%{cwd: context.cwd}),
+    with {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
          specs = Enum.map(snapshot.tools, & &1.spec),
          payload = Yach.Plugin.Payload.model_payload(system_prompt, rows, model, specs),
          {:ok, %{system_prompt: prompt, context: blocks}} <-
@@ -582,7 +582,7 @@ defmodule Yach.Session.Server do
   end
 
   defp start_tools(data, calls) do
-    case Yach.Plugins.snapshot(%{cwd: data.cwd}) do
+    case Yach.Plugins.snapshot(data.cwd) do
       {:ok, snapshot} -> start_tool_tasks(data, calls, snapshot)
       {:error, error} -> fail_tools(data, calls, error)
     end

@@ -23,10 +23,10 @@ defmodule Yach.Plugin.Config do
 
   @credentials ~r{(://[^/@]+:[^/@]+@)|(^https?://[^/@]+@)}i
 
-  @spec empty() :: %{safety: true, plugins: []}
-  def empty, do: %{safety: true, plugins: []}
-
-  @doc "Evaluates `path`; a missing file is `empty/0`. Option `timeout:` defaults to 10 s."
+  @doc """
+  Evaluates `path`; a missing file is `%{safety: true, plugins: []}`. Option
+  `timeout:` defaults to 10 s.
+  """
   @spec load(Path.t(), keyword()) ::
           {:ok, %{safety: boolean(), plugins: [declaration()]}} | {:error, String.t()}
   def load(path, opts) do
@@ -34,7 +34,7 @@ defmodule Yach.Plugin.Config do
       with {:ok, value} <- evaluate(path, Keyword.get(opts, :timeout, 10_000)),
            do: normalize(value, Path.dirname(path))
     else
-      {:ok, empty()}
+      {:ok, %{safety: true, plugins: []}}
     end
   end
 
@@ -90,25 +90,26 @@ defmodule Yach.Plugin.Config do
   defp declaration({id, requirement}, _dir) when is_atom(id) and is_binary(requirement),
     do: {:ok, %{id: Atom.to_string(id), dep: {id, requirement}, disable_hooks: []}}
 
-  defp declaration({id, opts}, dir) when is_atom(id) and is_list(opts) do
-    with true <- Keyword.keyword?(opts) || {:error, "invalid plugin entry #{inspect({id, opts})}"},
-         {:ok, opts, disabled} <- options(id, opts, dir),
+  defp declaration({id, opts} = entry, dir) when is_atom(id) and is_list(opts) do
+    with {:ok, opts, disabled} <- options(entry, opts, dir),
          do: {:ok, %{id: Atom.to_string(id), dep: {id, opts}, disable_hooks: disabled}}
   end
 
-  defp declaration({id, requirement, opts}, dir)
+  defp declaration({id, requirement, opts} = entry, dir)
        when is_atom(id) and is_binary(requirement) and is_list(opts) do
-    with true <-
-           Keyword.keyword?(opts) ||
-             {:error, "invalid plugin entry #{inspect({id, requirement, opts})}"},
-         {:ok, opts, disabled} <- options(id, opts, dir),
+    with {:ok, opts, disabled} <- options(entry, opts, dir),
          do:
            {:ok, %{id: Atom.to_string(id), dep: {id, requirement, opts}, disable_hooks: disabled}}
   end
 
   defp declaration(entry, _dir), do: {:error, "invalid plugin entry #{inspect(entry)}"}
 
-  defp options(id, opts, dir) do
+  defp options(entry, opts, dir) do
+    with true <- Keyword.keyword?(opts) || {:error, "invalid plugin entry #{inspect(entry)}"},
+         do: hooks_and_source(elem(entry, 0), opts, dir)
+  end
+
+  defp hooks_and_source(id, opts, dir) do
     {disabled, opts} = Keyword.pop(opts, :disable_hooks, [])
     url = opts[:git] || opts[:github]
 

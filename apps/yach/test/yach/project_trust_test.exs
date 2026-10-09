@@ -39,8 +39,6 @@ defmodule Yach.ProjectTrustTest do
       source: %{"dep" => "{:p, \"~> 1.0\"}"},
       artifact_digest: "a",
       manifest: %{"tools" => []},
-      sdk_version: "0.1.0",
-      wire_version: 1,
       yach_version: "0.1.0"
     }
 

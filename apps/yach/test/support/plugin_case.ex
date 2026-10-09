@@ -55,19 +55,18 @@ defmodule Yach.PluginCase do
     wire
   end
 
-  @doc "The ebin dirs of the fixture artifact."
-  def ebins!, do: Path.wildcard(Path.join(artifact!(), "_build/prod/lib/*/ebin"))
-
   @doc "Starts a bootstrapped fixture peer, stopped on exit. Returns the node."
   def start_fixture_peer! do
     :ok = Distribution.ensure_started()
     number = System.unique_integer([:positive])
 
     {:ok, peer, node} =
-      Distribution.start_peer(Distribution.build_node_name(number), ebins!(), home: home())
+      Distribution.start_peer(Distribution.build_node_name(number), Build.ebins(artifact!()),
+        home: home()
+      )
 
     ExUnit.Callbacks.on_exit(fn -> Distribution.stop_peer(peer) end)
-    {:ok, _} = :erpc.call(node, Yach.SDK.Bootstrap, :run, ["yach_fixture"], 30_000)
+    {:ok, _} = Build.bootstrap(node, "yach_fixture")
     node
   end
 

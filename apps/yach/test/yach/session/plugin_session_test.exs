@@ -49,7 +49,7 @@ defmodule Yach.Session.PluginSessionTest do
     assert_received {^handler, [:yach, :plugin, :stop], %{event: :call}}
     assert_received {^handler, [:yach, :plugin, :status], %{plugin_id: "yach_fixture"}}
 
-    {:ok, %{hooks: [%{node: node} | _]}} = Plugins.snapshot(%{cwd: cwd})
+    {:ok, %{hooks: [%{node: node} | _]}} = Plugins.snapshot(cwd)
     halt(node)
 
     assert_receive %Yach.Event{
@@ -68,12 +68,12 @@ defmodule Yach.Session.PluginSessionTest do
 
     other = Path.join(cwd, "other")
     File.mkdir_p!(other)
-    :ok = Plugins.attach(other)
-    :ok = Plugins.attach(cwd)
+    :ok = Plugins.reload(other)
+    :ok = Plugins.reload(cwd)
     assert await(fn -> ready?(cwd) and ready?(other) end, true) == true
 
-    {:ok, project} = Plugins.snapshot(%{cwd: cwd})
-    {:ok, outside} = Plugins.snapshot(%{cwd: other})
+    {:ok, project} = Plugins.snapshot(cwd)
+    {:ok, outside} = Plugins.snapshot(other)
     assert Enum.count(project.tools, &(&1.spec.name == "fixture_echo")) == 1
     assert Enum.count(project.commands, &(&1.name == "fixture_cmd")) == 1
     assert Enum.count(outside.tools, &(&1.spec.name == "fixture_echo")) == 1
@@ -113,8 +113,6 @@ defmodule Yach.Session.PluginSessionTest do
         source: %{"dep" => inspect({:yach_fixture, path: @dep_dir})},
         artifact_digest: Path.basename(artifact!()),
         manifest: manifest!(),
-        sdk_version: "0.1.0",
-        wire_version: 1,
         yach_version: Application.spec(:yach, :vsn) |> to_string()
       })
   end

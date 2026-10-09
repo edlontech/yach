@@ -7,6 +7,8 @@ defmodule Yach.Plugin.Payload do
   decoder on either side of the node boundary.
   """
 
+  alias Yach.SDK.Wire
+
   @doc "One message as plain data."
   @spec message(Sycophant.Message.t()) :: map()
   def message(%Sycophant.Message{} = message) do
@@ -22,17 +24,6 @@ defmodule Yach.Plugin.Payload do
   @spec history([Yach.Store.Message.t()]) :: [map()]
   def history(rows), do: Enum.map(rows, &message(&1.message))
 
-  @doc "A tool spec as plain data, `strict` defaulting to false."
-  @spec tool_spec(Yach.Tool.specification()) :: map()
-  def tool_spec(spec) do
-    %{
-      "name" => spec.name,
-      "description" => spec.description,
-      "parameters" => spec.parameters,
-      "strict" => Map.get(spec, :strict, false)
-    }
-  end
-
   @doc "The `before_model_request` payload with an empty context list."
   @spec model_payload(String.t() | nil, [Yach.Store.Message.t()], String.t(), [
           Yach.Tool.specification()
@@ -44,7 +35,7 @@ defmodule Yach.Plugin.Payload do
       "context" => [],
       "history" => history(rows),
       "model" => model,
-      "tools" => Enum.map(specs, &tool_spec/1)
+      "tools" => Enum.map(specs, &Wire.tool_spec/1)
     }
   end
 

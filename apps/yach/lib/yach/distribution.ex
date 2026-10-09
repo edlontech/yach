@@ -34,16 +34,11 @@ defmodule Yach.Distribution do
     Application.put_env(:kernel, :inet_dist_use_interface, @loopback)
     name = :"yach_#{Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)}@127.0.0.1"
 
-    case :net_kernel.start(name, %{name_domain: :longnames}) do
-      {:ok, _pid} ->
-        Node.set_cookie(
-          String.to_atom(Base.encode32(:crypto.strong_rand_bytes(32), padding: false))
-        )
+    cookie = String.to_atom(Base.encode32(:crypto.strong_rand_bytes(32), padding: false))
 
-        :ok
-
-      {:error, reason} ->
-        {:error, reason}
+    with {:ok, _pid} <- :net_kernel.start(name, %{name_domain: :longnames}) do
+      Node.set_cookie(cookie)
+      :ok
     end
   end
 

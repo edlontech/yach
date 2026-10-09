@@ -8,11 +8,12 @@ defmodule Yach.Plugin.Build do
   `Yach.SDK.Bootstrap` can report its manifest and versions, then published
   under `~/.yach/plugins/artifacts/<digest>/`. The digest covers the inputs
   (Yach, toolchain, platform, lock and source fingerprint), so a matching
-  artifact built by another run is reused as is.
+  artifact built by another run is reused as is. The manifest is kept exactly
+  as reported; the directory of its skill at index `i` is copied to
+  `resource_path(i)` inside the artifact.
 
-  Options for `run/2`: `home:` (required), `into:` (streams Mix output),
-  `update:` (re-resolve instead of reusing `lock:`), `lock:` (a recorded
-  `mix.lock`), `job:`, and the test seams `mix:` and `boot:`.
+  Options for `run/2`: `home:` (required), `into:` (streams Mix output), and
+  the test seams `mix:` and `boot:`.
   """
 
   alias Yach.Distribution
@@ -22,14 +23,7 @@ defmodule Yach.Plugin.Build do
   @sdk_requirement "~> 0.1.0"
   @bootstrap_timeout 30_000
 
-  @type result :: %{
-          digest: String.t(),
-          artifact_dir: Path.t(),
-          manifest: map(),
-          sdk_version: String.t(),
-          wire_version: integer(),
-          lock: String.t()
-        }
+  @type result :: %{digest: String.t(), manifest: map()}
 
   @spec artifacts_dir(Path.t()) :: Path.t()
   def artifacts_dir(home), do: Path.join([home, ".yach", "plugins", "artifacts"])
@@ -39,7 +33,7 @@ defmodule Yach.Plugin.Build do
           {:ok, result()} | {:error, {atom(), String.t()}}
   def run(declaration, opts) do
     home = Keyword.fetch!(opts, :home)
-    job = Keyword.get(opts, :job, System.unique_integer([:positive]))
+    job = System.unique_integer([:positive])
     workspace = Path.join([home, ".yach", "plugins", "work", "#{System.pid()}", "#{job}"])
     mix = Keyword.get(opts, :mix, &Toolchain.mix(&1, &2, home: home, into: opts[:into]))
     boot = Keyword.get(opts, :boot, &boot(&1, declaration.id, job, home))
@@ -47,24 +41,16 @@ defmodule Yach.Plugin.Build do
 
     :telemetry.span([:yach, :plugin], metadata, fn ->
       result =
-        with :ok <- workspace(workspace, declaration, opts),
+        with :ok <- workspace(workspace, declaration),
              :ok <- mix_stage(:deps_get, mix.(workspace, ["deps.get"])),
              :ok <- mix_stage(:compile, mix.(workspace, ["compile"])),
              lock = read_lock(workspace),
              {:ok, bootstrap} <- boot_stage(boot.(ebins(workspace))),
              :ok <- validate(bootstrap, declaration, workspace),
-             {:ok, manifest} <- resources(bootstrap["manifest"], declaration, workspace),
-             digest = digest(declaration, workspace, lock),
-             {:ok, artifact_dir} <- publish(workspace, Path.join(artifacts_dir(home), digest)) do
-          {:ok,
-           %{
-             digest: digest,
-             artifact_dir: artifact_dir,
-             manifest: manifest,
-             sdk_version: bootstrap["sdk_version"],
-             wire_version: bootstrap["wire_version"],
-             lock: lock
-           }}
+             :ok <- resources(bootstrap["manifest"], declaration, workspace),
+             digest = digest(declaration, lock),
+             :ok <- publish(workspace, Path.join(artifacts_dir(home), digest)) do
+          {:ok, %{digest: digest, manifest: bootstrap["manifest"]}}
         end
 
       if match?({:error, _}, result), do: File.rm_rf(workspace)
@@ -72,7 +58,7 @@ defmodule Yach.Plugin.Build do
     end)
   end
 
-  defp workspace(dir, declaration, opts) do
+  defp workspace(dir, declaration) do
     mix_exs = """
     defmodule Yach.PluginBuild.MixProject do
       use Mix.Project
@@ -84,18 +70,11 @@ defmodule Yach.Plugin.Build do
     """
 
     with :ok <- File.mkdir_p(dir),
-         :ok <- File.write(Path.join(dir, "mix.exs"), mix_exs),
-         :ok <- write_lock(dir, opts) do
+         :ok <- File.write(Path.join(dir, "mix.exs"), mix_exs) do
       :ok
     else
       {:error, reason} -> {:error, {:workspace, inspect(reason)}}
     end
-  end
-
-  defp write_lock(dir, opts) do
-    if is_binary(opts[:lock]) and !opts[:update],
-      do: File.write(Path.join(dir, "mix.lock"), opts[:lock]),
-      else: :ok
   end
 
   # NOTE: Mix writes no lock for a tree made only of path deps.
@@ -110,19 +89,30 @@ defmodule Yach.Plugin.Build do
   defp mix_stage(name, {:error, {_status, output}}), do: {:error, {name, output}}
 
   defp boot_stage({:ok, %{} = bootstrap}), do: {:ok, bootstrap}
-  defp boot_stage({:error, %{"message" => message}}), do: {:error, {:bootstrap, message}}
+  defp boot_stage({:error, message}) when is_binary(message), do: {:error, {:bootstrap, message}}
   defp boot_stage({:error, other}), do: {:error, {:bootstrap, inspect(other)}}
 
-  defp ebins(workspace), do: Path.wildcard(Path.join(workspace, "_build/prod/lib/*/ebin"))
+  @doc "The ebin directories of the build tree under `dir` (a workspace or an artifact)."
+  @spec ebins(Path.t()) :: [Path.t()]
+  def ebins(dir), do: Path.wildcard(Path.join(dir, "_build/prod/lib/*/ebin"))
+
+  @doc "Runs `Yach.SDK.Bootstrap.run/1` for `plugin_id` on `node`; errors are messages."
+  @spec bootstrap(node(), String.t()) :: {:ok, map()} | {:error, String.t()}
+  def bootstrap(node, plugin_id) do
+    case :erpc.call(node, Yach.SDK.Bootstrap, :run, [plugin_id], @bootstrap_timeout) do
+      {:ok, result} -> {:ok, result}
+      {:error, %{"message" => message}} -> {:error, message}
+    end
+  catch
+    kind, reason -> {:error, Exception.format_banner(kind, reason)}
+  end
 
   defp boot(ebins, app, job, home) do
     with :ok <- Distribution.ensure_started(),
          {:ok, peer, node} <-
            Distribution.start_peer(Distribution.build_node_name(job), ebins, home: home) do
       try do
-        :erpc.call(node, Yach.SDK.Bootstrap, :run, [app], @bootstrap_timeout)
-      catch
-        kind, reason -> {:error, %{"message" => Exception.format_banner(kind, reason)}}
+        bootstrap(node, app)
       after
         Distribution.stop_peer(peer)
       end
@@ -132,10 +122,10 @@ defmodule Yach.Plugin.Build do
   defp validate(bootstrap, declaration, workspace) do
     source = source_dir(declaration, workspace)
 
-    with {:ok, _} <- sdk_version(bootstrap["sdk_version"]),
+    with :ok <- sdk_version(bootstrap["sdk_version"]),
          :ok <- wire_version(bootstrap["wire_version"]),
          {:ok, manifest} <- manifest(bootstrap["manifest"]),
-         :ok <- skills_inside(Map.get(manifest, "skills", []), source) do
+         :ok <- skills_inside(manifest["skills"], source) do
       :ok
     else
       {:error, message} -> {:error, {:validate, message}}
@@ -145,7 +135,7 @@ defmodule Yach.Plugin.Build do
   defp sdk_version(sdk) when is_binary(sdk) do
     with {:ok, version} <- Version.parse(sdk),
          true <- Version.match?(version, @sdk_requirement) do
-      {:ok, version}
+      :ok
     else
       _ -> {:error, "SDK #{inspect(sdk)} is outside the supported range #{@sdk_requirement}"}
     end
@@ -199,31 +189,29 @@ defmodule Yach.Plugin.Build do
   defp resources(manifest, declaration, workspace) do
     source = source_dir(declaration, workspace)
     File.mkdir_p!(Path.join(workspace, "resources"))
-    indexed = Enum.with_index(Map.get(manifest, "skills", []))
 
-    indexed
+    manifest["skills"]
+    |> Enum.with_index()
     |> Enum.find_value(:ok, fn {skill, index} ->
       case File.cp_r(Path.join(source, skill), Path.join(workspace, resource_path(index))) do
         {:ok, _} -> nil
         {:error, reason, file} -> {:error, {:resources, "#{reason}: #{file}"}}
       end
     end)
-    |> case do
-      :ok -> {:ok, Map.put(manifest, "skills", Enum.map(indexed, &resource_path(elem(&1, 1))))}
-      error -> error
-    end
   end
 
-  defp resource_path(index), do: Path.join("resources", Integer.to_string(index))
+  @doc "Where the skill directory at `index` of the manifest lives inside an artifact."
+  @spec resource_path(non_neg_integer()) :: Path.t()
+  def resource_path(index), do: Path.join("resources", Integer.to_string(index))
 
-  defp digest(declaration, workspace, lock) do
+  defp digest(declaration, lock) do
     inputs = %{
       yach: :yach |> Application.spec(:vsn) |> to_string(),
       otp: System.otp_release(),
       elixir: System.version(),
       arch: to_string(:erlang.system_info(:system_architecture)),
       lock: lock,
-      source: fingerprint(declaration, workspace)
+      source: fingerprint(declaration)
     }
 
     Base.encode16(:crypto.hash(:sha256, :erlang.term_to_binary(inputs)), case: :lower)
@@ -231,7 +219,7 @@ defmodule Yach.Plugin.Build do
 
   # NOTE: hex and git identities are already pinned by mix.lock; only path
   # sources need their contents hashed.
-  defp fingerprint(declaration, _workspace) do
+  defp fingerprint(declaration) do
     case path_source(declaration) do
       nil ->
         declaration.id
@@ -254,11 +242,11 @@ defmodule Yach.Plugin.Build do
   defp publish(workspace, artifact_dir) do
     if File.dir?(artifact_dir) do
       File.rm_rf(workspace)
-      {:ok, artifact_dir}
+      :ok
     else
       with :ok <- File.mkdir_p(Path.dirname(artifact_dir)),
            :ok <- File.rename(workspace, artifact_dir) do
-        {:ok, artifact_dir}
+        :ok
       else
         # NOTE: another run published the same digest between the check and
         # the rename; take theirs.

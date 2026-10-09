@@ -13,8 +13,6 @@ defmodule Yach.Repo.Migrations.CreateTrustedProjectsAndPluginInstalls do
       add :source, :map, null: false
       add :artifact_digest, :string, null: false
       add :manifest, :map, null: false
-      add :sdk_version, :string, null: false
-      add :wire_version, :integer, null: false
       add :yach_version, :string, null: false
       add :updated_at, :utc_datetime_usec, null: false
     end

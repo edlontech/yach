@@ -19,10 +19,12 @@ defmodule Yach.Plugin.Call do
   @context_keys [:session_id, :cwd, :tool_call_id, :server, :model, :source]
 
   @doc "Runs a tool callback; the caller's watchdog bounds it."
-  @spec tool(node(), String.t(), String.t() | nil, map(), map()) ::
+  @spec tool(node(), String.t(), String.t(), map(), map()) ::
           {:ok, String.t()} | {:error, Exception.t()}
-  def tool(node, id, source \\ nil, arguments, context) do
-    case invoke(node, id, %{"arguments" => arguments}, with_source(context, source), :infinity) do
+  def tool(node, id, source, arguments, context) do
+    context = Map.put(context, :source, source)
+
+    case invoke(node, id, %{"arguments" => arguments}, context, :infinity) do
       {:ok, text} when is_binary(text) -> {:ok, text}
       {:error, _} = error -> error
       other -> {:error, failed(id, "bad_return", inspect(other))}
@@ -30,10 +32,10 @@ defmodule Yach.Plugin.Call do
   end
 
   @doc "Runs a command callback; the caller's command timeout bounds it."
-  @spec command(node(), String.t(), String.t() | nil, String.t(), map()) ::
+  @spec command(node(), String.t(), String.t(), String.t(), map()) ::
           :ok | {:error, Exception.t()}
-  def command(node, id, source \\ nil, args, context) do
-    case invoke(node, id, %{"args" => args}, with_source(context, source), :infinity) do
+  def command(node, id, source, args, context) do
+    case invoke(node, id, %{"args" => args}, Map.put(context, :source, source), :infinity) do
       :ok -> :ok
       {:error, _} = error -> error
       other -> {:error, failed(id, "bad_return", inspect(other))}
@@ -49,9 +51,6 @@ defmodule Yach.Plugin.Call do
       other -> {:error, failed(id, "bad_return", inspect(other))}
     end
   end
-
-  defp with_source(context, nil), do: context
-  defp with_source(context, source), do: Map.put(context, :source, source)
 
   defp invoke(node, id, payload, context, timeout) do
     metadata = %{event: :call, callback_id: id, node: node}

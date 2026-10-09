@@ -13,8 +13,11 @@ defmodule Yach.Plugin.CallTest do
 
   test "dispatches tools, commands and hooks to the peer", %{node: node} do
     ctx = %{session_id: "s", cwd: "/", tool_call_id: "c1", secret: "never"}
-    assert Call.tool(node, "tool:fixture_echo", %{"text" => "hi"}, ctx) == {:ok, "hi"}
-    assert Call.command(node, "command:fixture_cmd", "", ctx) == :ok
+
+    assert Call.tool(node, "tool:fixture_echo", "yach_fixture", %{"text" => "hi"}, ctx) ==
+             {:ok, "hi"}
+
+    assert Call.command(node, "command:fixture_cmd", "yach_fixture", "", ctx) == :ok
 
     assert {:deny, "fixture policy denies"} =
              Call.hook(
@@ -37,10 +40,10 @@ defmodule Yach.Plugin.CallTest do
              )
 
     assert {:error, %CallbackFailed{callback_id: "tool:fixture_echo", code: "exception"}} =
-             Call.tool(node, "tool:fixture_echo", %{"text" => "raise"}, ctx)
+             Call.tool(node, "tool:fixture_echo", "yach_fixture", %{"text" => "raise"}, ctx)
 
     assert {:error, %CallbackFailed{code: "unknown_callback"}} =
-             Call.tool(node, "tool:nope", %{}, ctx)
+             Call.tool(node, "tool:nope", "yach_fixture", %{}, ctx)
   end
 
   test "a timeout kills the remote task", %{node: node} do
@@ -51,7 +54,11 @@ defmodule Yach.Plugin.CallTest do
   end
 
   test "killing the host caller kills the remote task through the link", %{node: node} do
-    caller = spawn(fn -> Call.tool(node, "tool:fixture_echo", %{"text" => "sleep"}, %{}) end)
+    caller =
+      spawn(fn ->
+        Call.tool(node, "tool:fixture_echo", "yach_fixture", %{"text" => "sleep"}, %{})
+      end)
+
     assert await(fn -> length(remote_tasks(node)) end, 1) == 1
     Process.exit(caller, :kill)
     assert await(fn -> remote_tasks(node) end, []) == []

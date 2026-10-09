@@ -25,10 +25,10 @@ defmodule Yach.SDK.WireTest do
            }
 
     assert callbacks == %{
-             "tool:fixture_echo" => {FixturePlugin.Echo, :call, []},
-             "command:fixture_cmd" => {FixturePlugin.Cmd, :call, []},
-             "hook:policy" => {FixturePlugin.Policy, :call, []},
-             "hook:slow" => {FixturePlugin.Slow, :call, []}
+             "tool:fixture_echo" => FixturePlugin.Echo,
+             "command:fixture_cmd" => FixturePlugin.Cmd,
+             "hook:policy" => FixturePlugin.Policy,
+             "hook:slow" => FixturePlugin.Slow
            }
   end
 
@@ -80,8 +80,26 @@ defmodule Yach.SDK.WireTest do
     assert {:error, [_ | _]} = Wire.validate_manifest("nope")
   end
 
+  test "validate_manifest/1 rejects missing manifest keys and entry fields" do
+    {:ok, wire, _} = Wire.export_manifest(FixturePlugin)
+
+    for key <- ["tools", "commands", "hooks", "skills"] do
+      assert {:error, ["manifest #{key} is missing"]} ==
+               Wire.validate_manifest(Map.delete(wire, key))
+    end
+
+    [tool] = wire["tools"]
+    [hook | hooks] = wire["hooks"]
+
+    assert {:error, ["entry strict must be boolean"]} =
+             Wire.validate_manifest(%{wire | "tools" => [Map.delete(tool, "strict")]})
+
+    assert {:error, ["entry timeout must be integer"]} =
+             Wire.validate_manifest(%{wire | "hooks" => [Map.delete(hook, "timeout") | hooks]})
+  end
+
   test "results round-trip through encode and decode" do
-    for value <- [:ok, {:ok, "s"}, {:ok, %{"a" => 1}}, {:continue, %{"a" => 1}}, {:deny, "no"}] do
+    for value <- [:ok, {:ok, "s"}, {:continue, %{"a" => 1}}, {:deny, "no"}] do
       assert value |> Wire.encode_result() |> Wire.decode_result() == value
     end
 
@@ -95,5 +113,7 @@ defmodule Yach.SDK.WireTest do
     assert {:error, %{code: "bad_return"}} = Wire.decode_result(Wire.encode_result({:ok, :atom}))
     assert {:error, %{code: "invalid_result"}} = Wire.decode_result(%{"nope" => 1})
     assert {:error, %{code: "invalid_result"}} = Wire.decode_result(%{"ok" => :atom})
+    assert {:error, %{code: "bad_return"}} = Wire.decode_result(Wire.encode_result({:ok, %{}}))
+    assert {:error, %{code: "invalid_result"}} = Wire.decode_result(%{"ok" => %{}})
   end
 end

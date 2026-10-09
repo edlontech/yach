@@ -76,7 +76,7 @@ defmodule YachTui.PluginCLI do
 
   defp list(plugins, cwd) do
     plugins.subscribe(cwd)
-    plugins.attach(cwd)
+    plugins.reload(cwd)
 
     case settled(plugins, cwd, System.monotonic_time(:millisecond) + @wait) do
       [] -> IO.puts("no plugins declared")

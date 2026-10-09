@@ -5,6 +5,7 @@ defmodule Yach.PluginsTest do
   @moduletag :tmp_dir
 
   alias Yach.Error.Plugin.Unavailable
+  alias Yach.Plugin.Build
   alias Yach.Plugins
   alias Yach.ProjectTrust
   alias Yach.Store
@@ -37,8 +38,6 @@ defmodule Yach.PluginsTest do
             source: %{"dep" => inspect({:yach_fixture, path: @dep_dir})},
             artifact_digest: Path.basename(artifact!()),
             manifest: manifest!(),
-            sdk_version: "0.1.0",
-            wire_version: 1,
             yach_version: Application.spec(:yach, :vsn) |> to_string()
           },
           overrides
@@ -66,11 +65,11 @@ defmodule Yach.PluginsTest do
   test "an installed declaration boots to ready and exposes its contributions", ctx do
     declare(ctx.cwd)
     install_row(ctx.scope)
-    assert :ok = Plugins.attach(ctx.cwd)
+    assert :ok = Plugins.reload(ctx.cwd)
     assert await_status(ctx.cwd, :ready) == :ready
     assert_received {:plugins, :changed}
 
-    assert {:ok, snapshot} = Plugins.snapshot(%{cwd: ctx.cwd})
+    assert {:ok, snapshot} = Plugins.snapshot(ctx.cwd)
 
     assert [%{plugin_id: "yach_fixture", hook_id: "policy", node: node}, %{hook_id: "slow"}] =
              snapshot.hooks
@@ -78,40 +77,86 @@ defmodule Yach.PluginsTest do
     assert Enum.any?(snapshot.tools, &(&1.spec.name == "fixture_echo"))
     assert Enum.any?(snapshot.commands, &(&1.name == "fixture_cmd"))
     assert snapshot.safety == true
-    assert {:ok, entry} = Yach.Tool.Registry.lookup_visible("fixture_echo", snapshot.scope_keys)
+
+    assert %Yach.Tool.Entry{} =
+             entry = Enum.find(snapshot.tools, &(&1.spec.name == "fixture_echo"))
+
     assert Yach.Tool.Entry.call(entry, %{"text" => "x"}, %{}) == {:ok, "x"}
     assert [{"yach_fixture", dir}] = Plugins.skill_dirs(ctx.cwd)
-    assert String.ends_with?(dir, "resources/0") or String.ends_with?(dir, "test/support/skills")
+    assert dir == Path.join([Build.artifacts_dir(home()), "fixture", "resources/0"])
 
     other = Path.join(ctx.cwd, "other")
     File.mkdir_p!(other)
     assert Plugins.list(other) == []
-    assert :error = Yach.Tool.Registry.lookup_visible("fixture_echo", Plugins.scope_keys(other))
+    assert {:ok, other_snapshot} = Plugins.snapshot(other)
+    refute Enum.any?(other_snapshot.tools, &(&1.spec.name == "fixture_echo"))
 
     halt!(node)
 
     assert {:error, %Yach.Error.Plugin.CallbackFailed{code: "noconnection"}} =
-             Yach.Plugin.Call.tool(node, "tool:fixture_echo", %{"text" => "x"}, %{})
+             Yach.Plugin.Call.tool(
+               node,
+               "tool:fixture_echo",
+               "yach_fixture",
+               %{"text" => "x"},
+               %{}
+             )
 
-    unavailable? = fn -> match?({:error, %Unavailable{}}, Plugins.snapshot(%{cwd: ctx.cwd})) end
+    unavailable? = fn -> match?({:error, %Unavailable{}}, Plugins.snapshot(ctx.cwd)) end
     assert await(unavailable?, true) == true
     assert await_status(ctx.cwd, :ready) == :ready
+  end
+
+  test "a plugin with skills built by Build boots and exposes its copied skills", ctx do
+    source = Path.join(ctx.cwd, "fixture_src")
+    File.mkdir_p!(Path.join(source, "test/support/skills/s"))
+    File.write!(Path.join(source, "test/support/skills/s/SKILL.md"), "---\nname: s\n---\n")
+    declare(ctx.cwd, ~s|%{plugins: [{:yach_fixture, path: "#{source}"}]}|)
+
+    mix = fn
+      _dir, ["deps.get"] ->
+        {:ok, ""}
+
+      dir, ["compile"] ->
+        lib = Path.join(dir, "_build/prod/lib")
+        File.mkdir_p!(lib)
+
+        for entry <- File.ls!(Path.join(artifact!(), "_build/prod/lib")),
+            do:
+              File.ln_s!(
+                Path.join([artifact!(), "_build/prod/lib", entry]),
+                Path.join(lib, entry)
+              )
+
+        {:ok, ""}
+    end
+
+    build = fn declaration, opts -> Build.run(declaration, opts ++ [mix: mix]) end
+    assert {:ok, [{"yach_fixture", :ok}]} = Plugins.install(ctx.cwd, build: build)
+    [%{artifact_digest: digest}] = Store.list_plugin_installs([ctx.scope])
+    artifact = Path.join(Build.artifacts_dir(home()), digest)
+    on_exit(fn -> File.rm_rf(artifact) end)
+
+    assert await_status(ctx.cwd, :ready) == :ready
+    assert [{"yach_fixture", dir}] = Plugins.skill_dirs(ctx.cwd)
+    assert dir == Path.join(artifact, "resources/0")
+    assert File.regular?(Path.join(dir, "s/SKILL.md"))
   end
 
   test "three crashes within ten seconds end in failed, and restart recovers", ctx do
     declare(ctx.cwd)
     install_row(ctx.scope)
-    :ok = Plugins.attach(ctx.cwd)
+    :ok = Plugins.reload(ctx.cwd)
 
     for _ <- 1..3 do
       assert await_status(ctx.cwd, :ready) == :ready
-      {:ok, %{hooks: [%{node: node} | _]}} = Plugins.snapshot(%{cwd: ctx.cwd})
+      {:ok, %{hooks: [%{node: node} | _]}} = Plugins.snapshot(ctx.cwd)
       halt!(node)
       assert await(fn -> status(ctx.cwd) != :ready end, true) == true
     end
 
     assert await_status(ctx.cwd, :failed) == :failed
-    assert {:error, %Unavailable{}} = Plugins.snapshot(%{cwd: ctx.cwd})
+    assert {:error, %Unavailable{}} = Plugins.snapshot(ctx.cwd)
     assert :ok = Plugins.restart(ctx.cwd, "yach_fixture")
     assert await_status(ctx.cwd, :ready) == :ready
   end
@@ -123,30 +168,30 @@ defmodule Yach.PluginsTest do
     )
 
     install_row(ctx.scope)
-    :ok = Plugins.attach(ctx.cwd)
+    :ok = Plugins.reload(ctx.cwd)
     assert Enum.map(Plugins.list(ctx.cwd), & &1.id) == ["zzz_first", "yach_fixture"]
     assert await_status(ctx.cwd, :ready) == :ready
     assert Plugins.restart(ctx.cwd, "zzz_first") == {:error, :needs_install}
     assert Plugins.restart(ctx.cwd, "nope") == {:error, :unknown_plugin}
 
     assert {:error, %Unavailable{reason: "zzz_first needs install"}} =
-             Plugins.snapshot(%{cwd: ctx.cwd})
+             Plugins.snapshot(ctx.cwd)
   end
 
   test "missing rows, untrusted config, overrides and name collisions", ctx do
     declare(ctx.cwd)
-    :ok = Plugins.attach(ctx.cwd)
+    :ok = Plugins.reload(ctx.cwd)
     assert status(ctx.cwd) == :needs_install
 
     assert {:error, %Unavailable{reason: "yach_fixture needs install"}} =
-             Plugins.snapshot(%{cwd: ctx.cwd})
+             Plugins.snapshot(ctx.cwd)
 
     untrusted = Path.join(ctx.cwd, "untrusted")
     File.mkdir_p!(Path.join(untrusted, ".yach"))
     File.write!(Path.join(untrusted, ".yach/plugins.exs"), "raise \"never evaluated\"")
-    assert :ok = Plugins.attach(untrusted)
+    assert :ok = Plugins.reload(untrusted)
     assert Plugins.list(untrusted) == []
-    assert {:ok, %{hooks: []}} = Plugins.snapshot(%{cwd: untrusted})
+    assert {:ok, %{hooks: []}} = Plugins.snapshot(untrusted)
 
     taken = %Yach.Tool.Entry{
       spec: %{name: "fixture_echo", description: "d", parameters: %{}},
@@ -164,23 +209,15 @@ defmodule Yach.PluginsTest do
   test "install builds through the seam, update keeps the old node on failure, reload swaps",
        ctx do
     declare(ctx.cwd)
-    :ok = Plugins.attach(ctx.cwd)
+    :ok = Plugins.reload(ctx.cwd)
 
     build = fn _declaration, _opts ->
-      {:ok,
-       %{
-         digest: Path.basename(artifact!()),
-         artifact_dir: artifact!(),
-         manifest: manifest!(),
-         sdk_version: "0.1.0",
-         wire_version: 1,
-         lock: ""
-       }}
+      {:ok, %{digest: Path.basename(artifact!()), manifest: manifest!()}}
     end
 
     assert {:ok, [{"yach_fixture", :ok}]} = Plugins.install(ctx.cwd, build: build)
     assert await_status(ctx.cwd, :ready) == :ready
-    {:ok, %{hooks: [%{node: node} | _]}} = Plugins.snapshot(%{cwd: ctx.cwd})
+    {:ok, %{hooks: [%{node: node} | _]}} = Plugins.snapshot(ctx.cwd)
     pid = os_pid(node)
 
     failing = fn _declaration, _opts -> {:error, {:compile, "boom"}} end
@@ -192,11 +229,11 @@ defmodule Yach.PluginsTest do
     assert os_pid(node) == pid
 
     install_row(ctx.scope, %{artifact_digest: "other"})
-    File.ln_s!(artifact!(), Path.join(Yach.Plugin.Build.artifacts_dir(home()), "other"))
-    on_exit(fn -> File.rm(Path.join(Yach.Plugin.Build.artifacts_dir(home()), "other")) end)
+    File.ln_s!(artifact!(), Path.join(Build.artifacts_dir(home()), "other"))
+    on_exit(fn -> File.rm(Path.join(Build.artifacts_dir(home()), "other")) end)
     :ok = Plugins.reload(ctx.cwd)
     assert await_status(ctx.cwd, :ready) == :ready
-    {:ok, %{hooks: [%{node: new_node} | _]}} = Plugins.snapshot(%{cwd: ctx.cwd})
+    {:ok, %{hooks: [%{node: new_node} | _]}} = Plugins.snapshot(ctx.cwd)
     assert new_node != node
     assert os_pid(new_node) != pid
   end

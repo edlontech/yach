@@ -9,8 +9,8 @@ defmodule Yach.Plugins do
   every plugin that declares a hook `:ready`, otherwise tools and model
   requests fail closed while commands and diagnostics keep working.
 
-  Configuration and installation rows are read in the caller of `attach/1` or
-  `reload/1`, never inside this server, which keeps every handler in memory;
+  Configuration and installation rows are read in the caller of `reload/1`,
+  never inside this server, which keeps every handler in memory;
   builds run in the caller of `install/2` and `update/3`. Owners are stopped
   from a task so a slow bootstrap never blocks the catalog, and every message
   from an owner carries its pid so a stale message cannot touch a newer owner.
@@ -46,11 +46,10 @@ defmodule Yach.Plugins do
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
-  @doc "Loads the global config and, when `cwd` is trusted, the project config, then reconciles."
-  @spec attach(Path.t()) :: :ok | {:error, term()}
-  def attach(cwd), do: reload(cwd)
-
-  @doc "Re-reads configuration and installation rows for `cwd`'s scopes and applies them."
+  @doc """
+  Reads the global config and, when `cwd` is trusted, the project config plus
+  the installation rows for those scopes, then reconciles.
+  """
   @spec reload(Path.t()) :: :ok | {:error, term()}
   def reload(cwd) do
     project_key = ProjectTrust.scope_key(cwd)
@@ -81,9 +80,9 @@ defmodule Yach.Plugins do
   end
 
   @doc "The effective hooks, tools and commands for an action in `cwd`, or why policy is unavailable."
-  @spec snapshot(%{cwd: Path.t()}) ::
+  @spec snapshot(Path.t()) ::
           {:ok, snapshot()} | {:error, Yach.Error.Plugin.Unavailable.t()}
-  def snapshot(%{cwd: cwd}),
+  def snapshot(cwd),
     do: call({:snapshot, scope_keys(cwd)}, {:error, unavailable("plugin catalog unavailable")})
 
   @doc """
@@ -116,13 +115,12 @@ defmodule Yach.Plugins do
     :exit, _reason -> fallback
   end
 
-  @doc "Builds every `:needs_install` plugin visible from `cwd` (or `opts[:ids]`) and reloads."
+  @doc "Builds every `:needs_install` plugin visible from `cwd` and reloads."
   @spec install(Path.t(), keyword()) ::
           {:ok, [{String.t(), :ok | {:error, term()}}]} | {:error, term()}
   def install(cwd, opts) do
-    with :ok <- attach(cwd) do
-      pending =
-        GenServer.call(__MODULE__, {:visible, scope_keys(cwd), opts[:ids], :needs_install})
+    with :ok <- reload(cwd) do
+      pending = GenServer.call(__MODULE__, {:visible, scope_keys(cwd), nil, :needs_install})
 
       build(cwd, pending, opts)
     end
@@ -132,9 +130,9 @@ defmodule Yach.Plugins do
   @spec update(Path.t(), String.t(), keyword()) ::
           {:ok, [{String.t(), :ok | {:error, term()}}]} | {:error, term()}
   def update(cwd, id, opts) do
-    with :ok <- attach(cwd) do
+    with :ok <- reload(cwd) do
       targets = GenServer.call(__MODULE__, {:visible, scope_keys(cwd), [id], nil})
-      build(cwd, targets, Keyword.merge(opts, update: true, lock: nil))
+      build(cwd, targets, opts)
     end
   end
 
@@ -144,7 +142,7 @@ defmodule Yach.Plugins do
 
     results =
       for instance <- instances do
-        build_opts = Keyword.take(opts, [:into, :update, :lock]) ++ [home: home]
+        build_opts = Keyword.take(opts, [:into]) ++ [home: home]
 
         result =
           with {:ok, built} <- builder.(instance.declaration, build_opts),
@@ -165,8 +163,6 @@ defmodule Yach.Plugins do
       source: source(instance.declaration),
       artifact_digest: built.digest,
       manifest: built.manifest,
-      sdk_version: built.sdk_version,
-      wire_version: built.wire_version,
       yach_version: yach_version()
     }
   end
@@ -241,8 +237,9 @@ defmodule Yach.Plugins do
     dirs =
       for %{status: :ready, install: install, declaration: %{id: id}} <-
             visible(state, scope_keys),
-          skill <- install.manifest["skills"],
-          do: {id, Path.join([Build.artifacts_dir(state.home), install.artifact_digest, skill])}
+          artifact = Path.join(Build.artifacts_dir(state.home), install.artifact_digest),
+          {_skill, index} <- Enum.with_index(install.manifest["skills"]),
+          do: {id, Path.join(artifact, Build.resource_path(index))}
 
     {:reply, dirs, state}
   end
@@ -348,7 +345,7 @@ defmodule Yach.Plugins do
   end
 
   defp reconcile_instance(state, key, declaration, order, row) do
-    {instance, state} = instance_for(state, key, declaration, order)
+    instance = instance_for(state, key, declaration, order)
     matching = row && row.source == source(declaration) && row.yach_version == yach_version()
 
     cond do
@@ -368,10 +365,10 @@ defmodule Yach.Plugins do
   defp instance_for(state, key, declaration, order) do
     case Map.fetch(state.instances, key) do
       {:ok, instance} ->
-        {%{instance | declaration: declaration, order: order}, state}
+        %{instance | declaration: declaration, order: order}
 
       :error ->
-        instance = %{
+        %{
           key: key,
           number: nil,
           order: order,
@@ -384,8 +381,6 @@ defmodule Yach.Plugins do
           hooks: [],
           attempts: []
         }
-
-        {instance, %{state | next_number: state.next_number + 1}}
     end
   end
 
@@ -411,8 +406,6 @@ defmodule Yach.Plugins do
     spec = %{
       key: instance.key,
       number: instance.number,
-      plugin_id: instance.declaration.id,
-      scope_key: elem(instance.key, 0),
       artifact_dir: Path.join(Build.artifacts_dir(state.home), instance.install.artifact_digest),
       manifest: instance.install.manifest,
       home: state.home,

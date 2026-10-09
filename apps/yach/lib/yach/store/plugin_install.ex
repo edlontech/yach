@@ -13,24 +13,13 @@ defmodule Yach.Store.PluginInstall do
     field :source, :map
     field :artifact_digest, :string
     field :manifest, :map
-    field :sdk_version, :string
-    field :wire_version, :integer
     field :yach_version, :string
     field :updated_at, :utc_datetime_usec
   end
 
   @type t :: %__MODULE__{}
 
-  @fields [
-    :scope_key,
-    :plugin_id,
-    :source,
-    :artifact_digest,
-    :manifest,
-    :sdk_version,
-    :wire_version,
-    :yach_version
-  ]
+  @fields [:scope_key, :plugin_id, :source, :artifact_digest, :manifest, :yach_version]
 
   def changeset(install, attrs) do
     install

@@ -7,7 +7,7 @@ defmodule YachTui.PluginCLITest do
 
   defmodule FakePlugins do
     @moduledoc false
-    def attach(_cwd), do: :ok
+    def reload(_cwd), do: :ok
     def subscribe(_cwd), do: :ok
     def install(_cwd, _opts), do: Process.get(:install)
     def update(_cwd, id, _opts), do: {:ok, [{id, :ok}]}
