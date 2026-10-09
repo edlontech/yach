@@ -13,7 +13,7 @@ defmodule Yach.Event do
   tool runs with, and it precedes the call's `:tool_call_finished`.
   `:error` has `%{error: Exception.t()}`.
 
-  `:status_changed` has `%{status: :idle | :generating | :running_tools}` and is
+  `:status_changed` has `%{status: :idle | :generating | :compacting | :running_tools}` and is
   broadcast on every state entry, so it trails the events emitted by the
   handler that caused the transition. `:session_started` has
   `%{recovered: boolean(), repaired_orphans: non_neg_integer()}` and is
@@ -39,6 +39,12 @@ defmodule Yach.Event do
   `:skill_loaded` has `%{name: String.t(), path: Path.t(), source: :model | :user}`
   and is broadcast when the model finishes reading a listed `SKILL.md`, or when
   an armed skill is applied to a starting turn.
+
+  `:compaction_started` has `%{reason: :auto | :manual | :overflow}`.
+  `:compaction_finished` has `%{reason: :auto | :manual | :overflow,
+  outcome: :ok | :cancelled | {:error, Exception.t()},
+  tokens_before: non_neg_integer() | nil}`. A successful compaction's marker
+  row arrives as a `:message` event before `:compaction_finished`.
   """
 
   defstruct [:session_id, :type, :data]
@@ -65,5 +71,7 @@ defmodule Yach.Event do
           | :ui_request_closed
           | :ui_widget
           | :skill_loaded
+          | :compaction_started
+          | :compaction_finished
   @type t :: %__MODULE__{session_id: String.t(), type: type(), data: map()}
 end

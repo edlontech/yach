@@ -3,6 +3,8 @@ defmodule Yach.Session.Server do
   use GenStateMachine, callback_mode: [:state_functions, :state_enter]
 
   alias Yach.Event
+  alias Yach.Plugin.Payload
+  alias Yach.Session.Compaction
   alias Yach.Session.History
   alias Yach.Session.PubSub
   alias Yach.Session.Registry
@@ -20,6 +22,7 @@ defmodule Yach.Session.Server do
       :turn_id,
       :turn_started_at,
       :started_at,
+      :compaction,
       tool_timeout: 120_000,
       command_timeout: 60_000,
       pending: %{},
@@ -94,7 +97,7 @@ defmodule Yach.Session.Server do
   def idle(:enter, _old_state, data), do: {:keep_state, status(data, :idle)}
 
   def idle({:call, from}, {:prompt, text}, data),
-    do: {:next_state, :generating, start_turn(data, text), [{:reply, from, :ok}]}
+    do: data |> start_turn(text) |> next_request([{:reply, from, :ok}])
 
   def idle({:call, from}, :cancel, data), do: {:keep_state, data, [{:reply, from, :ok}]}
 
@@ -120,7 +123,7 @@ defmodule Yach.Session.Server do
     case :queue.out(data.queue) do
       {{:value, {id, text}}, rest} ->
         broadcast(data, :prompt_dequeued, %{prompt_id: id, reason: :started})
-        {:next_state, :generating, start_turn(%{data | queue: rest}, text)}
+        %{data | queue: rest} |> start_turn(text) |> next_request()
 
       {:empty, _} ->
         {:keep_state, data}
@@ -194,6 +197,46 @@ defmodule Yach.Session.Server do
 
   def generating(event, content, data), do: handle_common(:generating, event, content, data)
 
+  def compacting(:enter, _old_state, data), do: {:keep_state, status(data, :compacting)}
+
+  def compacting(:info, {ref, result}, %{compaction: %{ref: ref} = compaction} = data) do
+    Process.demonitor(ref, [:flush])
+    data = %{data | compaction: nil}
+
+    case result do
+      {:ok, summary} ->
+        %{reason: reason, first_kept_id: first_kept_id, tokens_before: tokens} = compaction
+        data = persist(data, Compaction.marker(summary, reason, first_kept_id, tokens))
+        compaction_finished(data, compaction, :ok)
+        resume(data, compaction.then)
+
+      {:error, error} ->
+        compaction_finished(data, compaction, {:error, error})
+
+        case compaction.reason do
+          :auto -> resume(data, :request)
+        end
+    end
+  end
+
+  def compacting(:info, {:DOWN, ref, :process, _pid, _reason}, %{compaction: %{ref: ref}} = data) do
+    compacting(:info, {ref, {:error, request_failed()}}, data)
+  end
+
+  def compacting({:call, from}, {:prompt, text}, data), do: enqueue(from, text, data)
+
+  def compacting({:call, from}, :cancel, %{compaction: compaction} = data) do
+    Task.Supervisor.terminate_child(data.tasks, compaction.pid)
+    Process.demonitor(compaction.ref, [:flush])
+    data = %{data | compaction: nil}
+    compaction_finished(data, compaction, :cancelled)
+
+    {:next_state, :idle, data,
+     [{:reply, from, :ok}, {:next_event, :internal, {:turn_finished, :cancelled}}]}
+  end
+
+  def compacting(event, content, data), do: handle_common(:compacting, event, content, data)
+
   def running_tools(:enter, _old_state, data),
     do: {:keep_state, status(data, :running_tools)}
 
@@ -265,7 +308,92 @@ defmodule Yach.Session.Server do
       %{session_id: data.session.id, turn_id: turn_id}
     )
 
-    request_model(data)
+    data
+  end
+
+  defp next_request(data, actions \\ []) do
+    with true <- Compaction.due?(data.history, data.session.model),
+         {:ok, data} <- start_compaction(data, :auto, :request, nil) do
+      {:next_state, :compacting, data, actions}
+    else
+      _ -> {:next_state, :generating, request_model(data), actions}
+    end
+  end
+
+  defp resume(data, :request), do: {:next_state, :generating, request_model(data)}
+
+  defp start_compaction(data, reason, then, instructions) do
+    view = Compaction.model_view(data.history)
+
+    case Compaction.plan(view) do
+      :noop ->
+        :noop
+
+      {:ok, first_kept_id} ->
+        %{id: session_id, model: model, system_prompt: base, cwd: cwd} = data.session
+        tokens_before = Compaction.context_size(data.history, model)
+
+        context = %{
+          session_id: session_id,
+          cwd: cwd,
+          model: model,
+          server: self(),
+          source: "core"
+        }
+
+        payload = Payload.compact_payload(reason, model, view, first_kept_id, instructions)
+        broadcast(data, :compaction_started, %{reason: reason})
+
+        task =
+          Task.Supervisor.async_nolink(data.tasks, fn ->
+            run_compaction(base, view, reason, payload, context)
+          end)
+
+        compaction = %{
+          ref: task.ref,
+          pid: task.pid,
+          reason: reason,
+          then: then,
+          tokens_before: tokens_before,
+          first_kept_id: first_kept_id
+        }
+
+        {:ok, %{data | compaction: compaction}}
+    end
+  end
+
+  defp run_compaction(base, view, reason, payload, context) do
+    metadata = %{session_id: context.session_id, model: context.model, reason: reason}
+
+    :telemetry.span([:yach, :compaction], metadata, fn ->
+      result = summarize(base, view, reason, payload, context)
+      {result, Map.put(metadata, :outcome, elem(result, 0))}
+    end)
+  end
+
+  defp summarize(base, view, reason, payload, context) do
+    with {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
+         {:ok, %{summary: nil, instructions: instructions}} <-
+           Yach.Hooks.before_compact(snapshot, payload, context),
+         {rows, instruction} = Compaction.request(view, reason, instructions),
+         {:ok, %Sycophant.Message{content: text}} when is_binary(text) and text != "" <-
+           prepare_request(base, rows, context.model, fn _chunk -> :ok end, context, [
+             instruction
+           ]) do
+      {:ok, text}
+    else
+      {:ok, %{summary: summary}} when is_binary(summary) -> {:ok, summary}
+      {:ok, %Sycophant.Message{}} -> {:error, empty_summary()}
+      {:error, _error} = error -> error
+    end
+  end
+
+  defp compaction_finished(data, compaction, outcome) do
+    broadcast(data, :compaction_finished, %{
+      reason: compaction.reason,
+      outcome: outcome,
+      tokens_before: compaction.tokens_before
+    })
   end
 
   defp interrupted_result(call) do
@@ -514,7 +642,7 @@ defmodule Yach.Session.Server do
     server = self()
     stream_ref = make_ref()
     stream = &send(server, {:chunk, stream_ref, &1})
-    rows = data.history
+    rows = Compaction.model_view(data.history)
     %{id: session_id, model: model, system_prompt: base, cwd: cwd} = data.session
     metadata = %{session_id: session_id, model: model}
     context = %{session_id: session_id, cwd: cwd, model: model, server: server, source: "core"}
@@ -529,7 +657,7 @@ defmodule Yach.Session.Server do
     %{data | request_ref: task.ref, request_pid: task.pid, stream_ref: stream_ref}
   end
 
-  defp prepare_request(base, rows, model, stream, context) do
+  defp prepare_request(base, rows, model, stream, context, extra \\ []) do
     system_prompt = Yach.Prompt.system(base, context.cwd, Yach.Skills.list(context.cwd))
 
     with {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
@@ -537,7 +665,7 @@ defmodule Yach.Session.Server do
          payload = Yach.Plugin.Payload.model_payload(system_prompt, rows, model, specs),
          {:ok, %{system_prompt: prompt, context: blocks}} <-
            Yach.Hooks.before_model(snapshot, payload, context) do
-      history = Enum.map(rows, & &1.message)
+      history = Enum.map(rows, & &1.message) ++ extra
       safe_request(model, join_prompt([prompt | blocks]), history, stream, specs)
     end
   end
@@ -559,6 +687,10 @@ defmodule Yach.Session.Server do
 
   defp request_failed do
     %Yach.Error.Provider.RequestFailed{cause: %RuntimeError{message: "model request crashed"}}
+  end
+
+  defp empty_summary do
+    %Yach.Error.Provider.RequestFailed{cause: %RuntimeError{message: "empty summary"}}
   end
 
   defp start_tools(data, calls) do
@@ -672,7 +804,7 @@ defmodule Yach.Session.Server do
     actions = [{{:timeout, call.id}, :cancel}]
 
     if pending == %{} do
-      {:next_state, :generating, request_model(data), actions}
+      next_request(data, actions)
     else
       {:keep_state, data, actions}
     end
