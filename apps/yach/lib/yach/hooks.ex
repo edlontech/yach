@@ -1,6 +1,6 @@
 defmodule Yach.Hooks do
   @moduledoc """
-  Runs the ordered blocking hook chain for a tool call or a model request.
+  Runs the ordered blocking hook chain for a tool call, model request or compaction.
 
   Hooks come from a catalog snapshot in effective order; the built-in
   `Yach.Hooks.Safety` is appended last for `before_tool_call` when the
@@ -71,6 +71,17 @@ defmodule Yach.Hooks do
     with {:ok, payload, _hook_id} <-
            run_chain(snapshot, "before_model_request", payload, context, &validate_model/1) do
       {:ok, %{system_prompt: payload["system_prompt"], context: payload["context"]}}
+    end
+  end
+
+  @doc "Runs `before_compact`; returns the effective instructions and replacement summary."
+  @spec before_compact(Yach.Plugins.snapshot(), map(), map()) ::
+          {:ok, %{instructions: String.t() | nil, summary: String.t() | nil}}
+          | {:error, Exception.t()}
+  def before_compact(snapshot, payload, context) do
+    with {:ok, payload, _hook_id} <-
+           run_chain(snapshot, "before_compact", payload, context, &validate_compact/1) do
+      {:ok, %{instructions: payload["instructions"], summary: payload["summary"]}}
     end
   end
 
@@ -147,6 +158,14 @@ defmodule Yach.Hooks do
   end
 
   defp validate_model(_payload), do: "system_prompt must be a string or nil and context a list"
+
+  defp validate_compact(%{"summary" => summary, "instructions" => instructions})
+       when (is_nil(summary) or (is_binary(summary) and summary != "")) and
+              (is_nil(instructions) or is_binary(instructions)),
+       do: :ok
+
+  defp validate_compact(_payload),
+    do: "summary must be a non-empty string or nil and instructions a string or nil"
 
   defp run_hook(%{node: :local, module: module} = hook, event, payload, context) do
     span(hook, event, fn ->

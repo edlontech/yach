@@ -39,6 +39,25 @@ defmodule Yach.Plugin.Payload do
     }
   end
 
+  @doc "The `before_compact` payload with no replacement summary."
+  @spec compact_payload(
+          :auto | :manual | :overflow,
+          String.t(),
+          [Yach.Store.Message.t()],
+          String.t() | nil,
+          String.t() | nil
+        ) :: map()
+  def compact_payload(reason, model, rows, first_kept_id, instructions) do
+    %{
+      "reason" => Atom.to_string(reason),
+      "model" => model,
+      "history" => history(rows),
+      "first_kept_id" => first_kept_id,
+      "instructions" => instructions,
+      "summary" => nil
+    }
+  end
+
   defp tool_call(%Sycophant.ToolCall{id: id, name: name, arguments: arguments}),
     do: %{"id" => id, "name" => name, "arguments" => arguments}
 end

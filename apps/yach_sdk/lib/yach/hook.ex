@@ -5,7 +5,11 @@ defmodule Yach.Hook do
   `before_tool_call` receives `%{"tool", "call_id", "arguments"}` and may
   replace `"arguments"`. `before_model_request` receives
   `%{"system_prompt", "context", "history", "model", "tools"}` and may replace
-  `"system_prompt"` and `"context"`. Every other field is read-only; a
+  `"system_prompt"` and `"context"`. `before_compact` receives
+  `%{"reason", "model", "history", "first_kept_id", "instructions", "summary"}`.
+  Setting `"summary"` replaces the built-in summary; `"instructions"` steers it,
+  and `{:deny, reason}` skips the compaction.
+  Every other field is read-only; a
   `{:continue, payload}` that changes one fails the action.
 
   `:ok` keeps the payload, `{:deny, reason}` stops the action, and `{:error,
@@ -17,7 +21,8 @@ defmodule Yach.Hook do
 
   @events [
     {"before_tool_call", ["arguments"]},
-    {"before_model_request", ["system_prompt", "context"]}
+    {"before_model_request", ["system_prompt", "context"]},
+    {"before_compact", ["summary", "instructions"]}
   ]
 
   @doc "The closed table of hook events."

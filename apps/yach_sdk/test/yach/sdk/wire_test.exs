@@ -64,8 +64,9 @@ defmodule Yach.SDK.WireTest do
   end
 
   test "hook events are listed in the design's order with their mutable fields" do
-    assert Yach.Hook.events() == ["before_tool_call", "before_model_request"]
+    assert Yach.Hook.events() == ["before_tool_call", "before_model_request", "before_compact"]
     assert Yach.Hook.mutable_fields("before_model_request") == ["system_prompt", "context"]
+    assert Yach.Hook.mutable_fields("before_compact") == ["summary", "instructions"]
   end
 
   test "validate_manifest/1 accepts the exported shape and rejects atoms and closures" do
