@@ -6,6 +6,10 @@ defmodule Yach.Commands.SkillTest do
 
   @moduletag :tmp_dir
 
+  setup %{tmp_dir: cwd} do
+    :ok = Yach.ProjectTrust.grant(cwd)
+  end
+
   test "/skill lists name: description lines sorted by name", %{tmp_dir: cwd} do
     write_skill(cwd, "zeta", "last one")
     write_skill(cwd, "alpha", "first one")

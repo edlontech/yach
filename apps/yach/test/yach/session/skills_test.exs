@@ -9,6 +9,7 @@ defmodule Yach.Session.SkillsTest do
 
   setup %{tmp_dir: cwd} do
     Mimic.set_mimic_global()
+    :ok = Yach.ProjectTrust.grant(cwd)
     skill_dir = Path.join(cwd, ".yach/skills/demo")
     File.mkdir_p!(skill_dir)
     path = Path.join(skill_dir, "SKILL.md")

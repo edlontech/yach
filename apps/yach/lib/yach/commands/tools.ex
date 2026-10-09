@@ -1,5 +1,5 @@
 defmodule Yach.Commands.Tools do
-  @moduledoc "`/tools`: shows the registered tools, one `name: description` line each."
+  @moduledoc "`/tools`: shows the tools visible to the session, one `name: description` line each."
   @behaviour Yach.Command
 
   @impl true
@@ -11,7 +11,9 @@ defmodule Yach.Commands.Tools do
   @impl true
   def call(_args, context) do
     text =
-      Yach.Tool.Registry.list()
+      context.cwd
+      |> Yach.Plugins.scope_keys()
+      |> Yach.Tool.Registry.list_visible()
       |> Enum.map(& &1.spec)
       |> Enum.sort_by(& &1.name)
       |> Enum.map_join("\n", &"#{&1.name}: #{&1.description}")

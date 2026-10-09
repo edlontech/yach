@@ -90,9 +90,12 @@ defmodule YachTui.App do
   defp execute({:command, name, args}, model),
     do: Session.command(model.session_id, name, args)
 
-  defp execute(:help, _model) do
+  defp execute(:help, model) do
+    scopes = if model.cwd, do: Yach.Plugins.scope_keys(model.cwd), else: ["global"]
+
     runtime =
-      for entry <- Yach.Command.Registry.list(), do: {"/" <> entry.name, entry.description}
+      for entry <- Yach.Command.Registry.list_visible(scopes),
+          do: {"/" <> entry.name, entry.description}
 
     {:ok, Commands.list() ++ Enum.sort(runtime)}
   end

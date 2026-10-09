@@ -22,7 +22,7 @@ defmodule Yach.SkillsTest do
              %Skill{name: "elixir", description: "Elixir help", scope: :project_yach, body: nil} =
                skill
            ] =
-             Skills.list(cwd, home: home)
+             Skills.list(cwd, home: home, trusted?: true, plugin_dirs: [])
 
     assert skill.dir == Path.join(cwd, ".yach/skills/elixir")
     assert skill.path == Path.join(cwd, ".yach/skills/elixir/SKILL.md")
@@ -36,7 +36,8 @@ defmodule Yach.SkillsTest do
     write_skill(home, ".agents/skills", "z", "only global")
     write_skill(cwd, ".agents/skills", "b", "project only")
 
-    assert Skills.list(cwd, home: home) |> Enum.map(&{&1.name, &1.scope}) == [
+    assert Skills.list(cwd, home: home, trusted?: true, plugin_dirs: [])
+           |> Enum.map(&{&1.name, &1.scope}) == [
              {"a", :project_yach},
              {"b", :project_agents},
              {"z", :home_agents}
@@ -59,7 +60,8 @@ defmodule Yach.SkillsTest do
 
     log =
       capture_log(fn ->
-        assert Skills.list(cwd, home: home) |> Enum.map(& &1.name) == ["good"]
+        assert Skills.list(cwd, home: home, trusted?: true, plugin_dirs: [])
+               |> Enum.map(& &1.name) == ["good"]
       end)
 
     assert log =~ "bad-yaml/SKILL.md"
@@ -79,14 +81,14 @@ defmodule Yach.SkillsTest do
   } do
     write_skill(cwd, ".yach/skills", "demo", "d", "# Demo\n\nSteps.\n")
 
-    assert {:ok, skill} = Skills.fetch(cwd, "demo", home: home)
+    assert {:ok, skill} = Skills.fetch(cwd, "demo", home: home, trusted?: true, plugin_dirs: [])
     assert {:ok, %Skill{body: "# Demo\n\nSteps.\n"}} = Skills.load(skill)
-    assert :error = Skills.fetch(cwd, "nope", home: home)
+    assert :error = Skills.fetch(cwd, "nope", home: home, trusted?: true, plugin_dirs: [])
     assert {:error, "cannot read " <> _} = Skills.load(%{skill | path: Path.join(cwd, "gone")})
   end
 
   test "an empty project and home list nothing", %{cwd: cwd, home: home} do
-    assert Skills.list(cwd, home: home) == []
+    assert Skills.list(cwd, home: home, trusted?: true, plugin_dirs: []) == []
   end
 
   defp write_raw(root, dir, content) do
