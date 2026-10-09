@@ -325,6 +325,149 @@ defmodule Yach.Session.CompactionFlowTest do
              )
   end
 
+  test "an overflow compacts and retries without broadcasting the initial error" do
+    stub_model(fn
+      :summary, messages, _opts ->
+        response(messages, "OVERFLOW SUMMARY")
+
+      :turn, messages, _opts ->
+        if Enum.any?(messages, &(&1.content =~ "<summary>")),
+          do: response(messages, "recovered"),
+          else:
+            {:error,
+             %Sycophant.Error.Provider.BadRequest{status: 400, body: "prompt is too long"}}
+    end)
+
+    id = start_session()
+    assert :ok = Session.prompt(id, "hello")
+    events = events_until(:turn_finished)
+    assert List.last(events).data.outcome == :completed
+    refute Enum.any?(events, &(&1.type == :error))
+    assert {:compaction_started, :overflow} in Enum.map(events, &describe/1)
+    assert_receive {:request, :turn, _}
+    assert_receive {:request, :summary, _}
+    assert_receive {:request, :turn, _}
+    refute_received {:request, _, _}
+    markers = Enum.filter(Session.history(id), &Compaction.marker?/1)
+    assert [marker] = markers
+    assert marker.message.metadata["compaction"]["reason"] == "overflow"
+    assert List.last(Session.history(id)).message.content == "recovered"
+  end
+
+  test "a failed overflow summary ends the turn without retrying" do
+    stub_model(fn
+      :summary, _messages, _opts ->
+        {:error, %Sycophant.Error.Provider.RateLimited{}}
+
+      :turn, _messages, _opts ->
+        {:error, %Sycophant.Error.Provider.BadRequest{status: 400, body: "prompt is too long"}}
+    end)
+
+    id = start_session()
+    assert :ok = Session.prompt(id, "hello")
+    events = events_until(:turn_finished)
+    assert List.last(events).data.outcome == :error
+
+    assert %{reason: :overflow, outcome: {:error, %Yach.Error.Provider.RequestFailed{}}} =
+             Enum.find(events, &(&1.type == :compaction_finished)).data
+
+    refute Enum.any?(events, &(&1.type == :error))
+    refute Enum.any?(Session.history(id), &Compaction.marker?/1)
+    assert_receive {:request, :turn, _}
+    assert_receive {:request, :summary, _}
+    refute_received {:request, _, _}
+  end
+
+  test "a second overflow ends the turn and the next turn gets its own retry" do
+    stub_model(fn
+      :summary, messages, _opts ->
+        response(messages, "SUMMARY")
+
+      :turn, _messages, _opts ->
+        {:error, %Sycophant.Error.Provider.BadRequest{status: 400, body: "prompt is too long"}}
+    end)
+
+    id = start_session()
+
+    for prompt <- ["one", "two"] do
+      assert :ok = Session.prompt(id, prompt)
+      events = events_until(:turn_finished)
+      assert List.last(events).data.outcome == :error
+      assert Enum.count(events, &(&1.type == :compaction_started)) == 1
+      assert Enum.count(events, &(&1.type == :error)) == 1
+      assert_receive {:request, :turn, _}
+      assert_receive {:request, :summary, _}
+      assert_receive {:request, :turn, _}
+      refute_received {:request, _, _}
+    end
+
+    assert Enum.count(Session.history(id), &Compaction.marker?/1) == 2
+  end
+
+  @tag :tmp_dir
+  test "overflow summaries truncate tool result copies but preserve stored results", %{
+    tmp_dir: cwd
+  } do
+    text = String.duplicate("y", 4_000)
+    File.write!(Path.join(cwd, "long.txt"), text)
+    call = %Sycophant.ToolCall{id: "long-read", name: "read", arguments: %{"path" => "long.txt"}}
+
+    stub_model(fn
+      :summary, messages, _opts ->
+        response(messages, "SUMMARY")
+
+      :turn, messages, _opts ->
+        cond do
+          Enum.any?(
+            messages,
+            &(is_binary(&1.content) and String.contains?(&1.content, "<summary>"))
+          ) ->
+            response(messages, "done")
+
+          List.last(messages).role == :user ->
+            response(messages, nil, 1, [call])
+
+          true ->
+            {:error,
+             %Sycophant.Error.Provider.BadRequest{status: 400, body: "prompt is too long"}}
+        end
+    end)
+
+    id = start_session(cwd: cwd)
+    assert :ok = Session.prompt(id, "read it")
+    assert List.last(events_until(:turn_finished)).data.outcome == :completed
+    assert_receive {:request, :turn, _}
+    assert_receive {:request, :turn, original}
+    assert_receive {:request, :summary, summary}
+    assert_receive {:request, :turn, retry}
+    refute_received {:request, _, _}
+    assert Enum.find(original, &(&1.role == :tool_result)).content == text
+
+    assert Enum.find(summary, &(&1.role == :tool_result)).content ==
+             String.duplicate("y", 2_000) <> "\n[truncated for summary]"
+
+    assert Enum.find(retry, &(&1.role == :tool_result)).content == text
+
+    assert Enum.find(Session.history(id), &(&1.message.role == :tool_result)).message.content ==
+             text
+  end
+
+  test "a non-overflow bad request ends the turn without compacting" do
+    stub_model(fn :turn, _messages, _opts ->
+      {:error, %Sycophant.Error.Provider.BadRequest{status: 400, body: "invalid tool schema"}}
+    end)
+
+    id = start_session()
+    assert :ok = Session.prompt(id, "hello")
+    events = events_until(:turn_finished)
+    assert List.last(events).data.outcome == :error
+    assert Enum.any?(events, &(&1.type == :error))
+    refute Enum.any?(events, &(&1.type == :compaction_started))
+    refute Enum.any?(Session.history(id), &Compaction.marker?/1)
+    assert_receive {:request, :turn, _}
+    refute_received {:request, _, _}
+  end
+
   def telemetry_event(event, measurement, metadata, owner),
     do: send(owner, {:telemetry, event, metadata, measurement})
 

@@ -23,6 +23,7 @@ defmodule Yach.Session.Server do
       :turn_started_at,
       :started_at,
       :compaction,
+      overflow_retried?: false,
       tool_timeout: 120_000,
       command_timeout: 60_000,
       pending: %{},
@@ -114,6 +115,7 @@ defmodule Yach.Session.Server do
       data
       | turn_id: nil,
         turn_started_at: nil,
+        overflow_retried?: false,
         request_ref: nil,
         request_pid: nil,
         pending: %{},
@@ -174,10 +176,18 @@ defmodule Yach.Session.Server do
 
   def generating(:info, {ref, {:error, error}}, %{request_ref: ref} = data) do
     Process.demonitor(ref, [:flush])
-    broadcast(data, :error, %{error: error})
+    data = %{data | request_ref: nil, request_pid: nil}
 
-    {:next_state, :idle, %{data | request_ref: nil, request_pid: nil},
-     [{:next_event, :internal, {:turn_finished, :error}}]}
+    with true <- Compaction.overflow?(error) and not data.overflow_retried?,
+         {:ok, data} <-
+           start_compaction(%{data | overflow_retried?: true}, :overflow, :request, nil) do
+      {:next_state, :compacting, data}
+    else
+      _ ->
+        broadcast(data, :error, %{error: error})
+
+        {:next_state, :idle, data, [{:next_event, :internal, {:turn_finished, :error}}]}
+    end
   end
 
   def generating(:info, {:DOWN, ref, :process, _pid, _reason}, %{request_ref: ref} = data) do
@@ -214,7 +224,11 @@ defmodule Yach.Session.Server do
         compaction_finished(data, compaction, {:error, error})
 
         case compaction.reason do
-          :auto -> resume(data, :request)
+          :auto ->
+            resume(data, :request)
+
+          :overflow ->
+            {:next_state, :idle, data, [{:next_event, :internal, {:turn_finished, :error}}]}
         end
     end
   end
