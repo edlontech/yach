@@ -100,6 +100,17 @@ defmodule Yach.Session.Server do
   def idle({:call, from}, {:prompt, text}, data),
     do: data |> start_turn(text) |> next_request([{:reply, from, :ok}])
 
+  def idle({:call, from}, {:compact, instructions}, data) do
+    case start_compaction(data, :manual, :idle, instructions) do
+      {:ok, data} ->
+        {:next_state, :compacting, data, [{:reply, from, :ok}]}
+
+      :noop ->
+        error = %Yach.Error.Invalid.NothingToCompact{session_id: data.session.id}
+        {:keep_state, data, [{:reply, from, {:error, error}}]}
+    end
+  end
+
   def idle({:call, from}, :cancel, data), do: {:keep_state, data, [{:reply, from, :ok}]}
 
   def idle(:internal, {:turn_finished, outcome}, data) do
@@ -122,6 +133,14 @@ defmodule Yach.Session.Server do
         prepared: %{}
     }
 
+    drain_queue(data)
+  end
+
+  def idle(:internal, :drain_queue, data), do: drain_queue(data)
+
+  def idle(event, content, data), do: handle_common(:idle, event, content, data)
+
+  defp drain_queue(data) do
     case :queue.out(data.queue) do
       {{:value, {id, text}}, rest} ->
         broadcast(data, :prompt_dequeued, %{prompt_id: id, reason: :started})
@@ -131,8 +150,6 @@ defmodule Yach.Session.Server do
         {:keep_state, data}
     end
   end
-
-  def idle(event, content, data), do: handle_common(:idle, event, content, data)
 
   def generating(:enter, _old_state, data), do: {:keep_state, status(data, :generating)}
 
@@ -227,6 +244,9 @@ defmodule Yach.Session.Server do
           :auto ->
             resume(data, :request)
 
+          :manual ->
+            resume(data, :idle)
+
           :overflow ->
             {:next_state, :idle, data, [{:next_event, :internal, {:turn_finished, :error}}]}
         end
@@ -245,8 +265,14 @@ defmodule Yach.Session.Server do
     data = %{data | compaction: nil}
     compaction_finished(data, compaction, :cancelled)
 
-    {:next_state, :idle, data,
-     [{:reply, from, :ok}, {:next_event, :internal, {:turn_finished, :cancelled}}]}
+    case compaction.then do
+      :idle ->
+        {:next_state, :idle, data, [{:reply, from, :ok}, {:next_event, :internal, :drain_queue}]}
+
+      :request ->
+        {:next_state, :idle, data,
+         [{:reply, from, :ok}, {:next_event, :internal, {:turn_finished, :cancelled}}]}
+    end
   end
 
   def compacting(event, content, data), do: handle_common(:compacting, event, content, data)
@@ -335,6 +361,9 @@ defmodule Yach.Session.Server do
   end
 
   defp resume(data, :request), do: {:next_state, :generating, request_model(data)}
+
+  defp resume(data, :idle),
+    do: {:next_state, :idle, data, [{:next_event, :internal, :drain_queue}]}
 
   defp start_compaction(data, reason, then, instructions) do
     view = Compaction.model_view(data.history)
@@ -426,6 +455,11 @@ defmodule Yach.Session.Server do
       {:keep_state, %{data | queue: :queue.in({id, text}, data.queue)},
        [{:reply, from, {:queued, id}}]}
     end
+  end
+
+  defp handle_common(_state, {:call, from}, {:compact, _instructions}, data) do
+    error = %Yach.Error.Invalid.SessionBusy{session_id: data.session.id}
+    {:keep_state, data, [{:reply, from, {:error, error}}]}
   end
 
   defp handle_common(state, {:call, from}, :status, data) do

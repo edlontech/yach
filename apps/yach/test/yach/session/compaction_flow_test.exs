@@ -468,6 +468,147 @@ defmodule Yach.Session.CompactionFlowTest do
     refute_received {:request, _, _}
   end
 
+  test "manual compaction summarizes idle history with instructions without starting a turn" do
+    stub_model(fn
+      :summary, messages, _opts -> response(messages, "MANUAL SUMMARY")
+      :turn, messages, _opts -> response(messages, "reply")
+    end)
+
+    id = start_session()
+    assert :ok = Session.prompt(id, "hello")
+    events_until(:turn_finished)
+    assert :ok = Session.compact(id, "focus on X")
+    events = events_until(:compaction_finished)
+    assert {:compaction_started, :manual} in Enum.map(events, &describe/1)
+    assert List.last(events).data.outcome == :ok
+    assert :idle = Session.status(id)
+    refute Enum.any?(events, &(&1.type == :turn_started))
+    refute_received %Yach.Event{type: :turn_finished}
+    assert_receive {:request, :summary, messages}
+    assert List.last(messages).content =~ "focus on X"
+    assert [marker] = Enum.filter(Session.history(id), &Compaction.marker?/1)
+    assert marker.message.metadata["compaction"]["reason"] == "manual"
+  end
+
+  test "manual compaction rejects empty history and busy sessions without changing them" do
+    owner = self()
+
+    stub_model(fn :turn, messages, _opts ->
+      send(owner, {:blocked, self()})
+      receive do: (:go -> response(messages, "reply"))
+    end)
+
+    id = start_session()
+
+    assert {:error, %Yach.Error.Invalid.NothingToCompact{session_id: ^id}} =
+             Session.compact(id, nil)
+
+    assert :idle = Session.status(id)
+    assert :ok = Session.prompt(id, "hello")
+    assert_receive {:blocked, worker}, 1_000
+    history = Session.history(id)
+    assert {:error, %Yach.Error.Invalid.SessionBusy{session_id: ^id}} = Session.compact(id, nil)
+    assert Session.history(id) == history
+    assert :generating = Session.status(id)
+    refute_received %Yach.Event{type: :compaction_started}
+    send(worker, :go)
+    events_until(:turn_finished)
+  end
+
+  test "manual compaction drains queued prompts after success or failure" do
+    owner = self()
+
+    stub_model(fn
+      :summary, messages, _opts ->
+        send(owner, {:blocked, self()})
+
+        receive do
+          :go -> response(messages, "SUMMARY")
+          :fail -> {:error, %Sycophant.Error.Provider.RateLimited{}}
+        end
+
+      :turn, messages, _opts ->
+        response(messages, "reply")
+    end)
+
+    for outcome <- [:go, :fail] do
+      id = start_session()
+      assert :ok = Session.prompt(id, "hello")
+      events_until(:turn_finished)
+      assert :ok = Session.compact(id, nil)
+      assert_receive {:blocked, worker}, 1_000
+      assert {:error, %Yach.Error.Invalid.SessionBusy{}} = Session.compact(id, nil)
+      assert {:queued, queued} = Session.prompt(id, "queued")
+      send(worker, outcome)
+      events = events_until(:turn_finished)
+      finished = Enum.find(events, &(&1.type == :compaction_finished))
+
+      case outcome do
+        :go -> assert finished.data.outcome == :ok
+        :fail -> assert {:error, %Yach.Error.Provider.RequestFailed{}} = finished.data.outcome
+      end
+
+      assert Enum.any?(
+               events,
+               &match?(
+                 %Yach.Event{
+                   type: :prompt_dequeued,
+                   data: %{prompt_id: ^queued, reason: :started}
+                 },
+                 &1
+               )
+             )
+
+      assert List.last(events).data.outcome == :completed
+      assert :idle = Session.status(id)
+      assert user_messages(id) == ["hello", "queued"]
+
+      assert Enum.count(Session.history(id), &Compaction.marker?/1) ==
+               if(outcome == :go, do: 1, else: 0)
+    end
+  end
+
+  test "cancel during manual compaction stores nothing and drains the queue without finishing the compaction as a turn" do
+    owner = self()
+
+    stub_model(fn
+      :summary, messages, _opts ->
+        send(owner, {:blocked, self()})
+        receive do: (:go -> response(messages, "SUMMARY"))
+
+      :turn, messages, _opts ->
+        response(messages, "reply")
+    end)
+
+    id = start_session()
+    assert :ok = Session.prompt(id, "hello")
+    events_until(:turn_finished)
+    assert :ok = Session.compact(id, nil)
+    assert_receive {:blocked, worker}, 1_000
+    monitor = Process.monitor(worker)
+    assert {:queued, queued} = Session.prompt(id, "queued")
+    assert :ok = Session.cancel(id)
+    assert_receive {:DOWN, ^monitor, :process, ^worker, _}, 1_000
+    events = events_until(:compaction_finished)
+    assert %{reason: :manual, outcome: :cancelled} = List.last(events).data
+    dequeued_events = events_until(:prompt_dequeued)
+    assert %{prompt_id: ^queued, reason: :started} = List.last(dequeued_events).data
+    started_events = events_until(:turn_started)
+    finished_events = events_until(:turn_finished)
+    assert %{outcome: :completed} = List.last(finished_events).data
+
+    refute Enum.any?(
+             events ++ dequeued_events ++ started_events ++ finished_events,
+             &match?(%Yach.Event{type: :turn_finished, data: %{outcome: :cancelled}}, &1)
+           )
+
+    refute_received %Yach.Event{type: :turn_finished, data: %{outcome: :cancelled}}
+    assert :idle = Session.status(id)
+    assert Session.queue(id) == []
+    assert user_messages(id) == ["hello", "queued"]
+    refute Enum.any?(Session.history(id), &Compaction.marker?/1)
+  end
+
   def telemetry_event(event, measurement, metadata, owner),
     do: send(owner, {:telemetry, event, metadata, measurement})
 

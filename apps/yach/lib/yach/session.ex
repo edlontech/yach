@@ -1,6 +1,7 @@
 defmodule Yach.Session do
   @moduledoc "Client-facing operations on a supervised session."
   alias Yach.Error.Command.UnknownCommand
+  alias Yach.Error.Invalid.NothingToCompact
   alias Yach.Error.Invalid.SessionBusy
   alias Yach.Error.Invalid.SessionNotFound
   alias Yach.Session.PubSub
@@ -21,6 +22,15 @@ defmodule Yach.Session do
   @spec prompt(String.t(), String.t()) ::
           :ok | {:queued, String.t()} | {:error, SessionBusy.t() | SessionNotFound.t()}
   def prompt(id, text), do: call(id, {:prompt, text})
+
+  @doc """
+  Summarizes older history while idle, optionally guided by `instructions`.
+
+  Returns immediately; the outcome arrives as compaction events.
+  """
+  @spec compact(String.t(), String.t() | nil) ::
+          :ok | {:error, SessionBusy.t() | NothingToCompact.t() | SessionNotFound.t()}
+  def compact(id, instructions), do: call(id, {:compact, instructions})
 
   @doc """
   Runs the slash command registered as `name` with the raw `args` string.
