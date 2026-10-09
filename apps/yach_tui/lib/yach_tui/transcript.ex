@@ -118,6 +118,14 @@ defmodule YachTui.Transcript do
     end)
   end
 
+  @doc "Shows the effective arguments a hook-approved call runs with."
+  @spec tool_prepared(t(), String.t(), map()) :: t()
+  def tool_prepared(t, call_id, arguments) do
+    update(t, &match?(%Entry{kind: :tool, tool_call: %{id: ^call_id}}, &1), fn e ->
+      %{e | tool_call: %{e.tool_call | arguments: arguments}}
+    end)
+  end
+
   @doc "Ends a turn: measures pending entries and drops collapsed reasoning."
   @spec finalize_turn(t()) :: t()
   def finalize_turn(t) do

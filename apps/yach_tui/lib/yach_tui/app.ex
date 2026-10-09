@@ -76,13 +76,31 @@ defmodule YachTui.App do
   defp execute(:attach, %Model{session_id: id}) do
     Session.unsubscribe(id)
     :ok = Session.subscribe(id)
+    Session.detach_client(id)
 
     with %{} = info <- Session.info(id),
          status when is_atom(status) <- Session.status(id),
          history when is_list(history) <- Session.history(id),
-         queue when is_list(queue) <- Session.queue(id) do
-      %{info: info, status: status, history: history, queue: queue}
+         queue when is_list(queue) <- Session.queue(id),
+         {:ok, client_id} <- Session.attach_client(id) do
+      %{
+        info: info,
+        status: status,
+        history: history,
+        queue: queue,
+        client_id: client_id,
+        ask_trust?: ask_trust?(info.cwd)
+      }
     end
+  end
+
+  defp execute({:ui_reply, request_id, reply}, model),
+    do: Session.ui_reply(model.session_id, request_id, reply)
+
+  defp execute({:check_trust, cwd}, _model), do: ask_trust?(cwd)
+
+  defp execute({:trust, cwd}, _model) do
+    with :ok <- Yach.ProjectTrust.grant(cwd), do: Yach.Plugins.reload(cwd)
   end
 
   defp execute({:prompt, text}, model), do: Session.prompt(model.session_id, text)
@@ -108,9 +126,24 @@ defmodule YachTui.App do
   defp execute({:start, opts}, _model), do: Sessions.start(opts)
   defp execute({:resume, id}, _model), do: Sessions.resume(id)
   defp execute({:fork, row_id}, model), do: Sessions.fork(model.session_id, row_id)
-  defp execute({:switch, _id}, model), do: Session.unsubscribe(model.session_id)
+
+  defp execute({:switch, _id}, model) do
+    Session.detach_client(model.session_id)
+    Session.unsubscribe(model.session_id)
+  end
+
   defp execute({:timer, :start}, _model), do: :timer.send_interval(1_000, :tick)
   defp execute({:timer, :stop}, model), do: :timer.cancel(model.timer)
+
+  defp ask_trust?(cwd) do
+    project? =
+      Enum.any?(
+        [".yach/plugins.exs", ".yach/skills", ".agents/skills"],
+        &File.exists?(Path.join(cwd, &1))
+      )
+
+    project? and not Yach.ProjectTrust.trusted?(cwd)
+  end
 
   defp terminal_size do
     case ExRatatui.terminal_size() do

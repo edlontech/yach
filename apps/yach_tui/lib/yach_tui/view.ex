@@ -1,7 +1,8 @@
 defmodule YachTui.View do
   @moduledoc """
   Turns a `YachTui.Model` into the full frame: transcript, queued prompts,
-  status line and input box, with the picker as a popup on top.
+  plugin widgets, status line and input box, with the picker and then the
+  current dialog as popups on top.
 
   Pure: it reads the model and returns `{widget, rect}` pairs without I/O.
   """
@@ -17,6 +18,7 @@ defmodule YachTui.View do
   alias ExRatatui.Widgets.Popup
   alias ExRatatui.Widgets.Textarea
   alias ExRatatui.Widgets.WidgetList
+  alias YachTui.Dialog
   alias YachTui.Model
   alias YachTui.Transcript
 
@@ -33,10 +35,11 @@ defmodule YachTui.View do
     else
       rows = Model.rows(model)
 
-      [transcript, queue, status, input] =
+      [transcript, queue, widgets, status, input] =
         Layout.split(area, :vertical, [
           {:fill, 1},
           {:length, rows.queue},
+          {:length, rows.widgets},
           {:length, 1},
           {:length, rows.input}
         ])
@@ -49,7 +52,9 @@ defmodule YachTui.View do
            wrap_mode: :word_or_glyph,
            block: %Block{borders: [:all]}
          }, input}
-      ] ++ queue_rows(model, queue) ++ picker(model, area)
+      ] ++
+        queue_rows(model, queue) ++
+        widget_rows(model, widgets) ++ picker(model, area) ++ dialog(model, area)
     end
   end
 
@@ -100,6 +105,23 @@ defmodule YachTui.View do
       {%Paragraph{text: "queued: " <> first_line, style: style},
        %Rect{x: area.x, y: area.y + index, width: area.width, height: 1}}
     end)
+  end
+
+  defp widget_rows(%Model{widgets: widgets}, _area) when widgets == %{}, do: []
+
+  defp widget_rows(model, area),
+    do: [{%Paragraph{text: model |> Model.widget_lines() |> Enum.join("\n")}, area}]
+
+  defp dialog(model, area) do
+    case Dialog.current(model.dialog) do
+      nil ->
+        []
+
+      request ->
+        text = request.prompt <> "\n\n[y] yes  [n] no  [esc] cancel"
+        block = %Block{title: request.source, borders: [:all]}
+        [{%Popup{content: %Paragraph{text: text, wrap: true}, block: block}, area}]
+    end
   end
 
   defp picker(%Model{picker: nil}, _area), do: []

@@ -9,12 +9,17 @@ defmodule YachTui.Model do
 
   Status is set only from `:status_changed` events and from attach; it is
   never inferred from other events.
+
+  While a dialog request is current (a confirm addressed to this client or
+  the local project trust prompt) it takes every key except Ctrl-C; session
+  events keep updating the transcript behind it.
   """
 
   alias ExRatatui.Event.Key
   alias Yach.Error.Invalid.SessionBusy
   alias Yach.Error.Invalid.SessionNotFound
   alias YachTui.Commands
+  alias YachTui.Dialog
   alias YachTui.Picker
   alias YachTui.Transcript
 
@@ -32,8 +37,13 @@ defmodule YachTui.Model do
             focus: :input,
             picker: nil,
             notice: nil,
+            client_id: nil,
+            dialog: %Dialog{},
+            widgets: %{},
             width: 0,
             height: 0
+
+  @request_keys [:request_id, :kind, :prompt, :source]
 
   @type focus :: :input | :transcript | :queue | :picker
   @type effect ::
@@ -50,6 +60,9 @@ defmodule YachTui.Model do
           | {:timer, :start | :stop}
           | {:command, String.t(), String.t()}
           | :help
+          | {:ui_reply, reference(), {:ok, boolean()} | {:error, :cancelled}}
+          | {:trust, Path.t()}
+          | {:check_trust, Path.t()}
   @type t :: %__MODULE__{
           session_id: String.t(),
           model_name: String.t() | nil,
@@ -65,6 +78,9 @@ defmodule YachTui.Model do
           focus: focus(),
           picker: Picker.t() | nil,
           notice: String.t() | nil,
+          client_id: String.t() | nil,
+          dialog: Dialog.t(),
+          widgets: %{{String.t(), String.t()} => [String.t()]},
           width: non_neg_integer(),
           height: non_neg_integer()
         }
@@ -114,6 +130,9 @@ defmodule YachTui.Model do
   defp event(m, :tool_call_started, %{tool_call: call}, _quiet?),
     do: {transcript(m, &Transcript.tool_started(&1, call)), []}
 
+  defp event(m, :tool_call_prepared, %{tool_call_id: id, arguments: arguments}, _quiet?),
+    do: {transcript(m, &Transcript.tool_prepared(&1, id, arguments)), []}
+
   defp event(m, :tool_call_finished, %{tool_call: call, result: result}, _quiet?),
     do: {transcript(m, &Transcript.tool_finished(&1, call, result)), []}
 
@@ -150,6 +169,19 @@ defmodule YachTui.Model do
 
   defp event(m, :ui_status, %{text: text}, _quiet?), do: {notice(m, text), []}
 
+  defp event(%__MODULE__{client_id: id} = m, :ui_request, %{client_id: id} = request, _quiet?)
+       when is_binary(id),
+       do: {%{m | dialog: Dialog.push(m.dialog, Map.take(request, @request_keys))}, []}
+
+  defp event(m, :ui_request_closed, %{request_id: id}, _quiet?),
+    do: {%{m | dialog: Dialog.close(m.dialog, id)}, []}
+
+  defp event(m, :ui_widget, %{source: source, key: key, lines: nil}, _quiet?),
+    do: {%{m | widgets: Map.delete(m.widgets, {source, key})}, []}
+
+  defp event(m, :ui_widget, %{source: source, key: key, lines: lines}, _quiet?),
+    do: {%{m | widgets: Map.put(m.widgets, {source, key}, lines)}, []}
+
   defp event(m, :skill_loaded, %{name: name}, _quiet?),
     do: {transcript(m, &Transcript.notice(&1, "skill loaded: #{name}")), []}
 
@@ -165,14 +197,17 @@ defmodule YachTui.Model do
     {sync(model), effects}
   end
 
-  defp result(m, :attach, %{info: info, status: status, history: history, queue: queue}) do
+  defp result(m, :attach, %{info: info, status: status, history: history, queue: queue} = r) do
     m = %{
       m
       | model_name: info.model,
         cwd: info.cwd,
         status: status,
         queue: queue,
-        transcript: Transcript.from_history(history, m.width, m.transcript.viewport)
+        transcript: Transcript.from_history(history, m.width, m.transcript.viewport),
+        client_id: r[:client_id],
+        dialog: ask_trust(%Dialog{}, r[:ask_trust?], info.cwd),
+        widgets: %{}
     }
 
     case status do
@@ -183,7 +218,17 @@ defmodule YachTui.Model do
 
   defp result(m, :attach, {:error, error}), do: {notice(m, message(error)), []}
 
+  defp result(m, {:trust, cwd}, :ok), do: {notice(m, "trusted #{cwd}"), []}
+  defp result(m, {:trust, _cwd}, {:error, error}), do: {notice(m, message(error)), []}
+
   defp result(m, {:command, _name, _args}, {:error, error}), do: {notice(m, message(error)), []}
+
+  defp result(%__MODULE__{cwd: cwd} = m, {:command, "plugins", "reload"}, :ok)
+       when is_binary(cwd),
+       do: {m, [{:check_trust, cwd}]}
+
+  defp result(m, {:check_trust, cwd}, ask?),
+    do: {%{m | dialog: ask_trust(m.dialog, ask?, cwd)}, []}
 
   defp result(m, :help, {:ok, pairs}),
     do:
@@ -240,6 +285,9 @@ defmodule YachTui.Model do
 
   defp key(m, %Key{kind: "release"}), do: {m, []}
   defp key(m, %Key{code: "c", modifiers: ["ctrl"]}), do: {:stop, m, []}
+
+  defp key(%__MODULE__{dialog: %Dialog{queue: [request | _]}} = m, %Key{} = key),
+    do: dialog_key(m, request, key)
 
   defp key(%__MODULE__{focus: :input} = m, %Key{code: "enter", modifiers: []}) do
     text = m.textarea |> ExRatatui.textarea_get_value() |> String.trim()
@@ -338,6 +386,42 @@ defmodule YachTui.Model do
 
   defp key(m, _key), do: {m, []}
 
+  defp dialog_key(m, _request, %Key{code: "g", modifiers: ["ctrl"]}), do: {m, [:cancel]}
+
+  defp dialog_key(m, request, %Key{code: code, modifiers: []}) do
+    case code do
+      code when code in ["y", "enter"] -> answer(m, request, {:ok, true})
+      "n" -> answer(m, request, {:ok, false})
+      "esc" -> answer(m, request, {:error, :cancelled})
+      _ -> {m, []}
+    end
+  end
+
+  defp dialog_key(m, _request, _key), do: {m, []}
+
+  defp answer(m, %{request_id: id} = request, reply) do
+    m = %{m | dialog: Dialog.close(m.dialog, id)}
+
+    case {request.kind, reply} do
+      {:trust, {:ok, true}} -> {m, [{:trust, m.cwd}]}
+      {:trust, _declined} -> {m, []}
+      {:confirm, reply} -> {m, [{:ui_reply, id, reply}]}
+    end
+  end
+
+  defp ask_trust(dialog, true, cwd) do
+    dialog
+    |> Dialog.close(:trust)
+    |> Dialog.push(%{
+      request_id: :trust,
+      kind: :trust,
+      prompt: "Trust project #{cwd}? Its plugins.exs and skills will be loaded.",
+      source: "core"
+    })
+  end
+
+  defp ask_trust(dialog, _ask?, _cwd), do: dialog
+
   defp forward(m, code, modifiers) do
     ExRatatui.textarea_handle_key(m.textarea, code, modifiers)
     {m, []}
@@ -366,18 +450,28 @@ defmodule YachTui.Model do
   def tick(%__MODULE__{turn_started_at: nil} = model), do: model
   def tick(model), do: %{model | elapsed: div(now() - model.turn_started_at, 1000)}
 
-  @doc "Rows taken by the queue and the input box; shared with `YachTui.View`."
-  @spec rows(t()) :: %{queue: non_neg_integer(), input: pos_integer()}
+  @doc "Rows taken by the queue, plugin widgets and the input box; shared with `YachTui.View`."
+  @spec rows(t()) :: %{
+          queue: non_neg_integer(),
+          widgets: non_neg_integer(),
+          input: pos_integer()
+        }
   def rows(model) do
     %{
       queue: min(length(model.queue), 3),
+      widgets: min(length(widget_lines(model)), 5),
       input: min(ExRatatui.textarea_line_count(model.textarea) + 2, 8)
     }
   end
 
+  @doc "Every widget line, ordered by source then key."
+  @spec widget_lines(t()) :: [String.t()]
+  def widget_lines(model),
+    do: model.widgets |> Enum.sort_by(&elem(&1, 0)) |> Enum.flat_map(&elem(&1, 1))
+
   defp sync(m) do
     rows = rows(m)
-    viewport = max(m.height - 1 - rows.queue - rows.input, 0)
+    viewport = max(m.height - 1 - rows.queue - rows.widgets - rows.input, 0)
     t = m.transcript
 
     m =
