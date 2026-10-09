@@ -23,6 +23,7 @@ defmodule YachTui.MixProject do
 
   defp deps do
     [
+      {:recode, "~> 0.8", only: [:dev, :test], runtime: false},
       {:yach, in_umbrella: true},
       {:ex_ratatui, "~> 0.17"},
       {:mimic, "~> 2.0", only: :test}

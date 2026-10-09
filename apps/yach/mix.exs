@@ -23,6 +23,7 @@ defmodule Yach.MixProject do
 
   defp deps do
     [
+      {:recode, "~> 0.8", only: [:dev, :test], runtime: false},
       {:yach_sdk, in_umbrella: true},
       {:sycophant, "~> 0.5"},
       {:ex_json_schema, "~> 0.11"},

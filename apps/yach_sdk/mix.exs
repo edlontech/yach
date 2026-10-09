@@ -25,6 +25,7 @@ defmodule Yach.SDK.MixProject do
 
   defp deps do
     [
+      {:recode, "~> 0.8", only: [:dev, :test], runtime: false},
       {:splode, "~> 0.3"},
       {:telemetry, "~> 1.0"}
     ]
