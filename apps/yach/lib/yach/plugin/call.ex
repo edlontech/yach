@@ -7,7 +7,9 @@ defmodule Yach.Plugin.Call do
   cancelling or killing the host action kills the remote work, and
   `Task.yield/2` plus `Task.shutdown/2` resolve the result-or-deadline race to
   exactly one outcome. Registry entries dispatch here with
-  `{Yach.Plugin.Call, :tool | :command, [node, callback_id]}`.
+  `{Yach.Plugin.Call, :tool | :command, [node, callback_id, plugin_id]}`; the
+  plugin id becomes the context's `:source`, so `Yach.UI` calls made by the
+  callback are attributed to (and cleared with) that plugin.
   """
 
   alias Yach.Error.Plugin.CallbackFailed
@@ -17,9 +19,10 @@ defmodule Yach.Plugin.Call do
   @context_keys [:session_id, :cwd, :tool_call_id, :server, :model, :source]
 
   @doc "Runs a tool callback; the caller's watchdog bounds it."
-  @spec tool(node(), String.t(), map(), map()) :: {:ok, String.t()} | {:error, Exception.t()}
-  def tool(node, id, arguments, context) do
-    case invoke(node, id, %{"arguments" => arguments}, context, :infinity) do
+  @spec tool(node(), String.t(), String.t() | nil, map(), map()) ::
+          {:ok, String.t()} | {:error, Exception.t()}
+  def tool(node, id, source \\ nil, arguments, context) do
+    case invoke(node, id, %{"arguments" => arguments}, with_source(context, source), :infinity) do
       {:ok, text} when is_binary(text) -> {:ok, text}
       {:error, _} = error -> error
       other -> {:error, failed(id, "bad_return", inspect(other))}
@@ -27,9 +30,10 @@ defmodule Yach.Plugin.Call do
   end
 
   @doc "Runs a command callback; the caller's command timeout bounds it."
-  @spec command(node(), String.t(), String.t(), map()) :: :ok | {:error, Exception.t()}
-  def command(node, id, args, context) do
-    case invoke(node, id, %{"args" => args}, context, :infinity) do
+  @spec command(node(), String.t(), String.t() | nil, String.t(), map()) ::
+          :ok | {:error, Exception.t()}
+  def command(node, id, source \\ nil, args, context) do
+    case invoke(node, id, %{"args" => args}, with_source(context, source), :infinity) do
       :ok -> :ok
       {:error, _} = error -> error
       other -> {:error, failed(id, "bad_return", inspect(other))}
@@ -45,6 +49,9 @@ defmodule Yach.Plugin.Call do
       other -> {:error, failed(id, "bad_return", inspect(other))}
     end
   end
+
+  defp with_source(context, nil), do: context
+  defp with_source(context, source), do: Map.put(context, :source, source)
 
   defp invoke(node, id, payload, context, timeout) do
     metadata = %{event: :call, callback_id: id, node: node}

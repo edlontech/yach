@@ -35,6 +35,12 @@ defmodule Yach.Plugin.ConfigTest do
     assert {:error, "credentials in source URL for a" <> _} =
              Config.load(write(tmp, ~s|%{plugins: [{:a, git: "https://u:p@host/r.git"}]}|), [])
 
+    assert {:error, "credentials in source URL for a" <> _} =
+             Config.load(write(tmp, ~s|%{plugins: [{:a, git: "https://ghp_x@host/r.git"}]}|), [])
+
+    assert {:ok, %{plugins: [_]}} =
+             Config.load(write(tmp, ~s|%{plugins: [{:a, git: "ssh://git@host/r.git"}]}|), [])
+
     assert {:error, "unknown config keys" <> _} =
              Config.load(write(tmp, "%{plugins: [], x: 1}"), [])
 

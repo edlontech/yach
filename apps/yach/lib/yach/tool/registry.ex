@@ -73,6 +73,11 @@ defmodule Yach.Tool.Registry do
     Registry.select(registry, [{{:"$1", :_, :"$2"}, [{:is_binary, :"$1"}], [:"$2"]}])
   end
 
+  @doc "The entries one plugin instance registered under `scope_key`."
+  @spec list_owned(String.t(), String.t(), Registry.registry()) :: [Entry.t()]
+  def list_owned(scope_key, plugin_id, registry \\ __MODULE__),
+    do: Registry.select(registry, [{{{scope_key, plugin_id, :_}, :_, :"$1"}, [], [:"$1"]}])
+
   @doc "Built-in entries followed by the scoped entries visible to `scope_keys`."
   @spec list_visible([String.t()], Registry.registry()) :: [Entry.t()]
   def list_visible(scope_keys, registry \\ __MODULE__) do

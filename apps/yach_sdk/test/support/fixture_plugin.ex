@@ -47,6 +47,7 @@ defmodule Yach.SDK.FixturePlugin do
     @impl true
     def description, do: "fixture command"
     @impl true
+    def call("widget", ctx), do: Yach.UI.widget(ctx, "fixture", ["fixture widget"])
     def call(_args, _ctx), do: :ok
   end
 

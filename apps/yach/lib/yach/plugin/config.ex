@@ -21,7 +21,7 @@ defmodule Yach.Plugin.Config do
 
   @type declaration :: %{id: String.t(), dep: tuple(), disable_hooks: [String.t()]}
 
-  @credentials ~r{://[^/@]+:[^/@]+@}
+  @credentials ~r{(://[^/@]+:[^/@]+@)|(^https?://[^/@]+@)}i
 
   @spec empty() :: %{safety: true, plugins: []}
   def empty, do: %{safety: true, plugins: []}

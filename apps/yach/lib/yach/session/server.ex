@@ -344,8 +344,8 @@ defmodule Yach.Session.Server do
   end
 
   defp handle_common(_state, {:call, from}, {:command, name, args}, data) do
-    case Yach.Command.Registry.lookup(name) do
-      {:ok, entry} ->
+    case Enum.find(Yach.Plugins.entries(data.cwd).commands, &(&1.name == name)) do
+      %Yach.Command.Entry{} = entry ->
         context = %{session_id: data.session.id, cwd: data.cwd, model: data.model, server: self()}
 
         task =
@@ -359,7 +359,7 @@ defmodule Yach.Session.Server do
            {{:timeout, {:command, task.ref}}, data.command_timeout, :command_timeout}
          ]}
 
-      :error ->
+      nil ->
         {:keep_state, data,
          [{:reply, from, {:error, %Yach.Error.Command.UnknownCommand{name: name}}}]}
     end
@@ -508,6 +508,12 @@ defmodule Yach.Session.Server do
 
   defp handle_common(state, :info, {:plugins, :node_down, plugin_id}, data),
     do: handle_common(state, :cast, {:clear_source, plugin_id}, data)
+
+  defp handle_common(_state, :info, {:plugins, :restarted}, data) do
+    cwd = data.cwd
+    Task.Supervisor.start_child(data.tasks, fn -> Yach.Plugins.attach(cwd) end)
+    {:keep_state, data}
+  end
 
   defp handle_common(_state, :info, _message, data), do: {:keep_state, data}
 

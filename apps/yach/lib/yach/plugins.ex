@@ -53,10 +53,10 @@ defmodule Yach.Plugins do
   @doc "Re-reads configuration and installation rows for `cwd`'s scopes and applies them."
   @spec reload(Path.t()) :: :ok | {:error, term()}
   def reload(cwd) do
-    home = GenServer.call(__MODULE__, :home)
     project_key = ProjectTrust.scope_key(cwd)
 
-    with {:ok, global} <- Config.load(Path.join([home, ".yach", "plugins.exs"]), []),
+    with home when is_binary(home) <- call(:home, {:error, :catalog_unavailable}),
+         {:ok, global} <- Config.load(Path.join([home, ".yach", "plugins.exs"]), []),
          {:ok, project} <- project_config(cwd) do
       scopes = [{@global, %{root: nil, config: global}}]
 
@@ -64,7 +64,7 @@ defmodule Yach.Plugins do
         if project, do: scopes ++ [{project_key, %{root: cwd, config: project}}], else: scopes
 
       rows = Store.list_plugin_installs(Enum.map(scopes, &elem(&1, 0)))
-      GenServer.call(__MODULE__, {:apply, project_key, scopes, rows})
+      call({:apply, project_key, scopes, rows}, {:error, :catalog_unavailable})
     end
   end
 
@@ -83,16 +83,38 @@ defmodule Yach.Plugins do
   @doc "The effective hooks, tools and commands for an action in `cwd`, or why policy is unavailable."
   @spec snapshot(%{cwd: Path.t()}) ::
           {:ok, snapshot()} | {:error, Yach.Error.Plugin.Unavailable.t()}
-  def snapshot(%{cwd: cwd}), do: GenServer.call(__MODULE__, {:snapshot, scope_keys(cwd)})
+  def snapshot(%{cwd: cwd}),
+    do: call({:snapshot, scope_keys(cwd)}, {:error, unavailable("plugin catalog unavailable")})
+
+  @doc """
+  Built-in tools and commands followed by those of the plugins visible from
+  `cwd`, in effective order. A project declaration hides the global plugin
+  with the same id, so its entries are not listed.
+  """
+  @spec entries(Path.t()) :: %{tools: [Yach.Tool.Entry.t()], commands: [Yach.Command.Entry.t()]}
+  def entries(cwd) do
+    call({:entries, scope_keys(cwd)}, %{
+      tools: Yach.Tool.Registry.list(),
+      commands: Yach.Command.Registry.list()
+    })
+  end
 
   @spec list(Path.t()) :: [
           %{id: String.t(), scope: :global | :project, status: atom(), reason: String.t() | nil}
         ]
-  def list(cwd), do: GenServer.call(__MODULE__, {:list, scope_keys(cwd)})
+  def list(cwd), do: call({:list, scope_keys(cwd)}, [])
 
   @doc "Skill directories of ready plugins visible from `cwd`, in effective order."
   @spec skill_dirs(Path.t()) :: [{String.t(), Path.t()}]
-  def skill_dirs(cwd), do: GenServer.call(__MODULE__, {:skill_dirs, scope_keys(cwd)})
+  def skill_dirs(cwd), do: call({:skill_dirs, scope_keys(cwd)}, [])
+
+  # The catalog restarts with its supervisor; callers then fail closed rather
+  # than crash with it.
+  defp call(message, fallback) do
+    GenServer.call(__MODULE__, message)
+  catch
+    :exit, _reason -> fallback
+  end
 
   @doc "Builds every `:needs_install` plugin visible from `cwd` (or `opts[:ids]`) and reloads."
   @spec install(Path.t(), keyword()) ::
@@ -149,8 +171,9 @@ defmodule Yach.Plugins do
     }
   end
 
-  @spec restart(Path.t(), String.t()) :: :ok | {:error, :unknown_plugin | :needs_install}
-  def restart(cwd, id), do: GenServer.call(__MODULE__, {:restart, scope_keys(cwd), id})
+  @spec restart(Path.t(), String.t()) ::
+          :ok | {:error, :unknown_plugin | :needs_install | :catalog_unavailable}
+  def restart(cwd, id), do: call({:restart, scope_keys(cwd), id}, {:error, :catalog_unavailable})
 
   @spec topic(Path.t()) :: String.t()
   def topic(cwd), do: "plugins:" <> ProjectTrust.scope_key(cwd)
@@ -170,7 +193,14 @@ defmodule Yach.Plugins do
       Keyword.get(opts, :home) || Application.get_env(:yach, :plugins_home) ||
         System.user_home!()
 
-    {:ok, %{home: home, scopes: %{}, instances: %{}, next_number: 1}}
+    {:ok, %{home: home, scopes: %{}, instances: %{}, next_number: 1}, {:continue, :announce}}
+  end
+
+  # A restarted catalog has no scopes; live sessions re-attach on this.
+  @impl true
+  def handle_continue(:announce, state) do
+    Phoenix.PubSub.broadcast(Yach.PubSub, "plugins:" <> @global, {:plugins, :restarted})
+    {:noreply, state}
   end
 
   @impl true
@@ -187,6 +217,10 @@ defmodule Yach.Plugins do
 
   def handle_call({:snapshot, scope_keys}, _from, state) do
     {:reply, build_snapshot(state, scope_keys), state}
+  end
+
+  def handle_call({:entries, scope_keys}, _from, state) do
+    {:reply, visible_entries(visible(state, scope_keys)), state}
   end
 
   def handle_call({:list, scope_keys}, _from, state) do
@@ -463,12 +497,22 @@ defmodule Yach.Plugins do
          %{
            scope_keys: scope_keys,
            safety: safety(state, scope_keys),
-           hooks: Enum.flat_map(instances, &enabled_hooks/1),
-           tools: Yach.Tool.Registry.list_visible(scope_keys),
-           commands: Yach.Command.Registry.list_visible(scope_keys)
-         }}
+           hooks: Enum.flat_map(instances, &enabled_hooks/1)
+         }
+         |> Map.merge(visible_entries(instances))}
     end
   end
+
+  defp visible_entries(instances) do
+    %{
+      tools: Yach.Tool.Registry.list() ++ owned(instances, &Yach.Tool.Registry.list_owned/2),
+      commands:
+        Yach.Command.Registry.list() ++ owned(instances, &Yach.Command.Registry.list_owned/2)
+    }
+  end
+
+  defp owned(instances, list_owned),
+    do: Enum.flat_map(instances, fn %{key: {scope, id}} -> list_owned.(scope, id) end)
 
   defp enabled_hooks(%{hooks: hooks, declaration: %{disable_hooks: disabled}}),
     do: Enum.reject(hooks, &(&1.hook_id in disabled))

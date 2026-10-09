@@ -163,6 +163,8 @@ defmodule Yach.Hooks do
 
   defp run_hook(%{node: node} = hook, event, payload, context) do
     span(hook, event, fn ->
+      context = Map.put(context, :source, hook.plugin_id)
+
       case Call.hook(node, "hook:" <> hook.hook_id, event, payload, context, hook.timeout) do
         {:error, %Yach.Error.Plugin.CallbackTimeout{timeout: timeout}} ->
           {:error, %Timeout{hook_id: hook.hook_id, timeout: timeout}}

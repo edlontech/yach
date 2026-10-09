@@ -102,7 +102,7 @@ defmodule Yach.Plugin.Node do
       for tool <- manifest["tools"] do
         entry = %Yach.Tool.Entry{
           spec: tool,
-          dispatch: {Call, :tool, [node, "tool:" <> tool["name"]]}
+          dispatch: {Call, :tool, [node, "tool:" <> tool["name"], id]}
         }
 
         Yach.Tool.Registry.register_scoped(entry, scope, id)
@@ -113,7 +113,7 @@ defmodule Yach.Plugin.Node do
         entry = %Yach.Command.Entry{
           name: command["name"],
           description: command["description"],
-          dispatch: {Call, :command, [node, "command:" <> command["name"]]}
+          dispatch: {Call, :command, [node, "command:" <> command["name"], id]}
         }
 
         Yach.Command.Registry.register_scoped(entry, scope, id)

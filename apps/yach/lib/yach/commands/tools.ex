@@ -11,9 +11,7 @@ defmodule Yach.Commands.Tools do
   @impl true
   def call(_args, context) do
     text =
-      context.cwd
-      |> Yach.Plugins.scope_keys()
-      |> Yach.Tool.Registry.list_visible()
+      Yach.Plugins.entries(context.cwd).tools
       |> Enum.map(& &1.spec)
       |> Enum.sort_by(& &1.name)
       |> Enum.map_join("\n", &"#{&1.name}: #{&1.description}")
