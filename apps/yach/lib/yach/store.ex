@@ -3,6 +3,7 @@ defmodule Yach.Store do
   import Ecto.Query
 
   alias Yach.Repo
+  alias Yach.Store.McpCatalog
   alias Yach.Store.Message
   alias Yach.Store.PluginInstall
   alias Yach.Store.Session
@@ -89,6 +90,34 @@ defmodule Yach.Store do
         where: i.scope_key in ^scope_keys,
         order_by: [i.scope_key, i.plugin_id]
     )
+  end
+
+  @spec upsert_mcp_catalog(map()) :: {:ok, McpCatalog.t()} | {:error, Ecto.Changeset.t()}
+  def upsert_mcp_catalog(attrs) do
+    %McpCatalog{}
+    |> McpCatalog.changeset(attrs)
+    |> Repo.insert(
+      on_conflict: {:replace_all_except, [:scope_key, :server_id]},
+      conflict_target: [:scope_key, :server_id]
+    )
+  end
+
+  @spec list_mcp_catalogs([String.t()]) :: [McpCatalog.t()]
+  def list_mcp_catalogs(scope_keys) do
+    Repo.all(
+      from c in McpCatalog,
+        where: c.scope_key in ^scope_keys,
+        order_by: [c.scope_key, c.server_id]
+    )
+  end
+
+  @spec delete_mcp_catalog(String.t(), String.t()) :: :ok
+  def delete_mcp_catalog(scope_key, server_id) do
+    Repo.delete_all(
+      from c in McpCatalog, where: c.scope_key == ^scope_key and c.server_id == ^server_id
+    )
+
+    :ok
   end
 
   @spec delete_plugin_install(String.t(), String.t()) :: :ok
