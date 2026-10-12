@@ -237,4 +237,36 @@ defmodule Yach.PluginsTest do
     assert new_node != node
     assert os_pid(new_node) != pid
   end
+
+  describe "MCP entries" do
+    setup %{tmp_dir: tmp} do
+      home = Path.join(tmp, "mcp_home")
+      Yach.MCPCase.start_catalog!(home)
+
+      Yach.MCPCase.write_mcp_exs(
+        home,
+        ~s|fake: [transport: {:stdio, command: "x", env: %{"X" => {:env, "YACH_MCP_NEVER_SET"}}}, direct_tools: ["echo"]]|
+      )
+
+      :ok
+    end
+
+    test "snapshots and entries include the proxy and direct tools", ctx do
+      :ok = Plugins.reload(ctx.cwd)
+      Yach.MCP.Catalog.put_catalog("global", "fake", [%{"name" => "echo"}], %{})
+      :sys.get_state(Yach.MCP.Catalog)
+
+      names = Enum.map(Plugins.entries(ctx.cwd).tools, & &1.spec.name)
+      assert "mcp" in names and "fake__echo" in names
+    end
+
+    test "a plugin tool may not take the name of a direct MCP tool", ctx do
+      :ok = Plugins.reload(ctx.cwd)
+      Yach.MCP.Catalog.put_catalog("global", "fake", [%{"name" => "echo"}], %{})
+      :sys.get_state(Yach.MCP.Catalog)
+
+      assert GenServer.call(Plugins, {:check_names, {ctx.scope, "other"}, {["fake__echo"], []}}) ==
+               {:error, "tool names already taken: fake__echo"}
+    end
+  end
 end

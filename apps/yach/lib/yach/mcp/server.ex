@@ -5,8 +5,9 @@ defmodule Yach.MCP.Server do
   Clients start on demand: `ensure_ready/3` from `:stopped` or `:failed`
   resolves environment references, starts an `Anubis.Client` tree under
   `Yach.MCP.ClientSupervisor`, waits for the handshake and the tool list in a
-  task, caches the catalog and replies to every caller that arrived while it
-  was `:starting`. Calls themselves run in the caller; the owner only tracks
+  task, hands the catalog to `Yach.MCP.Catalog.put_catalog/4` and replies to
+  every caller that arrived while it was `:starting`. Calls themselves run
+  in the caller; the owner only tracks
   in-flight callers (`checkout/2`, `checkin/1`) and stops a lazy client once
   the last one leaves and `idle_timeout` passes.
 
@@ -144,21 +145,7 @@ defmodule Yach.MCP.Server do
 
   @impl true
   def handle_info({:booted, client, {:ok, tools, info}}, %{client: client} = s) do
-    Yach.Store.upsert_mcp_catalog(%{
-      scope_key: s.scope_key,
-      server_id: s.declaration.id,
-      config_digest: s.declaration.digest,
-      yach_version: Application.spec(:yach, :vsn) |> to_string(),
-      server_info: info,
-      tools: tools
-    })
-
-    :telemetry.execute([:yach, :mcp, :catalog, :refresh], %{}, %{
-      scope_key: s.scope_key,
-      server_id: s.declaration.id,
-      tool_count: length(tools)
-    })
-
+    Yach.MCP.Catalog.put_catalog(s.scope_key, s.declaration.id, tools, info)
     reply_waiters(s, {:ok, client})
     {:noreply, arm_idle(%{s | status: :ready, waiters: []})}
   end

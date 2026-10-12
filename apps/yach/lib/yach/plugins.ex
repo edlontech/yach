@@ -48,10 +48,17 @@ defmodule Yach.Plugins do
 
   @doc """
   Reads the global config and, when `cwd` is trusted, the project config plus
-  the installation rows for those scopes, then reconciles.
+  the installation rows for those scopes, then reconciles. Reloads the MCP
+  catalog for `cwd` too; it reports its own errors.
   """
   @spec reload(Path.t()) :: :ok | {:error, term()}
   def reload(cwd) do
+    result = reload_plugins(cwd)
+    Yach.MCP.Catalog.reload(cwd)
+    result
+  end
+
+  defp reload_plugins(cwd) do
     project_key = ProjectTrust.scope_key(cwd)
 
     with home when is_binary(home) <- call(:home, {:error, :catalog_unavailable}),
@@ -216,7 +223,7 @@ defmodule Yach.Plugins do
   end
 
   def handle_call({:entries, scope_keys}, _from, state) do
-    {:reply, visible_entries(visible(state, scope_keys)), state}
+    {:reply, visible_entries(visible(state, scope_keys), scope_keys), state}
   end
 
   def handle_call({:list, scope_keys}, _from, state) do
@@ -492,13 +499,22 @@ defmodule Yach.Plugins do
            safety: safety(state, scope_keys),
            hooks: Enum.flat_map(instances, &enabled_hooks/1)
          }
-         |> Map.merge(visible_entries(instances))}
+         |> Map.merge(visible_entries(instances, scope_keys))}
     end
   end
 
-  defp visible_entries(instances) do
+  # MCP entries come last, project scope first, one per name: the proxy is
+  # registered in every scope with a server.
+  defp visible_entries(instances, scope_keys) do
+    mcp =
+      scope_keys
+      |> Enum.sort_by(&(&1 == @global))
+      |> Enum.flat_map(&Yach.Tool.Registry.list_owned(&1, "mcp"))
+      |> Enum.uniq_by(& &1.spec.name)
+
     %{
-      tools: Yach.Tool.Registry.list() ++ owned(instances, &Yach.Tool.Registry.list_owned/2),
+      tools:
+        Yach.Tool.Registry.list() ++ owned(instances, &Yach.Tool.Registry.list_owned/2) ++ mcp,
       commands:
         Yach.Command.Registry.list() ++ owned(instances, &Yach.Command.Registry.list_owned/2)
     }
@@ -538,8 +554,17 @@ defmodule Yach.Plugins do
           scope == @global or other_scope in [@global, scope],
           do: manifest
 
+    mcp_tools =
+      for {key, name} <-
+            Registry.select(Yach.Tool.Registry, [
+              {{{:"$1", "mcp", :"$2"}, :_, :_}, [], [{{:"$1", :"$2"}}]}
+            ]),
+          scope == @global or key in [@global, scope],
+          do: name
+
     taken_tools =
-      builtin_tools ++ Enum.flat_map(others, &Enum.map(&1["tools"], fn t -> t["name"] end))
+      builtin_tools ++
+        mcp_tools ++ Enum.flat_map(others, &Enum.map(&1["tools"], fn t -> t["name"] end))
 
     taken_commands =
       builtin_commands ++ Enum.flat_map(others, &Enum.map(&1["commands"], fn c -> c["name"] end))

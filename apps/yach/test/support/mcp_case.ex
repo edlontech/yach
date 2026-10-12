@@ -43,6 +43,46 @@ defmodule Yach.MCPCase do
     Map.put(declaration, :digest, Base.encode16(digest, case: :lower))
   end
 
+  @doc "The path of the fake server script."
+  def fake_script, do: @script
+
+  @doc """
+  Replaces the application's `Yach.MCP.Catalog` with one reading config from
+  `home`. On exit it is stopped (with its owners) and the original restarted.
+  """
+  def start_catalog!(home) do
+    Supervisor.terminate_child(Yach.MCP.Supervisor, Yach.MCP.Catalog)
+    {:ok, pid} = GenServer.start(Yach.MCP.Catalog, [home: home], name: Yach.MCP.Catalog)
+
+    on_exit(fn ->
+      if Process.alive?(pid), do: GenServer.stop(pid)
+      Supervisor.restart_child(Yach.MCP.Supervisor, Yach.MCP.Catalog)
+    end)
+
+    pid
+  end
+
+  @doc "Writes `<dir>/.yach/mcp.exs` returning `%{servers: [<servers>]}`."
+  def write_mcp_exs(dir, servers) do
+    File.mkdir_p!(Path.join(dir, ".yach"))
+    File.write!(Path.join(dir, ".yach/mcp.exs"), "%{servers: [#{servers}]}")
+  end
+
+  @doc "Polls `fun` every 20 ms until it is truthy, failing after `timeout` ms."
+  def await(fun, timeout \\ 5_000) do
+    cond do
+      fun.() ->
+        :ok
+
+      timeout <= 0 ->
+        ExUnit.Assertions.flunk("condition never became true")
+
+      true ->
+        Process.sleep(20)
+        await(fun, timeout - 20)
+    end
+  end
+
   @doc "A scope key no other test uses, so owner names never collide."
   def unique_scope_key, do: "test:#{System.unique_integer([:positive])}"
 

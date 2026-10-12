@@ -8,25 +8,18 @@ defmodule Yach.MCP.ServerTest do
 
   @start [:yach, :mcp, :server, :start]
   @stop [:yach, :mcp, :server, :stop]
-  @refresh [:yach, :mcp, :catalog, :refresh]
 
   setup do
-    forward_telemetry([@start, @stop, @refresh])
+    forward_telemetry([@start, @stop])
     :ok
   end
 
-  test "ensure_ready starts the client, caches the catalog and serves calls" do
+  test "ensure_ready starts the client and serves calls" do
     scope = unique_scope_key()
-    declaration = fake_declaration()
-    server = start_owner!(declaration, scope)
+    server = start_owner!(fake_declaration(), scope)
 
     assert {:ok, client} = Server.ensure_ready(server, 5_000)
     assert_received {:telemetry, @start, %{scope_key: ^scope, server_id: "fake", reason: :call}}
-    assert_received {:telemetry, @refresh, %{scope_key: ^scope, tool_count: 8}}
-
-    assert [%{config_digest: digest, tools: tools}] = Yach.Store.list_mcp_catalogs([scope])
-    assert digest == declaration.digest
-    assert length(tools) == 8
 
     assert {:ok, %{result: %{"content" => [%{"text" => "hi"}]}}} =
              Anubis.Client.call_tool(client, "echo", %{"text" => "hi"})

@@ -15,11 +15,14 @@ defmodule Yach.Tools do
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
-  @doc "Lists the modules in the `:yach` application implementing `Yach.Tool`."
+  @doc """
+  Lists the modules in the `:yach` application implementing `Yach.Tool`,
+  except `Yach.Tools.MCP`, which `Yach.MCP.Catalog` registers per scope.
+  """
   @spec builtins() :: [module()]
   def builtins do
     {:ok, modules} = :application.get_key(:yach, :modules)
-    modules |> Enum.filter(&tool?/1) |> Enum.sort()
+    modules |> Enum.filter(&tool?/1) |> List.delete(Yach.Tools.MCP) |> Enum.sort()
   end
 
   @impl true
