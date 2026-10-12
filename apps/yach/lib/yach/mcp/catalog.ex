@@ -18,6 +18,10 @@ defmodule Yach.MCP.Catalog do
   plugin tool already uses, so they vanish when it stops. Owners only ever
   cast to the catalog, which keeps the catalog free to call them. Changes are
   published on `topic/0` as `{:mcp, :changed}`.
+
+  Storage is best effort: the SQLite cache only saves probes and the trust
+  lookup only refines collision checks, so a failure there is logged and
+  never takes the catalog, and with it every MCP owner, down.
   """
   use GenServer
 
@@ -635,9 +639,6 @@ defmodule Yach.MCP.Catalog do
     config ++ Map.get(scope.issues, id, []) ++ error
   end
 
-  # NOTE: the SQLite cache only saves probes and trust lookups only refine
-  # collision checks; a failure is logged so it never takes the catalog, and
-  # with it every MCP owner, down.
   defp persist(fun, fallback \\ :ok) do
     fun.()
   rescue

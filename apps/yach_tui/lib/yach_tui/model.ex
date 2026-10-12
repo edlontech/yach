@@ -491,8 +491,16 @@ defmodule YachTui.Model do
     input_changed(m)
   end
 
-  @doc "Inserts pasted `content` into the input when it has focus."
+  @doc """
+  Inserts pasted `content` into an open input dialog, or else into the input
+  when it has focus. A paste never reaches a dialog's hidden prompt.
+  """
   @spec paste(t(), String.t()) :: {t(), [effect()]}
+  def paste(%__MODULE__{dialogs: [%{kind: :input} = request | _]} = model, content),
+    do: {put_input(model, request.input <> content), []}
+
+  def paste(%__MODULE__{dialogs: [_ | _]} = model, _content), do: {model, []}
+
   def paste(%__MODULE__{focus: :input} = model, content) do
     ExRatatui.textarea_insert_str(model.textarea, content)
     {model, effects} = input_changed(model)

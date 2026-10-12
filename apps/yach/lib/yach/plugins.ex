@@ -95,7 +95,9 @@ defmodule Yach.Plugins do
   @doc """
   Built-in tools and commands followed by those of the plugins visible from
   `cwd`, in effective order. A project declaration hides the global plugin
-  with the same id, so its entries are not listed.
+  with the same id, so its entries are not listed. MCP tools come last,
+  project scope first and one per name, since the `mcp` proxy is registered
+  in every scope that declares a server.
   """
   @spec entries(Path.t()) :: %{tools: [Yach.Tool.Entry.t()], commands: [Yach.Command.Entry.t()]}
   def entries(cwd) do
@@ -503,8 +505,6 @@ defmodule Yach.Plugins do
     end
   end
 
-  # MCP entries come last, project scope first, one per name: the proxy is
-  # registered in every scope with a server.
   defp visible_entries(instances, scope_keys) do
     mcp =
       scope_keys

@@ -1,9 +1,12 @@
-# A dependency-free MCP server for tests: JSON-RPC 2.0 over stdio, one message per line.
-#
-#   elixir fake_mcp_server.exs [--pid-file PATH] [--slow-init MS]
-#
-# Tools: echo, destroy, safe_write, fail, slow, ask, crash, image. Logs go to stderr only.
 defmodule FakeMCPServer do
+  @moduledoc """
+  A dependency-free MCP server for tests: JSON-RPC 2.0 over stdio, one message
+  per line.
+
+      elixir fake_mcp_server.exs [--pid-file PATH] [--slow-init MS]
+
+  Tools: echo, destroy, safe_write, fail, slow, ask, crash, image.
+  """
   @png "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
   @object %{"type" => "object", "properties" => %{}}
   @one_field %{

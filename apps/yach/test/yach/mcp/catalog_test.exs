@@ -42,7 +42,6 @@ defmodule Yach.MCP.CatalogTest do
     ~s|#{id}: [transport: {:stdio, command: "elixir", args: #{inspect([fake_script() | extra_args])}}#{opts}]|
   end
 
-  # A server that never starts: its environment variable is never set.
   defp dormant(id, opts \\ "") do
     ~s|#{id}: [transport: {:stdio, command: "elixir", env: %{"X" => {:env, "YACH_MCP_NEVER_SET"}}}#{opts}]|
   end
@@ -119,8 +118,12 @@ defmodule Yach.MCP.CatalogTest do
     :ok = ProjectTrust.grant(cwd)
     :ok = Catalog.reload(cwd)
 
-    assert [%{id: "proj", scope: :project, status: :failed}] =
-             Catalog.servers(Yach.Plugins.scope_keys(cwd))
+    await(fn ->
+      match?(
+        [%{id: "proj", scope: :project, status: :failed}],
+        Catalog.servers(Yach.Plugins.scope_keys(cwd))
+      )
+    end)
   end
 
   test "a project server shadows a global one with the same id", %{home: home, cwd: cwd} do

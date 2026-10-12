@@ -2,6 +2,9 @@ import Config
 
 config :sycophant, :tesla, adapter: {Tesla.Adapter.Quiver, name: Sycophant.Quiver}
 
+# Anubis logs transport details, including resolved MCP headers; secrets must never reach a log.
+config :anubis_mcp, log: false
+
 import_config "db.exs"
 import_config "observability.exs"
 

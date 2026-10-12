@@ -98,7 +98,7 @@ defmodule Yach.Session.MCPSessionTest do
   end
 
   test "search then call through the proxy runs the server, which stops when idle", ctx do
-    declare(ctx.home, ctx.cwd, fake("fake", ", idle_timeout: 300"))
+    declare(ctx.home, ctx.cwd, fake("fake", ", idle_timeout: 1_000"))
     await_probed(["fake"])
 
     script([

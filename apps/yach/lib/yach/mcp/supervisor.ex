@@ -4,7 +4,9 @@ defmodule Yach.MCP.Supervisor do
   start one), the registry naming owners and clients, one dynamic supervisor
   for Anubis client trees, one for `Yach.MCP.Server` owners, and the catalog.
   `one_for_all` so no owner outlives the registry, client supervisor or
-  catalog it depends on; a restarted catalog rebuilds from config and SQLite.
+  catalog it depends on. A restarted catalog starts empty: MCP tools fail
+  closed until the next `Yach.MCP.Catalog.reload/1` (session start, project
+  trust or `/plugins reload`) rebuilds it from config and SQLite.
   """
   use Supervisor
 

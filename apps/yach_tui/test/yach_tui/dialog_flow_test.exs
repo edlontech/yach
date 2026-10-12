@@ -191,6 +191,13 @@ defmodule YachTui.DialogFlowTest do
     assert_screen(pid, "Again?")
     press(pid, "esc")
     assert_receive {:input_result, {:error, :cancelled}}, 2_000
+
+    input(id, "Token?")
+    assert_screen(pid, "Token?")
+    :ok = Runtime.inject_event(pid, %ExRatatui.Event.Paste{content: "sk-pasted"})
+    press(pid, "enter")
+    assert_receive {:input_result, {:ok, "sk-pasted"}}, 2_000
+    refute ExRatatui.textarea_get_value(state(pid).textarea) =~ "sk-pasted"
   end
 
   defp input(id, prompt) do

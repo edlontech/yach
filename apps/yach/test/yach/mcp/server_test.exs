@@ -125,6 +125,24 @@ defmodule Yach.MCP.ServerTest do
     assert_received {:telemetry, @start, _}
   end
 
+  test "a resolved header never reaches the logs" do
+    System.put_env("YACH_TEST_HEADER_SECRET", "hunter3")
+    on_exit(fn -> System.delete_env("YACH_TEST_HEADER_SECRET") end)
+
+    transport =
+      {:http,
+       %{url: "http://127.0.0.1:9/mcp", headers: %{"X-Key" => {:env, "YACH_TEST_HEADER_SECRET"}}}}
+
+    server = start_owner!(fake_declaration(transport: transport, start_timeout: 1_000))
+
+    log =
+      ExUnit.CaptureLog.capture_log([level: :debug], fn ->
+        Server.ensure_ready(server, 1_000)
+      end)
+
+    refute log =~ "hunter3"
+  end
+
   test "resolved secrets never enter the owner's state" do
     System.put_env("YACH_TEST_SECRET", "hunter2")
     on_exit(fn -> System.delete_env("YACH_TEST_SECRET") end)
