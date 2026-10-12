@@ -50,8 +50,13 @@ defmodule YachTui.View do
         {status_line(model), status},
         {%Textarea{
            state: model.textarea,
+           cursor_style:
+             if(model.focus == :input and model.picker == nil and model.dialogs == [],
+               do: @selected,
+               else: %Style{}
+             ),
            wrap_mode: :word_or_glyph,
-           block: %Block{borders: [:all]}
+           block: %Block{title: model.cwd, borders: [:all]}
          }, input}
       ] ++
         queue_rows(model, queue) ++
