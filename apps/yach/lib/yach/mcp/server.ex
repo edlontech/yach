@@ -71,8 +71,11 @@ defmodule Yach.MCP.Server do
         }
   def status(server), do: GenServer.call(server, :status)
 
-  @doc "The context of the oldest in-flight caller, or `:none`."
-  @spec elicit(GenServer.name()) :: Yach.Tool.context() | :none
+  @doc """
+  The context of the oldest in-flight caller, and whether other callers are
+  in flight too (so the choice is a guess), or `:none`.
+  """
+  @spec elicit(GenServer.name()) :: {:ok, Yach.Tool.context(), boolean()} | :none
   def elicit(server), do: GenServer.call(server, :elicit)
 
   @impl true
@@ -144,12 +147,15 @@ defmodule Yach.MCP.Server do
   def handle_call(:status, _from, s),
     do: {:reply, %{status: s.status, reason: s.reason, in_flight: length(s.in_flight)}, s}
 
-  def handle_call(:elicit, _from, %{in_flight: [oldest | _]} = s), do: {:reply, oldest.context, s}
+  def handle_call(:elicit, _from, %{in_flight: [oldest | rest]} = s),
+    do: {:reply, {:ok, oldest.context, rest != []}, s}
+
   def handle_call(:elicit, _from, s), do: {:reply, :none, s}
 
   @impl true
   def handle_info({:booted, client, {:ok, tools, info}}, %{client: client} = s) do
     Yach.MCP.Catalog.put_catalog(s.scope_key, s.declaration.id, tools, info)
+    register_elicitation(client, name(s.scope_key, s.declaration.id))
     reply_waiters(s, {:ok, client})
     {:noreply, arm_idle(%{s | status: :ready, waiters: []})}
   end
@@ -279,6 +285,14 @@ defmodule Yach.MCP.Server do
         next -> list_tools(client, left, next, tools)
       end
     end
+  end
+
+  defp register_elicitation(client, owner) do
+    Anubis.Client.register_elicitation_callback(client, fn message, schema ->
+      Yach.MCP.Elicitation.handle(owner, message, schema)
+    end)
+  catch
+    :exit, _reason -> :ok
   end
 
   defp describe(%{__exception__: true} = error), do: Exception.message(error)
