@@ -29,9 +29,10 @@ defmodule Yach.Event do
   `:ui_notify` has `%{text: String.t()}` and `:ui_status` has
   `%{text: String.t() | nil}`; both come from `Yach.UI` calls made by a command.
 
-  `:ui_request` has `%{request_id: reference(), client_id: String.t(), kind: :confirm,
-  prompt: String.t(), source: String.t()}` and is addressed to one attached client,
-  which answers with `Yach.Session.ui_reply/3`; `:ui_request_closed` has
+  `:ui_request` has `%{request_id: reference(), client_id: String.t(), kind: :confirm |
+  :input, prompt: String.t(), source: String.t()}` and is addressed to one attached
+  client, which answers with `Yach.Session.ui_reply/3` (`{:ok, boolean()}` for a
+  confirm, `{:ok, String.t()}` for an input); `:ui_request_closed` has
   `%{request_id: reference()}` once a request is answered, timed out or
   cancelled. `:ui_widget` has `%{source: String.t(), key: String.t(),
   lines: [String.t()] | nil}`; `nil` removes the widget.

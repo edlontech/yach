@@ -146,7 +146,15 @@ defmodule YachTui.View do
     do: [{%Paragraph{text: model |> Model.widget_lines() |> Enum.join("\n")}, area}]
 
   defp dialog(%Model{dialogs: [request | _]}, area) do
-    text = request.prompt <> "\n\n[y] yes  [n] no  [esc] cancel"
+    text =
+      case request do
+        %{kind: :input, input: input} ->
+          request.prompt <> "\n\n> " <> input <> "\n\n[enter] submit  [esc] cancel"
+
+        _confirm ->
+          request.prompt <> "\n\n[y] yes  [n] no  [esc] cancel"
+      end
+
     block = %Block{title: request.source, borders: [:all]}
     [{%Popup{content: %Paragraph{text: text, wrap: true}, block: block}, area}]
   end

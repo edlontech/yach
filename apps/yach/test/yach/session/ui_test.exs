@@ -158,4 +158,51 @@ defmodule Yach.Session.UITest do
 
     assert Process.alive?(server)
   end
+
+  test "an input request returns the client's text; anything else is a cancel", %{id: id} do
+    owner = self()
+
+    register("input", fn args, ctx ->
+      opts = if args == "fast", do: [timeout: 50], else: []
+      send(owner, {:input_result, Yach.UI.input(ctx, "Name?", opts)})
+      :ok
+    end)
+
+    handler = "ui-input-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      handler,
+      [:yach, :ui, :request, :stop],
+      fn _event, _measurements, meta, _ -> send(owner, {:ui_stop, meta.kind, meta.outcome}) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    :ok = command(id, "input")
+    assert_receive {:input_result, {:error, :no_client}}
+
+    {:ok, _} = Session.attach_client(id)
+
+    for {reply, expected} <- [
+          {{:ok, "typed"}, {:ok, "typed"}},
+          {{:error, :cancelled}, {:error, :cancelled}},
+          {{:ok, true}, {:error, :cancelled}}
+        ] do
+      :ok = command(id, "input")
+
+      assert_receive %Yach.Event{
+        type: :ui_request,
+        data: %{request_id: ref, kind: :input, prompt: "Name?"}
+      }
+
+      :ok = Session.ui_reply(id, ref, reply)
+      assert_receive {:input_result, ^expected}
+    end
+
+    assert_receive {:ui_stop, :input, :ok}
+
+    :ok = command(id, "input", "fast")
+    assert_receive {:input_result, {:error, :timeout}}, 500
+  end
 end

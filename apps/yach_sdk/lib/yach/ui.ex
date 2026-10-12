@@ -9,9 +9,9 @@ defmodule Yach.UI do
   arrive in order without any further protocol. The session server is a
   `gen_statem`, which accepts these calls as `{:call, from}` events.
 
-  `confirm/3` waits for the oldest attached client to answer. A declined
-  prompt is `{:ok, false}`; cancellation, timeout, no client and client loss
-  are errors, never approval.
+  `confirm/3` and `input/3` wait for the oldest attached client to answer. A
+  declined prompt is `{:ok, false}`; cancellation, timeout, no client and
+  client loss are errors, never approval or input.
   """
 
   @default_confirm_timeout 120_000
@@ -26,20 +26,28 @@ defmodule Yach.UI do
   @spec confirm(context(), String.t(), keyword()) ::
           {:ok, boolean()}
           | {:error, :timeout | :no_client | :client_lost | :cancelled | :no_session}
-  def confirm(%{server: server} = context, prompt, opts)
-      when is_pid(server) and is_binary(prompt) do
+  def confirm(context, prompt, opts), do: request(:confirm, context, prompt, opts)
+
+  @doc "Asks the user for one line of text. Options: `timeout:` in ms (default 120 000)."
+  @spec input(context(), String.t(), keyword()) ::
+          {:ok, String.t()}
+          | {:error, :timeout | :no_client | :client_lost | :cancelled | :no_session}
+  def input(context, prompt, opts), do: request(:input, context, prompt, opts)
+
+  defp request(kind, %{server: server} = context, prompt, opts)
+       when is_pid(server) and is_binary(prompt) do
     timeout = Keyword.get(opts, :timeout, @default_confirm_timeout)
 
     if is_integer(timeout) and timeout >= 0 do
-      GenServer.call(server, {:ui, :confirm, source(context), prompt, timeout}, timeout + 1_000)
+      GenServer.call(server, {:ui, kind, source(context), prompt, timeout}, timeout + 1_000)
     else
-      raise ArgumentError, "confirm timeout must be a non-negative integer"
+      raise ArgumentError, "#{kind} timeout must be a non-negative integer"
     end
   catch
     :exit, _ -> {:error, :timeout}
   end
 
-  def confirm(_context, _prompt, _opts), do: {:error, :no_session}
+  defp request(_kind, _context, _prompt, _opts), do: {:error, :no_session}
 
   @doc "Shows `text` to the user as a transient notice in the transcript."
   @spec notify(context(), String.t()) :: :ok

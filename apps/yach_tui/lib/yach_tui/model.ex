@@ -62,20 +62,21 @@ defmodule YachTui.Model do
           | {:timer, :start | :stop}
           | {:command, String.t(), String.t()}
           | :load_commands
-          | {:ui_reply, reference(), {:ok, boolean()} | {:error, :cancelled}}
+          | {:ui_reply, reference(), {:ok, boolean() | String.t()} | {:error, :cancelled}}
           | {:trust, Path.t()}
           | {:check_trust, Path.t()}
   @typedoc """
-  A modal request waiting for an answer. Confirm requests come from
-  `:ui_request` events addressed to this client; the trust prompt is a local
-  request with id `:trust`. `dialogs` is first in, first out and only its head
-  is shown.
+  A modal request waiting for an answer. Confirm and input requests come
+  from `:ui_request` events addressed to this client; an input request keeps
+  the typed text in `input`. The trust prompt is a local request with id
+  `:trust`. `dialogs` is first in, first out and only its head is shown.
   """
   @type request :: %{
-          request_id: reference() | :trust,
-          kind: :confirm | :trust,
-          prompt: String.t(),
-          source: String.t()
+          required(:request_id) => reference() | :trust,
+          required(:kind) => :confirm | :trust | :input,
+          required(:prompt) => String.t(),
+          required(:source) => String.t(),
+          optional(:input) => String.t()
         }
   @type t :: %__MODULE__{
           session_id: String.t(),
@@ -203,7 +204,7 @@ defmodule YachTui.Model do
 
   defp event(%__MODULE__{client_id: id} = m, :ui_request, %{client_id: id} = request)
        when is_binary(id),
-       do: {%{m | dialogs: m.dialogs ++ [Map.take(request, @request_keys)]}, []}
+       do: {%{m | dialogs: m.dialogs ++ [dialog_request(request)]}, []}
 
   defp event(m, :ui_request_closed, %{request_id: id}),
     do: {close_dialog(m, id), []}
@@ -407,6 +408,22 @@ defmodule YachTui.Model do
 
   defp dialog_key(m, _request, %Key{code: "g", modifiers: ["ctrl"]}), do: {m, [:cancel]}
 
+  defp dialog_key(m, %{kind: :input} = request, %Key{code: "enter", modifiers: []}),
+    do: answer(m, request, {:ok, request.input})
+
+  defp dialog_key(m, %{kind: :input} = request, %Key{code: "esc", modifiers: []}),
+    do: answer(m, request, {:error, :cancelled})
+
+  defp dialog_key(m, %{kind: :input} = request, %Key{code: "backspace"}),
+    do: {put_input(m, String.slice(request.input, 0..-2//1)), []}
+
+  defp dialog_key(m, %{kind: :input} = request, %Key{code: code, modifiers: modifiers})
+       when modifiers in [[], ["shift"]] do
+    if String.length(code) == 1, do: {put_input(m, request.input <> code), []}, else: {m, []}
+  end
+
+  defp dialog_key(m, %{kind: :input}, _key), do: {m, []}
+
   defp dialog_key(m, request, %Key{code: code, modifiers: []}) when code in ["y", "enter"],
     do: answer(m, request, {:ok, true})
 
@@ -424,9 +441,17 @@ defmodule YachTui.Model do
     case {request.kind, reply} do
       {:trust, {:ok, true}} -> {m, [{:trust, m.cwd}]}
       {:trust, _declined} -> {m, []}
-      {:confirm, reply} -> {m, [{:ui_reply, id, reply}]}
+      {_confirm_or_input, reply} -> {m, [{:ui_reply, id, reply}]}
     end
   end
+
+  defp dialog_request(%{kind: :input} = request),
+    do: request |> Map.take(@request_keys) |> Map.put(:input, "")
+
+  defp dialog_request(request), do: Map.take(request, @request_keys)
+
+  defp put_input(%__MODULE__{dialogs: [request | rest]} = m, text),
+    do: %{m | dialogs: [%{request | input: text} | rest]}
 
   defp submit(m, "", :text), do: {m, []}
   defp submit(m, text, :text), do: {m, [{:prompt, text}]}

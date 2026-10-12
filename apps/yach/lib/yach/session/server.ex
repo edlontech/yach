@@ -570,11 +570,12 @@ defmodule Yach.Session.Server do
     {:keep_state, %{data | widgets: widgets}, [{:reply, from, :ok}]}
   end
 
-  defp handle_common(_state, {:call, from}, {:ui, :confirm, source, prompt, timeout}, data)
-       when is_binary(prompt) and is_integer(timeout) and timeout >= 0 do
+  defp handle_common(_state, {:call, from}, {:ui, kind, source, prompt, timeout}, data)
+       when kind in [:confirm, :input] and is_binary(prompt) and is_integer(timeout) and
+              timeout >= 0 do
     case data.clients do
       [] ->
-        ui_telemetry(data, :stop, source, :no_client)
+        ui_telemetry(data, :stop, kind, source, :no_client)
         {:keep_state, data, [{:reply, from, {:error, :no_client}}]}
 
       [client | _] ->
@@ -585,15 +586,16 @@ defmodule Yach.Session.Server do
           from: from,
           client_pid: client.pid,
           caller_ref: Process.monitor(caller),
-          source: source
+          source: source,
+          kind: kind
         }
 
-        ui_telemetry(data, :start, source, nil)
+        ui_telemetry(data, :start, kind, source, nil)
 
         broadcast(data, :ui_request, %{
           request_id: request_id,
           client_id: client.id,
-          kind: :confirm,
+          kind: kind,
           prompt: prompt,
           source: source
         })
@@ -607,8 +609,8 @@ defmodule Yach.Session.Server do
     {caller, _tag} = from
 
     case data.requests do
-      %{^request_id => %{client_pid: ^caller}} ->
-        {:keep_state, close_request(data, request_id, normalize_reply(result)),
+      %{^request_id => %{client_pid: ^caller, kind: kind}} ->
+        {:keep_state, close_request(data, request_id, normalize_reply(kind, result)),
          [{:reply, from, :ok}, {{:timeout, {:ui, request_id}}, :cancel}]}
 
       _ ->
@@ -902,7 +904,7 @@ defmodule Yach.Session.Server do
       {request, requests} ->
         Process.demonitor(request.caller_ref, [:flush])
         if reply, do: GenStateMachine.reply(request.from, reply)
-        ui_telemetry(data, :stop, request.source, outcome(reply))
+        ui_telemetry(data, :stop, request.kind, request.source, outcome(reply))
         broadcast(data, :ui_request_closed, %{request_id: request_id})
         %{data | requests: requests}
     end
@@ -915,19 +917,21 @@ defmodule Yach.Session.Server do
     Enum.reduce(stale, %{data | clients: clients}, &close_request(&2, &1, reply))
   end
 
-  defp normalize_reply({:ok, approved}) when is_boolean(approved), do: {:ok, approved}
-  defp normalize_reply(_other), do: {:error, :cancelled}
+  defp normalize_reply(:confirm, {:ok, approved}) when is_boolean(approved), do: {:ok, approved}
+  defp normalize_reply(:input, {:ok, text}) when is_binary(text), do: {:ok, text}
+  defp normalize_reply(_kind, _other), do: {:error, :cancelled}
 
   defp outcome({:ok, true}), do: :ok
+  defp outcome({:ok, text}) when is_binary(text), do: :ok
   defp outcome({:ok, false}), do: :declined
   defp outcome({:error, reason}), do: reason
   defp outcome(nil), do: :caller_gone
 
-  defp ui_telemetry(data, phase, source, outcome) do
+  defp ui_telemetry(data, phase, kind, source, outcome) do
     :telemetry.execute(
       [:yach, :ui, :request, phase],
       %{system_time: System.system_time()},
-      %{session_id: data.session.id, kind: :confirm, source: source, outcome: outcome}
+      %{session_id: data.session.id, kind: kind, source: source, outcome: outcome}
     )
   end
 

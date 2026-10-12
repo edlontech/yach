@@ -176,6 +176,42 @@ defmodule YachTui.DialogFlowTest do
     end
   end
 
+  test "an input dialog collects a line; enter submits and esc cancels" do
+    {id, pid} = start_app()
+    input(id, "Your name?")
+    assert_screen(pid, "Your name?")
+    assert_screen(pid, "[enter] submit")
+    for code <- ["a", "b", "backspace", "c"], do: press(pid, code)
+    assert_screen(pid, "> ac")
+    press(pid, "enter")
+    assert_receive {:input_result, {:ok, "ac"}}, 2_000
+    refute_screen(pid, "Your name?")
+
+    input(id, "Again?")
+    assert_screen(pid, "Again?")
+    press(pid, "esc")
+    assert_receive {:input_result, {:error, :cancelled}}, 2_000
+  end
+
+  defp input(id, prompt) do
+    name = "input_#{System.unique_integer([:positive])}"
+
+    :ok =
+      Yach.Command.Registry.register(%Yach.Command.Entry{
+        name: name,
+        description: "t",
+        dispatch: {__MODULE__, :run_input, [prompt, self()]}
+      })
+
+    :ok = Session.command(id, name, "")
+  end
+
+  @doc false
+  def run_input(prompt, owner, _args, ctx) do
+    send(owner, {:input_result, Yach.UI.input(ctx, prompt, [])})
+    :ok
+  end
+
   defp confirm(id, prompt) do
     name = "confirm_#{System.unique_integer([:positive])}"
 
