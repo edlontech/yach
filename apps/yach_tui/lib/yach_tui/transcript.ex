@@ -13,6 +13,7 @@ defmodule YachTui.Transcript do
   alias ExRatatui.Style
   alias ExRatatui.Widgets.Markdown
   alias ExRatatui.Widgets.Paragraph
+  alias Sycophant.Message.Content.Text
   alias Yach.Session.Compaction
   alias YachTui.Measure
   alias YachTui.Transcript.Entry
@@ -90,7 +91,7 @@ defmodule YachTui.Transcript do
     cond do
       Enum.any?(t.entries, &(&1.row_id == id)) -> t
       message.role == :user -> append(t, user_entry(row))
-      message.role == :assistant -> replace_assistant(t, id, message.content || "")
+      message.role == :assistant -> replace_assistant(t, id, assistant_text(message.content))
       true -> t
     end
   end
@@ -268,6 +269,16 @@ defmodule YachTui.Transcript do
 
   defp user_text(message), do: message.content || ""
 
+  defp assistant_text(nil), do: ""
+  defp assistant_text(text) when is_binary(text), do: text
+
+  defp assistant_text(parts) when is_list(parts) do
+    Enum.map_join(parts, fn
+      %Text{text: text} -> text
+      _part -> ""
+    end)
+  end
+
   defp ensure_open(t, kind) do
     case List.last(t.entries) do
       %Entry{kind: ^kind, row_id: nil} -> t
@@ -282,8 +293,8 @@ defmodule YachTui.Transcript do
 
   defp history_entry(%{id: id, message: %{role: :assistant} = message}, acc) do
     acc =
-      case message.content do
-        text when text in [nil, ""] -> acc
+      case assistant_text(message.content) do
+        "" -> acc
         text -> [new(:assistant, text, row_id: id) | acc]
       end
 
