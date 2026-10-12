@@ -184,9 +184,13 @@ defmodule YachTui.View do
   defp title(%{kind: :sessions}), do: "resume session"
   defp title(%{kind: :messages}), do: "fork from message"
   defp title(%{kind: :models}), do: "select model"
+  defp title(%{kind: :skills}), do: "select skill"
+  defp title(%{kind: :mcp}), do: "MCP servers"
 
   defp empty_label(%{query: query}) when query != "", do: "no matches"
   defp empty_label(%{kind: :sessions}), do: "no sessions"
   defp empty_label(%{kind: :messages}), do: "no messages"
   defp empty_label(%{kind: :models}), do: "no models: configure a provider API key"
+  defp empty_label(%{kind: :skills}), do: "no skills found"
+  defp empty_label(%{kind: :mcp}), do: "no MCP servers declared"
 end

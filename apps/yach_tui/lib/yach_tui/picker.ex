@@ -1,7 +1,8 @@
 defmodule YachTui.Picker do
   @moduledoc """
   A modal list of `{label, value}` items: sessions for `/resume`, persisted
-  messages for `/fork`, models for `/models`.
+  messages for `/fork`, models for `/models`, skills for `/skills` and
+  MCP server status for `/mcp`.
 
   Typing narrows `items` to labels containing `query` (case-insensitive);
   `all` keeps the unfiltered list.
@@ -16,7 +17,7 @@ defmodule YachTui.Picker do
           all: [item()],
           query: String.t(),
           selected: non_neg_integer(),
-          kind: :sessions | :messages | :models
+          kind: :sessions | :messages | :models | :skills | :mcp
         }
 
   @doc "Builds a session picker from `Yach.Sessions.list/0`, keeping its order."
@@ -49,6 +50,31 @@ defmodule YachTui.Picker do
     selected = Enum.find_index(items, fn {_label, spec} -> spec == current end) || 0
 
     %__MODULE__{items: items, all: items, selected: selected, kind: :models}
+  end
+
+  @doc "Builds a skill picker sorted by name."
+  @spec skills([Yach.Skill.t()]) :: t()
+  def skills(skills) do
+    items =
+      skills
+      |> Enum.sort_by(& &1.name)
+      |> Enum.map(&{"#{&1.name}: #{&1.description}", &1.name})
+
+    %__MODULE__{items: items, all: items, kind: :skills}
+  end
+
+  @doc "Builds an informational MCP server list with status, tool counts and warnings."
+  @spec mcp([Yach.MCP.Catalog.server_row()]) :: t()
+  def mcp(servers) do
+    items =
+      for server <- servers do
+        head = "#{server.id} (#{server.scope}): #{server.status}, #{server.tool_count} tools"
+        head = if server.reason, do: "#{head}, #{server.reason}", else: head
+        label = Enum.join([head | Enum.map(server.warnings, &"  warning: #{&1}")], "\n")
+        {label, server.id}
+      end
+
+    %__MODULE__{items: items, all: items, kind: :mcp}
   end
 
   @spec move(t(), :up | :down) :: t()

@@ -53,7 +53,7 @@ defmodule YachTui.Model do
           | {:prompt, String.t()}
           | :cancel
           | {:dequeue, String.t()}
-          | {:open_picker, :sessions | :models}
+          | {:open_picker, :sessions | :models | :skills | :mcp}
           | {:set_model, String.t()}
           | {:start, keyword()}
           | {:resume, String.t()}
@@ -385,6 +385,8 @@ defmodule YachTui.Model do
       {:sessions, id} -> {closed, [{:resume, id}]}
       {:messages, row_id} -> {closed, [{:fork, row_id}]}
       {:models, spec} -> {closed, [{:set_model, spec}]}
+      {:skills, name} -> {closed, [{:command, "skill", name}]}
+      {:mcp, _id} -> {closed, []}
     end
   end
 
@@ -459,6 +461,9 @@ defmodule YachTui.Model do
   defp submit(m, _text, {:command, :new}), do: {m, [{:start, model: m.model_name, cwd: m.cwd}]}
   defp submit(m, _text, {:command, :resume}), do: {m, [{:open_picker, :sessions}]}
   defp submit(m, _text, {:command, :models}), do: {m, [{:open_picker, :models}]}
+  defp submit(m, _text, {:command, :skills}), do: {m, [{:open_picker, :skills}]}
+  defp submit(m, _text, {:runtime, "skill", ""}), do: {m, [{:open_picker, :skills}]}
+  defp submit(m, _text, {:runtime, "mcp", ""}), do: {m, [{:open_picker, :mcp}]}
 
   defp submit(m, _text, {:command, :fork}),
     do: {open_picker(m, :messages, Transcript.fork_candidates(m.transcript)), []}
@@ -525,10 +530,11 @@ defmodule YachTui.Model do
   defp submitted(m), do: m |> input() |> String.trim()
 
   @doc """
-  Opens a picker over sessions (from `Yach.Sessions.list/0`), fork candidates
-  or models (from `Yach.Models.available/0`).
+  Opens a picker over sessions (from `Yach.Sessions.list/0`), fork candidates,
+  models (from `Yach.Models.available/0`), skills (from `Yach.Skills.list/2`)
+  or MCP servers (from `Yach.MCP.Catalog.servers/1`).
   """
-  @spec open_picker(t(), :sessions | :messages | :models, [term()]) :: t()
+  @spec open_picker(t(), :sessions | :messages | :models | :skills | :mcp, [term()]) :: t()
   def open_picker(model, :sessions, items),
     do: %{model | picker: Picker.sessions(items), focus: :picker}
 
@@ -537,6 +543,12 @@ defmodule YachTui.Model do
 
   def open_picker(model, :models, items),
     do: %{model | picker: Picker.models(items, model.model_name), focus: :picker}
+
+  def open_picker(model, :skills, items),
+    do: %{model | picker: Picker.skills(items), focus: :picker}
+
+  def open_picker(model, :mcp, items),
+    do: %{model | picker: Picker.mcp(items), focus: :picker}
 
   @doc "Applies a new terminal size."
   @spec resize(t(), non_neg_integer(), non_neg_integer()) :: t()

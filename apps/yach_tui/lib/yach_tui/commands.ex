@@ -13,11 +13,12 @@ defmodule YachTui.Commands do
     {"/resume", :resume, "pick a session to resume"},
     {"/fork", :fork, "fork from an earlier message"},
     {"/models", :models, "switch the model"},
+    {"/skills", :skills, "pick a skill for the next prompt"},
     {"/quit", :quit, "exit"},
     {"/help", :help, "list commands"}
   ]
 
-  @type local :: :new | :resume | :fork | :models | :quit | :help
+  @type local :: :new | :resume | :fork | :models | :skills | :quit | :help
 
   @doc """
   Input starting with `/` is a command named by its first word; anything else
