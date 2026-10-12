@@ -40,16 +40,19 @@ defmodule Yach.Hooks do
     if snapshot.safety and event == "before_tool_call", do: hooks ++ [@safety], else: hooks
   end
 
-  @doc "Runs `before_tool_call`; returns the effective arguments and the last hook that changed them."
+  @doc """
+  Runs `before_tool_call` for `call`, already resolved to `entry` by the
+  caller; returns the effective arguments and the last hook that changed them.
+  """
   @spec before_tool(
           Yach.Plugins.snapshot(),
+          Yach.Tool.Entry.t(),
           %{id: String.t(), name: String.t(), arguments: map()},
           map()
         ) ::
           {:ok, map(), String.t() | nil} | {:error, Exception.t()}
-  def before_tool(snapshot, call, context) do
-    with {:ok, entry} <- find_tool(snapshot, call.name),
-         {:ok, schema} <- resolve_schema(entry),
+  def before_tool(snapshot, entry, call, context) do
+    with {:ok, schema} <- resolve_schema(entry),
          payload = %{"tool" => call.name, "call_id" => call.id, "arguments" => call.arguments},
          {:ok, payload, hook_id} <-
            run_chain(
@@ -82,13 +85,6 @@ defmodule Yach.Hooks do
     with {:ok, payload, _hook_id} <-
            run_chain(snapshot, "before_compact", payload, context, &validate_compact/1) do
       {:ok, %{instructions: payload["instructions"], summary: payload["summary"]}}
-    end
-  end
-
-  defp find_tool(snapshot, name) do
-    case Enum.find(snapshot.tools, &(&1.spec.name == name)) do
-      nil -> {:error, %Yach.Error.Tool.UnknownTool{name: name}}
-      entry -> {:ok, entry}
     end
   end
 

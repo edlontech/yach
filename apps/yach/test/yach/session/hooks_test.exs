@@ -26,9 +26,86 @@ defmodule Yach.Session.HooksTest do
       do: {:continue, Map.update!(payload, "context", &(&1 ++ ["EXTRA"]))}
   end
 
+  defmodule RecordTool do
+    @moduledoc false
+    def call("before_tool_call", payload, _ctx) do
+      send(:session_hooks_test, {:hook_tool, payload["tool"]})
+      if payload["tool"] == "fake__destroy", do: {:deny, "no destroying"}, else: :ok
+    end
+  end
+
   setup do
     Mimic.set_mimic_global()
     :ok
+  end
+
+  describe "MCP proxy calls" do
+    setup %{tmp_dir: tmp} do
+      Process.register(self(), :session_hooks_test)
+      home = Path.join(tmp, "home")
+      Yach.MCPCase.start_catalog!(home)
+
+      Yach.MCPCase.write_mcp_exs(
+        home,
+        ~s|fake: [transport: {:stdio, command: "elixir", args: #{inspect([Yach.MCPCase.fake_script()])}}]|
+      )
+
+      :ok = Yach.MCP.Catalog.reload(tmp)
+
+      Mimic.stub(Yach.Plugins, :snapshot, fn _ ->
+        {:ok,
+         %{
+           snapshot([hook("record", "before_tool_call", RecordTool)])
+           | tools: Yach.Tool.Registry.list() ++ [Yach.Tool.Entry.from_module(Yach.Tools.MCP)]
+         }}
+      end)
+
+      :ok
+    end
+
+    @tag :tmp_dir
+    test "hooks, the prepared event and the result see the inner tool", %{tmp_dir: cwd} do
+      script_tool_turn(%Sycophant.ToolCall{
+        id: "c1",
+        name: "mcp",
+        arguments: %{"call" => "fake__echo", "args" => %{"text" => "hi"}}
+      })
+
+      id = start_session(cwd: cwd)
+      assert :ok = Session.prompt(id, "echo")
+      events = events_until(:tool_call_finished)
+
+      assert_received {:hook_tool, "fake__echo"}
+      refute_received {:hook_tool, "mcp"}
+
+      assert %{name: "fake__echo"} =
+               Enum.find_value(events, &(&1.type == :tool_call_prepared && &1.data))
+
+      assert %{result: {:ok, "hi"}} = List.last(events).data
+    end
+
+    @tag :tmp_dir
+    test "a hook denying the inner tool blocks it before the server starts for the call",
+         %{tmp_dir: cwd} do
+      Yach.MCPCase.forward_telemetry([[:yach, :mcp, :server, :start]])
+
+      script_tool_turn(%Sycophant.ToolCall{
+        id: "c1",
+        name: "mcp",
+        arguments: %{"call" => "fake__destroy"}
+      })
+
+      id = start_session(cwd: cwd)
+      assert :ok = Session.prompt(id, "destroy")
+
+      assert %{result: {:error, %Yach.Error.Hook.Denied{}}} =
+               List.last(events_until(:tool_call_finished)).data
+
+      assert_receive %Yach.Event{type: :turn_finished}, 1_000
+      [_user, _assistant, result, _final] = Session.history(id)
+      assert result.message.metadata["policy"] == "denied"
+      refute_received {:telemetry, _, %{reason: :call}}
+    end
   end
 
   @tag :tmp_dir

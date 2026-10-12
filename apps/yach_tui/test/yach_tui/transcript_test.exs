@@ -252,6 +252,19 @@ defmodule YachTui.TranscriptTest do
     assert widget.text =~ "\u2026 300 more lines"
   end
 
+  test "a prepared call is labelled with the tool that actually runs" do
+    proxy = %ToolCall{id: "c3", name: "mcp", arguments: %{"call" => "fake__echo"}}
+
+    t =
+      Transcript.from_history([], 80, 10, true)
+      |> Transcript.tool_started(proxy)
+      |> Transcript.tool_prepared("c3", "fake__echo", %{"text" => "hi"})
+
+    [{widget, _height}] = Transcript.items(t)
+    assert widget.text =~ "fake__echo"
+    refute widget.text =~ "mcp "
+  end
+
   test "resize re-measures entries for the new width" do
     t =
       Transcript.from_history(

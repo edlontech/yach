@@ -633,9 +633,14 @@ defmodule Yach.Session.Server do
     {:keep_state, drop_client(data, pid, {:error, :cancelled}), [{:reply, from, :ok}]}
   end
 
-  defp handle_common(_state, :cast, {:prepared, call_id, arguments}, data) do
+  defp handle_common(_state, :cast, {:prepared, call_id, name, arguments}, data) do
     if Enum.any?(data.pending, fn {_ref, {call, _pid}} -> call.id == call_id end) do
-      broadcast(data, :tool_call_prepared, %{tool_call_id: call_id, arguments: arguments})
+      broadcast(data, :tool_call_prepared, %{
+        tool_call_id: call_id,
+        name: name,
+        arguments: arguments
+      })
+
       {:keep_state, %{data | prepared: Map.put(data.prepared, call_id, arguments)}}
     else
       {:keep_state, data}
@@ -752,8 +757,15 @@ defmodule Yach.Session.Server do
 
   defp start_tool_tasks(data, calls, snapshot) do
     %{id: session_id, cwd: cwd} = data.session
-    context = %{session_id: session_id, cwd: cwd, server: self(), source: "core"}
     timeout = Yach.Hooks.budget(snapshot, "before_tool_call") + data.tool_timeout
+
+    context = %{
+      session_id: session_id,
+      cwd: cwd,
+      server: self(),
+      source: "core",
+      deadline_ms: System.monotonic_time(:millisecond) + timeout
+    }
 
     pending =
       Map.new(calls, fn call ->
@@ -789,12 +801,11 @@ defmodule Yach.Session.Server do
   end
 
   defp execute_tool(call, context, snapshot) do
-    case Yach.Hooks.before_tool(snapshot, call, context) do
-      {:ok, arguments, hook_id} ->
-        GenServer.cast(context.server, {:prepared, call.id, arguments})
-        entry = Enum.find(snapshot.tools, &(&1.spec.name == call.name))
-        {Yach.Tool.Entry.call(entry, arguments, context), %{policy: "allowed", hook_id: hook_id}}
-
+    with {:ok, call, entry} <- Yach.MCP.Proxy.resolve(call, snapshot),
+         {:ok, arguments, hook_id} <- Yach.Hooks.before_tool(snapshot, entry, call, context) do
+      GenServer.cast(context.server, {:prepared, call.id, call.name, arguments})
+      {Yach.Tool.Entry.call(entry, arguments, context), %{policy: "allowed", hook_id: hook_id}}
+    else
       {:error, %Yach.Error.Hook.Denied{} = error} ->
         {{:error, error}, %{policy: "denied", hook_id: error.hook_id}}
 

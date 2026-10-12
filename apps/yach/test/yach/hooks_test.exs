@@ -97,37 +97,34 @@ defmodule Yach.HooksTest do
 
   test "hooks run in order and the last transforming hook is reported" do
     snapshot = snapshot([local("up", Upcase), local("bang", Bang)])
-    assert Hooks.before_tool(snapshot, @call, %{}) == {:ok, %{"text" => "HI!"}, "bang"}
-    assert Hooks.before_tool(snapshot([]), @call, %{}) == {:ok, %{"text" => "hi"}, nil}
+    assert Hooks.before_tool(snapshot, @tool, @call, %{}) == {:ok, %{"text" => "HI!"}, "bang"}
+    assert Hooks.before_tool(snapshot([]), @tool, @call, %{}) == {:ok, %{"text" => "hi"}, nil}
   end
 
   test "a denial stops the chain" do
     snapshot = snapshot([local("first", Deny), local("rec", Recorder)])
 
     assert {:error, %Denied{hook_id: "first", reason: "no"}} =
-             Hooks.before_tool(snapshot, @call, %{owner: self()})
+             Hooks.before_tool(snapshot, @tool, @call, %{owner: self()})
 
     refute_received :recorder_called
   end
 
   test "immutable fields, schema violations, timeouts and crashes fail closed" do
     assert {:error, %Failed{hook_id: "imm", reason: "changed immutable field"}} =
-             Hooks.before_tool(snapshot([local("imm", Immutable)]), @call, %{})
+             Hooks.before_tool(snapshot([local("imm", Immutable)]), @tool, @call, %{})
 
     assert {:error, %Failed{hook_id: "bad", reason: "arguments do not satisfy schema: " <> _}} =
-             Hooks.before_tool(snapshot([local("bad", BadArgs)]), @call, %{})
+             Hooks.before_tool(snapshot([local("bad", BadArgs)]), @tool, @call, %{})
 
     assert {:error, %Timeout{hook_id: "slow", timeout: 50}} =
-             Hooks.before_tool(snapshot([local("slow", Slow, timeout: 50)]), @call, %{})
+             Hooks.before_tool(snapshot([local("slow", Slow, timeout: 50)]), @tool, @call, %{})
 
     assert {:error, %Failed{hook_id: "boom"}} =
-             Hooks.before_tool(snapshot([local("boom", Boom)]), @call, %{})
+             Hooks.before_tool(snapshot([local("boom", Boom)]), @tool, @call, %{})
 
     assert {:error, %Failed{hook_id: "deny_map", reason: "bad return" <> _}} =
-             Hooks.before_tool(snapshot([local("deny_map", DenyMap)]), @call, %{})
-
-    assert {:error, %Yach.Error.Tool.UnknownTool{name: "nope"}} =
-             Hooks.before_tool(snapshot([]), %{@call | name: "nope"}, %{})
+             Hooks.before_tool(snapshot([local("deny_map", DenyMap)]), @tool, @call, %{})
   end
 
   test "model hooks may append context but not rewrite history" do

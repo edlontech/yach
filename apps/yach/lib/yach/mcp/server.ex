@@ -56,7 +56,10 @@ defmodule Yach.MCP.Server do
   @spec checkin(GenServer.name()) :: :ok
   def checkin(server), do: GenServer.call(server, :checkin)
 
-  @doc "Stops the client, whatever its status."
+  @doc """
+  Stops the client, whatever its status. A `:probe` stop is skipped while a
+  caller is in flight, so a finishing probe never cuts off a real call.
+  """
   @spec stop(GenServer.name(), atom()) :: :ok
   def stop(server, reason), do: GenServer.call(server, {:stop, reason})
 
@@ -135,6 +138,7 @@ defmodule Yach.MCP.Server do
     end
   end
 
+  def handle_call({:stop, :probe}, _from, %{in_flight: [_ | _]} = s), do: {:reply, :ok, s}
   def handle_call({:stop, reason}, _from, s), do: {:reply, :ok, do_stop(s, reason)}
 
   def handle_call(:status, _from, s),

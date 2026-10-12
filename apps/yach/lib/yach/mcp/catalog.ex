@@ -21,6 +21,8 @@ defmodule Yach.MCP.Catalog do
   """
   use GenServer
 
+  require Logger
+
   alias Yach.MCP.Config
   alias Yach.MCP.Server
   alias Yach.ProjectTrust
@@ -250,7 +252,7 @@ defmodule Yach.MCP.Catalog do
 
       {key, decl} ->
         stop_client(key, id, :reconnect)
-        Store.delete_mcp_catalog(key, id)
+        persist(fn -> Store.delete_mcp_catalog(key, id) end)
         state = update_scope(state, key, &%{&1 | catalogs: Map.delete(&1.catalogs, id)})
         {:reply, :ok, state |> enqueue_probe(key, decl) |> start_probes()}
     end
@@ -263,14 +265,16 @@ defmodule Yach.MCP.Catalog do
         {:noreply, state}
 
       decl ->
-        Store.upsert_mcp_catalog(%{
-          scope_key: key,
-          server_id: id,
-          config_digest: decl.digest,
-          yach_version: Application.spec(:yach, :vsn) |> to_string(),
-          server_info: info,
-          tools: tools
-        })
+        persist(fn ->
+          Store.upsert_mcp_catalog(%{
+            scope_key: key,
+            server_id: id,
+            config_digest: decl.digest,
+            yach_version: Application.spec(:yach, :vsn) |> to_string(),
+            server_info: info,
+            tools: tools
+          })
+        end)
 
         :telemetry.execute([:yach, :mcp, :catalog, :refresh], %{}, %{
           scope_key: key,
@@ -386,7 +390,7 @@ defmodule Yach.MCP.Catalog do
     stop_client(key, id, :removed)
     stop_owner(key, id)
     unregister_direct(key, decl)
-    Store.delete_mcp_catalog(key, id)
+    persist(fn -> Store.delete_mcp_catalog(key, id) end)
 
     update_scope(state, key, fn scope ->
       %{
@@ -457,8 +461,7 @@ defmodule Yach.MCP.Catalog do
     name = Server.name(key, decl.id)
 
     with :ok <- safe_ensure_ready(key, decl, :probe) do
-      if decl.lifecycle == :lazy and Server.status(name).in_flight == 0,
-        do: Server.stop(name, :probe)
+      if decl.lifecycle == :lazy, do: Server.stop(name, :probe)
 
       :ok
     end
@@ -528,9 +531,8 @@ defmodule Yach.MCP.Catalog do
   end
 
   defp taken_names(cwd) do
-    for entry <- Yach.Plugins.entries(cwd).tools,
-        not match?({Yach.MCP, _, _}, entry.dispatch),
-        do: entry.spec.name
+    tools = persist(fn -> Yach.Plugins.entries(cwd).tools end, Yach.Tool.Registry.list())
+    for entry <- tools, not match?({Yach.MCP, _, _}, entry.dispatch), do: entry.spec.name
   end
 
   defp tool_entry(key, id, tool) do
@@ -629,6 +631,21 @@ defmodule Yach.MCP.Catalog do
     config = Enum.filter(scope.warnings, &String.starts_with?(&1, "#{id}:"))
     error = if scope.config_error, do: ["config error: #{scope.config_error}"], else: []
     config ++ Map.get(scope.issues, id, []) ++ error
+  end
+
+  # NOTE: the SQLite cache only saves probes and trust lookups only refine
+  # collision checks; a failure is logged so it never takes the catalog, and
+  # with it every MCP owner, down.
+  defp persist(fun, fallback \\ :ok) do
+    fun.()
+  rescue
+    error ->
+      Logger.warning("MCP catalog storage failed: #{Exception.message(error)}")
+      fallback
+  catch
+    :exit, reason ->
+      Logger.warning("MCP catalog storage failed: #{inspect(reason)}")
+      fallback
   end
 
   defp publish, do: Phoenix.PubSub.broadcast(Yach.PubSub, topic(), {:mcp, :changed})

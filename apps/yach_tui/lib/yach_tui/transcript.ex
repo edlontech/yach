@@ -117,11 +117,15 @@ defmodule YachTui.Transcript do
     end)
   end
 
-  @doc "Shows the effective arguments a hook-approved call runs with."
-  @spec tool_prepared(t(), String.t(), map()) :: t()
-  def tool_prepared(t, call_id, arguments) do
+  @doc """
+  Shows the tool a hook-approved call actually runs (the inner tool of an
+  `mcp` proxy call) and the effective arguments it runs with. A `nil` name
+  keeps the requested one.
+  """
+  @spec tool_prepared(t(), String.t(), String.t() | nil, map()) :: t()
+  def tool_prepared(t, call_id, name, arguments) do
     update_tool(t, call_id, fn e ->
-      %{e | tool_call: %{e.tool_call | arguments: arguments}}
+      %{e | tool_call: %{e.tool_call | name: name || e.tool_call.name, arguments: arguments}}
     end)
   end
 

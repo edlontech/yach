@@ -7,6 +7,10 @@ defmodule Yach.Tool do
   `%Sycophant.Tool{}` from a host built-in is such a map; a plugin returns an
   ordinary map and never depends on the host's LLM library. The runtime
   converts specs for its provider.
+
+  The `context` passed to `call/2` may carry `deadline_ms`, the
+  `System.monotonic_time(:millisecond)` by which the call must return; a tool
+  that sets its own timeouts keeps them inside it.
   """
 
   @type specification :: %{
@@ -21,7 +25,8 @@ defmodule Yach.Tool do
           required(:cwd) => Path.t(),
           required(:tool_call_id) => String.t(),
           required(:server) => pid(),
-          optional(:source) => String.t()
+          optional(:source) => String.t(),
+          optional(:deadline_ms) => integer()
         }
 
   @callback spec() :: specification()

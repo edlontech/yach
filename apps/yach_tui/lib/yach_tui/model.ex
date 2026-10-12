@@ -147,8 +147,8 @@ defmodule YachTui.Model do
   defp event(m, :tool_call_started, %{tool_call: call}),
     do: {transcript(m, &Transcript.tool_started(&1, call)), []}
 
-  defp event(m, :tool_call_prepared, %{tool_call_id: id, arguments: arguments}),
-    do: {transcript(m, &Transcript.tool_prepared(&1, id, arguments)), []}
+  defp event(m, :tool_call_prepared, %{tool_call_id: id, arguments: arguments} = data),
+    do: {transcript(m, &Transcript.tool_prepared(&1, id, data[:name], arguments)), []}
 
   defp event(m, :tool_call_finished, %{tool_call: call, result: result}),
     do: {transcript(m, &Transcript.tool_finished(&1, call, result)), []}
