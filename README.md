@@ -6,7 +6,7 @@ Yach is a headless, supervised session runtime for AI-assisted development. Its 
 
 ```sh
 mix test
-ANTHROPIC_API_KEY=... OPENAI_API_KEY=... mix test --only integration
+ANTHROPIC_API_KEY=... OPENAI_API_KEY=... CONTEXT7_API_KEY=... mix test --only integration
 ```
 
 Live integration tests are skipped for providers without a configured key. They call paid provider APIs; the default suite uses Mimic and needs no network.
@@ -36,3 +36,30 @@ Process.exit(Yach.Session.Registry.whereis({:server, id}), :kill)
 ```
 
 The TUI shows `session recovered` and the next prompt works without restarting. `Yach.Sessions.list/0` returns the most recently updated session first, so this targets the session you are using.
+
+## MCP servers
+
+Yach reads MCP servers from two files per scope: `~/.yach/mcp.exs` and `~/.config/mcp/mcp.json` for every session, plus `<project>/.yach/mcp.exs` and `<project>/.mcp.json` once the project is trusted (both name commands to run, so trust gates reading them). On an id clash `mcp.exs` wins. `.mcp.json` uses the usual `mcpServers` format with stdio and `type: "http"` entries; a value written exactly as `${NAME}` or `${NAME:-default}` is read from the environment when the server starts.
+
+```elixir
+%{
+  servers: [
+    codebase_memory: [
+      transport: {:stdio, command: "codebase-memory-mcp", args: ["serve"]},
+      direct_tools: ["search_graph"],
+      confirm: :none
+    ],
+    context7: [
+      transport: {:http, url: "https://mcp.context7.com/mcp",
+                  headers: %{"CONTEXT7_API_KEY" => {:env, "CONTEXT7_API_KEY"}}},
+      lifecycle: :keep_alive
+    ]
+  ]
+}
+```
+
+- **The `mcp` tool:** the model sees one `mcp` tool for all servers. It takes one action per call: `search` (words or `/regex/`), `describe` (a tool name, returns its schema), `call` (a tool name plus `args`) and `servers`. Tool names are `<server>__<tool>`; hooks, the safety prompt and the transcript see that inner name, never `mcp`.
+- **`direct_tools`:** tools listed here are also registered on their own, so the model can call them without searching. They show up in `/tools`.
+- **`confirm`:** `:destructive` (default) asks before a tool unless the server marks it read-only or non-destructive; `:all` always asks; `:none` never does.
+- **`lifecycle`:** servers start on their first call and stop after `idle_timeout` (default 10 minutes); `:keep_alive` keeps one running. Tool lists are cached in SQLite, so search works with nothing running. Other options: `call_timeout` (60 s), `start_timeout` (30 s), both capped by the session's tool timeout.
+- **`/mcp`:** lists each server with its scope, status, tool count and warnings; `/mcp reconnect <id>` restarts one and re-reads its tools.

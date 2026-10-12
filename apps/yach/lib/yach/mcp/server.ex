@@ -16,6 +16,10 @@ defmodule Yach.MCP.Server do
   whole tree down and becomes `:stopped`, and the next call starts fresh.
   Resolved secrets only exist while the client is being started; this state
   keeps the declaration with its `{:env, name}` references.
+
+  The client name sent to the server is `yach-<id>-<scope hash>`: Anubis keys
+  a named, private ETS table on it, so two clients sharing a name cannot run
+  at the same time.
   """
   use GenServer
 
@@ -208,7 +212,7 @@ defmodule Yach.MCP.Server do
         transport_name: {:via, Registry, {Yach.MCP.Registry, {key, declaration.id, :transport}}},
         transport: transport,
         client_info: %{
-          "name" => "yach",
+          "name" => "yach-#{declaration.id}-#{:erlang.phash2(key)}",
           "version" => Application.spec(:yach, :vsn) |> to_string()
         },
         capabilities: %{"elicitation" => %{}}

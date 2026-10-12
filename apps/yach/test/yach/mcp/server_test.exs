@@ -27,6 +27,17 @@ defmodule Yach.MCP.ServerTest do
     assert %{status: :ready, in_flight: 0} = Server.status(server)
   end
 
+  test "two servers start side by side" do
+    servers = [start_owner!(fake_declaration()), start_owner!(fake_declaration(id: "other"))]
+
+    results =
+      servers
+      |> Enum.map(fn server -> Task.async(fn -> Server.ensure_ready(server, 5_000) end) end)
+      |> Task.await_many(10_000)
+
+    assert [{:ok, _}, {:ok, _}] = results
+  end
+
   test "concurrent starts are coalesced into one client" do
     server = start_owner!(fake_declaration())
 
