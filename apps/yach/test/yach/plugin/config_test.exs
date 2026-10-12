@@ -58,4 +58,9 @@ defmodule Yach.Plugin.ConfigTest do
     assert {:error, "invalid plugin entry" <> _} =
              Config.load(write(tmp, ~s|%{plugins: [{:a, [:junk]}]}|), [])
   end
+
+  test "mcp is a reserved plugin id", %{tmp_dir: tmp} do
+    assert Config.load(write(tmp, ~s|%{plugins: [{:mcp, "~> 1.0"}]}|), []) ==
+             {:error, "mcp is a reserved plugin id"}
+  end
 end

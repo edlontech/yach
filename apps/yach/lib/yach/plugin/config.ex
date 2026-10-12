@@ -38,7 +38,12 @@ defmodule Yach.Plugin.Config do
     end
   end
 
-  defp evaluate(path, timeout) do
+  @doc """
+  Evaluates the Elixir file at `path` in a task bounded by `timeout` ms.
+  Raises, throws, exits and timeouts become `{:error, message}`.
+  """
+  @spec evaluate(Path.t(), timeout()) :: {:ok, term()} | {:error, String.t()}
+  def evaluate(path, timeout) do
     task = Task.async(fn -> safe_eval(path) end)
 
     case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do
@@ -86,6 +91,9 @@ defmodule Yach.Plugin.Config do
       end
     end)
   end
+
+  defp declaration(entry, _dir) when is_tuple(entry) and elem(entry, 0) == :mcp,
+    do: {:error, "mcp is a reserved plugin id"}
 
   defp declaration({id, requirement}, _dir) when is_atom(id) and is_binary(requirement),
     do: {:ok, %{id: Atom.to_string(id), dep: {id, requirement}, disable_hooks: []}}

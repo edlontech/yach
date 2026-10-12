@@ -38,6 +38,7 @@ defmodule Yach.MixProject do
       {:telemetry_poller, "~> 1.0"},
       {:phoenix_pubsub, "~> 2.1"},
       {:yaml_elixir, "~> 2.12"},
+      {:anubis_mcp, "~> 2.1"},
       {:mimic, "~> 2.0", only: :test}
     ]
   end
