@@ -108,13 +108,15 @@ defmodule Yach.MCP.Catalog do
 
   @doc """
   Whether running `name` from `cwd` needs confirmation, by the server's
-  `confirm:` setting and the tool's annotations. Fails closed to `:confirm`
-  for a `__` name while the catalog is unavailable.
+  `confirm:` setting and the tool's annotations. A name without `__` is
+  `:not_mcp` without any lookup; a `__` name fails closed to `:confirm`
+  while the catalog is unavailable.
   """
   @spec policy(Path.t(), String.t()) :: :confirm | :pass | :not_mcp
   def policy(cwd, name) do
-    fallback = if String.contains?(name, "__"), do: :confirm, else: :not_mcp
-    call({:policy, Yach.Plugins.scope_keys(cwd), name}, fallback)
+    if String.contains?(name, "__"),
+      do: call({:policy, Yach.Plugins.scope_keys(cwd), name}, :confirm),
+      else: :not_mcp
   end
 
   @doc "Stores a server's freshly read catalog. Owners call this; it never blocks them."

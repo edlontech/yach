@@ -119,4 +119,49 @@ defmodule Yach.Hooks.SafetyTest do
     assert Safety.call("before_model_request", %{}, context(cwd, {:ok, false})) == :ok
     refute_received {:confirm, _}
   end
+
+  describe "MCP tools" do
+    test "a tool the policy flags is confirmed with its name and JSON arguments", %{cwd: cwd} do
+      Mimic.stub(Yach.MCP.Catalog, :policy, fn ^cwd, "fake__destroy" -> :confirm end)
+      call = payload("fake__destroy", %{"id" => 1})
+
+      assert Safety.call("before_tool_call", call, context(cwd, {:ok, true})) == :ok
+      assert_received {:confirm, ~s|Run MCP tool?\nfake__destroy\n{"id":1}|}
+
+      assert {:deny, _} = Safety.call("before_tool_call", call, context(cwd, {:ok, false}))
+    end
+
+    test "a tool the policy passes runs without a prompt", %{cwd: cwd} do
+      Mimic.stub(Yach.MCP.Catalog, :policy, fn _cwd, _name -> :pass end)
+
+      assert Safety.call(
+               "before_tool_call",
+               payload("fake__echo", %{}),
+               context(cwd, {:ok, false})
+             ) ==
+               :ok
+
+      refute_received {:confirm, _}
+    end
+
+    test "non-MCP tools keep their own rules", %{cwd: cwd} do
+      Mimic.stub(Yach.MCP.Catalog, :policy, fn _cwd, _name -> :not_mcp end)
+
+      assert Safety.call(
+               "before_tool_call",
+               payload("bash", %{"command" => "ls"}),
+               context(cwd, {:ok, true})
+             ) ==
+               :ok
+
+      assert_received {:confirm, "Run command?\nls"}
+
+      assert Safety.call(
+               "before_tool_call",
+               payload("read", %{"path" => "x"}),
+               context(cwd, {:ok, false})
+             ) ==
+               :ok
+    end
+  end
 end

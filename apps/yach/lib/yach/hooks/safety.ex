@@ -5,8 +5,11 @@ defmodule Yach.Hooks.Safety do
   Every built-in `bash` call needs confirmation, not only commands guessed to
   be dangerous. `edit` and `write` need confirmation when their target, after
   following symlinks, lies outside the session's project root; a target that
-  cannot be resolved is denied rather than approved blind. Other tools pass:
-  their effects are a matter for policy hooks, not for core safety.
+  cannot be resolved is denied rather than approved blind. An MCP tool needs
+  confirmation unless `Yach.MCP.Catalog.policy/2` passes it: annotated
+  read-only or non-destructive, or its server says `confirm: :none`. Other
+  tools pass: their effects are a matter for policy hooks, not for core
+  safety.
   """
   @behaviour Yach.Hook
 
@@ -26,6 +29,13 @@ defmodule Yach.Hooks.Safety do
 
       {:error, reason} ->
         {:deny, "cannot resolve path: #{inspect(reason)}"}
+    end
+  end
+
+  def call("before_tool_call", %{"tool" => tool, "arguments" => arguments}, context) do
+    case Yach.MCP.Catalog.policy(context.cwd, tool) do
+      :confirm -> confirm(context, "Run MCP tool?\n" <> tool <> "\n" <> JSON.encode!(arguments))
+      _pass_or_not_mcp -> :ok
     end
   end
 
