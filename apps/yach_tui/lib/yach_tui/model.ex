@@ -238,7 +238,9 @@ defmodule YachTui.Model do
         status: status,
         queue: queue,
         transcript:
-          Transcript.from_history(history, m.width, m.transcript.viewport, status == :idle),
+          history
+          |> Transcript.from_history(m.width, m.transcript.viewport, status == :idle)
+          |> Transcript.set_reasoning(m.transcript.reasoning?),
         client_id: r[:client_id],
         dialogs: [],
         widgets: %{}
@@ -320,6 +322,8 @@ defmodule YachTui.Model do
 
   defp key(%__MODULE__{dialogs: [request | _]} = m, %Key{} = key),
     do: dialog_key(m, request, key)
+
+  defp key(m, %Key{code: "t", modifiers: ["ctrl"]}), do: {toggle_reasoning(m), []}
 
   defp key(
          %__MODULE__{focus: :input, completion: %Completion{items: [_ | _]} = c} = m,
@@ -462,6 +466,7 @@ defmodule YachTui.Model do
   defp submit(m, _text, {:command, :resume}), do: {m, [{:open_picker, :sessions}]}
   defp submit(m, _text, {:command, :models}), do: {m, [{:open_picker, :models}]}
   defp submit(m, _text, {:command, :skills}), do: {m, [{:open_picker, :skills}]}
+  defp submit(m, _text, {:command, :thinking}), do: {toggle_reasoning(m), []}
   defp submit(m, _text, {:runtime, "skill", ""}), do: {m, [{:open_picker, :skills}]}
   defp submit(m, _text, {:runtime, "mcp", ""}), do: {m, [{:open_picker, :mcp}]}
 
@@ -593,6 +598,9 @@ defmodule YachTui.Model do
   end
 
   defp transcript(m, fun), do: %{m | transcript: fun.(m.transcript)}
+
+  defp toggle_reasoning(m),
+    do: transcript(m, &Transcript.set_reasoning(&1, not &1.reasoning?))
 
   defp add_queued(m, %{prompt_id: id, text: text}),
     do: %{m | queue: Enum.uniq_by(m.queue ++ [%{prompt_id: id, text: text}], & &1.prompt_id)}

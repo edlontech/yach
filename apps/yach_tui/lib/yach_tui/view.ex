@@ -110,6 +110,7 @@ defmodule YachTui.View do
         Span.new(status_text(model), style: if(busy?, do: %Style{fg: :yellow}, else: @dim)),
         busy? && Span.new("  #{model.elapsed}s"),
         Span.new("  " <> String.slice(model.session_id, 0, 8), style: @dim),
+        not model.transcript.reasoning? && Span.new("  thinking hidden", style: @dim),
         model.notice && Span.new("  " <> model.notice, style: %Style{fg: :cyan})
       ]
       |> Enum.filter(& &1)

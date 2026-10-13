@@ -111,10 +111,11 @@ defmodule YachTui.ContentRenderingTest do
     for displayed <- [model, resumed] do
       screen = draw(displayed)
       assert length(String.split(screen, "Project is healthy.")) == 2
-      refute screen =~ "private summary"
       refute screen =~ "signature"
       refute screen =~ "opaque reasoning"
     end
+
+    assert draw(resumed) =~ "\u25b8 thinking: private summary"
   end
 
   defp draw(model) do

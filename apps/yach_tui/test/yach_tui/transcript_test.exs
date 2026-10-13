@@ -2,6 +2,9 @@ defmodule YachTui.TranscriptTest do
   use ExUnit.Case, async: true
 
   alias Sycophant.Message
+  alias Sycophant.Message.Content.RedactedThinking
+  alias Sycophant.Message.Content.Text
+  alias Sycophant.Message.Content.Thinking
   alias Sycophant.ToolCall
   alias YachTui.Transcript
 
@@ -55,6 +58,29 @@ defmodule YachTui.TranscriptTest do
       assert [%{kind: :user, text: "[skill: ponytail] simplify"}] = live.entries
     end
 
+    test "shows persisted thinking before the answer and hides redacted thinking" do
+      rows = [
+        row("u1", Message.user("go")),
+        row("a1", %Message{
+          role: :assistant,
+          content: [
+            %Thinking{text: "step one"},
+            %RedactedThinking{data: "opaque"},
+            %Thinking{summary: "summary only"},
+            %Text{text: "answer"}
+          ]
+        })
+      ]
+
+      t = Transcript.from_history(rows, 80, 20, true)
+
+      assert Enum.map(t.entries, &{&1.kind, &1.text}) == [
+               user: "go",
+               reasoning: "step one\n\nsummary only",
+               assistant: "answer"
+             ]
+    end
+
     test "marks tool calls without a result as interrupted" do
       rows = [
         row("u1", Message.user("go")),
@@ -90,7 +116,7 @@ defmodule YachTui.TranscriptTest do
         |> Transcript.append_delta(:assistant, "hello")
         |> Transcript.append_delta(:assistant, String.duplicate(" word", 20))
 
-      assert [%{kind: :assistant, dirty?: true, height: 1}] = t.entries
+      assert [%{kind: :assistant, dirty?: true, height: 2}] = t.entries
 
       t = Transcript.measure_dirty(t)
       assert [%{dirty?: false, height: height}] = t.entries
@@ -128,7 +154,7 @@ defmodule YachTui.TranscriptTest do
     test "follows the bottom as entries grow" do
       t =
         Enum.reduce(1..6, Transcript.from_history([], 40, 4, true), fn n, t ->
-          Transcript.replace_open(t, row("u#{n}", Message.user("m#{n}")))
+          Transcript.notice(t, "m#{n}")
         end)
 
       assert t.scroll == 2
@@ -168,34 +194,102 @@ defmodule YachTui.TranscriptTest do
       assert result =~ "bad"
     end
 
-    test "finalize_turn drops collapsed reasoning and keeps expanded reasoning" do
+    test "finalize_turn keeps collapsed and expanded reasoning" do
       t =
         Transcript.from_history([], 40, 10, true)
-        |> Transcript.append_delta(:reasoning, "keep")
+        |> Transcript.append_delta(:reasoning, "expanded")
         |> Transcript.select(:up)
         |> Transcript.toggle_selected()
         |> Transcript.replace_open(row("u1", Message.user("next")))
-        |> Transcript.append_delta(:reasoning, "drop")
+        |> Transcript.append_delta(:reasoning, "collapsed")
         |> Transcript.finalize_turn()
 
-      assert Enum.map(t.entries, &{&1.kind, &1.text}) == [reasoning: "keep", user: "next"]
+      assert Enum.map(t.entries, &{&1.kind, &1.text}) ==
+               [reasoning: "expanded", user: "next", reasoning: "collapsed"]
     end
 
-    test "finalize_turn keeps the same entry selected when reasoning above it is dropped" do
+    test "finalize_turn keeps the selected entry selected" do
       t =
         Transcript.from_history([], 60, 10, true)
         |> Transcript.replace_open(row("u1", Message.user("go")))
         |> Transcript.append_delta(:reasoning, "hmm")
         |> Transcript.tool_started(@read)
         |> Transcript.select(:up)
+        |> Transcript.finalize_turn()
 
-      t = Transcript.finalize_turn(t)
-      assert Enum.map(t.entries, & &1.kind) == [:user, :tool]
-      assert {t.selected, t.follow?} == {1, false}
+      assert Enum.map(t.entries, & &1.kind) == [:user, :reasoning, :tool]
+      assert {t.selected, t.follow?} == {2, false}
+    end
+  end
 
-      t = t |> Transcript.select(:up) |> Transcript.append_delta(:reasoning, "x")
-      t = t |> Transcript.select(:down) |> Transcript.select(:down) |> Transcript.finalize_turn()
+  describe "reasoning visibility" do
+    test "hidden reasoning takes no rows, is skipped by selection and comes back when shown" do
+      t =
+        Transcript.from_history([], 40, 10, true)
+        |> Transcript.replace_open(row("u1", Message.user("go")))
+        |> Transcript.append_delta(:reasoning, "hmm")
+        |> Transcript.tool_started(@read)
+        |> Transcript.measure_dirty()
+        |> Transcript.select(:up)
+        |> Transcript.select(:up)
+
+      assert t.selected == 1
+
+      t = Transcript.set_reasoning(t, false)
+      assert [_, %{kind: :reasoning, height: 0}, _] = t.entries
       assert {t.selected, t.follow?} == {nil, true}
+
+      t = t |> Transcript.select(:up) |> Transcript.select(:up)
+      assert t.selected == 0
+      assert t |> Transcript.select(:down) |> Map.fetch!(:selected) == 2
+
+      t = t |> Transcript.append_delta(:reasoning, "more") |> Transcript.measure_dirty()
+      assert %{kind: :reasoning, height: 0} = List.last(t.entries)
+
+      t = Transcript.set_reasoning(t, true)
+      assert Enum.all?(t.entries, &(&1.height > 0))
+    end
+  end
+
+  describe "styles" do
+    test "user, assistant, reasoning and tool entries have distinct backgrounds" do
+      t =
+        Transcript.from_history([], 40, 10, true)
+        |> Transcript.replace_open(row("u1", Message.user("go")))
+        |> Transcript.append_delta(:reasoning, "hmm")
+        |> Transcript.append_delta(:assistant, "ok")
+        |> Transcript.tool_started(@read)
+
+      [user | _] = widgets = Enum.map(Transcript.items(t), &elem(&1, 0))
+      backgrounds = Enum.map(widgets, & &1.style.bg)
+
+      refute nil in backgrounds
+      assert backgrounds |> Enum.uniq() |> length() == 4
+      assert user.block.borders == [:top]
+    end
+
+    test "styled entries pad one row above and below their text; notices do not" do
+      t =
+        Transcript.from_history([], 40, 10, true)
+        |> Transcript.replace_open(row("u1", Message.user("go")))
+        |> Transcript.tool_started(@read)
+        |> Transcript.notice("note")
+
+      assert Enum.map(t.entries, & &1.height) == [4, 3, 1]
+    end
+
+    test "tool entries are colored by status" do
+      t =
+        Transcript.from_history([], 40, 10, true)
+        |> Transcript.tool_started(@read)
+        |> Transcript.tool_started(@bash)
+        |> Transcript.tool_finished(
+          @bash,
+          {:error, %Yach.Error.Tool.Failed{name: "bash", reason: "x"}}
+        )
+
+      [pending, failed] = Enum.map(Transcript.items(t), &elem(&1, 0).style.fg)
+      assert pending != failed
     end
 
     test "notice appends a notice entry" do
@@ -206,8 +300,14 @@ defmodule YachTui.TranscriptTest do
 
   describe "navigation" do
     setup do
-      rows = for n <- 1..6, do: row("u#{n}", Message.user("m#{n}"))
-      %{t: Transcript.from_history(rows, 40, 4, true)}
+      t =
+        Enum.reduce(
+          1..6,
+          Transcript.from_history([], 40, 4, true),
+          &Transcript.notice(&2, "m#{&1}")
+        )
+
+      %{t: t}
     end
 
     test "selecting up stops following and down past the end resumes it", %{t: t} do
@@ -229,8 +329,9 @@ defmodule YachTui.TranscriptTest do
       assert Transcript.select(t, :page_down).selected == 5
     end
 
-    test "fork_candidates lists persisted messages oldest first", %{t: t} do
-      t = Transcript.notice(t, "note")
+    test "fork_candidates lists persisted messages oldest first" do
+      rows = for n <- 1..6, do: row("u#{n}", Message.user("m#{n}"))
+      t = rows |> Transcript.from_history(40, 4, true) |> Transcript.notice("note")
       assert [{"user  m1", "u1"} | _] = Transcript.fork_candidates(t)
       assert length(Transcript.fork_candidates(t)) == 6
     end
@@ -244,11 +345,11 @@ defmodule YachTui.TranscriptTest do
       |> Transcript.tool_started(@read)
       |> Transcript.tool_finished(@read, {:ok, output})
 
-    assert [%{height: 1}] = t.entries
+    assert [%{height: 3}] = t.entries
 
     t = t |> Transcript.select(:up) |> Transcript.toggle_selected()
     [{widget, height}] = Transcript.items(t)
-    assert height == 1 + 1 + 200 + 1
+    assert height == 1 + 1 + 1 + 200 + 1 + 1
     assert widget.text =~ "\u2026 300 more lines"
   end
 
@@ -267,15 +368,10 @@ defmodule YachTui.TranscriptTest do
 
   test "resize re-measures entries for the new width" do
     t =
-      Transcript.from_history(
-        [row("u1", Message.user(String.duplicate("word ", 12)))],
-        80,
-        10,
-        true
-      )
+      Transcript.notice(Transcript.from_history([], 80, 10, true), String.duplicate("word ", 12))
 
     assert [%{height: 1}] = t.entries
-    assert [%{height: 4}] = Transcript.resize(t, 20, 10).entries
+    assert [%{height: 3}] = Transcript.resize(t, 20, 10).entries
   end
 
   defp row(id, message), do: %Yach.Store.Message{id: id, message: message}

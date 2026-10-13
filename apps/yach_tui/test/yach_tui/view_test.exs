@@ -45,6 +45,12 @@ defmodule YachTui.ViewTest do
     refute draw(m) =~ "0s"
   end
 
+  test "status line says when thinking is hidden", %{m: m} do
+    refute draw(m) =~ "thinking hidden"
+    hidden = %{m | transcript: YachTui.Transcript.set_reasoning(m.transcript, false)}
+    assert draw(hidden) =~ "thinking hidden"
+  end
+
   test "shows at most three queued prompts above the input", %{m: m} do
     two = queue(m, 2)
     assert two |> draw() |> count("queued:") == 2

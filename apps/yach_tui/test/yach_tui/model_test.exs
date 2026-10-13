@@ -74,7 +74,9 @@ defmodule YachTui.ModelTest do
       {m, []} = event(m, :status_changed, %{status: :idle})
       {m, [{:timer, :stop}]} = event(m, :turn_finished, %{turn_id: "t", outcome: :completed})
 
-      assert Enum.map(m.transcript.entries, & &1.kind) == [:user, :user, :assistant, :tool]
+      assert Enum.map(m.transcript.entries, & &1.kind) ==
+               [:user, :user, :reasoning, :assistant, :tool]
+
       assert m.status == :idle
       assert m.turn_started_at == nil
     end
@@ -279,6 +281,19 @@ defmodule YachTui.ModelTest do
       {m, []} = Model.paste(m, "ols a")
       assert m.completion == nil
       assert {:noreply, _, [{:command, "tools", "a"}]} = Model.handle_key(m, key("enter"))
+    end
+  end
+
+  describe "reasoning toggle" do
+    test "Ctrl-T and /thinking toggle reasoning, and the choice survives a re-attach", %{m: m} do
+      {:noreply, m, []} = Model.handle_key(m, key("t", ["ctrl"]))
+      refute m.transcript.reasoning?
+      assert ExRatatui.textarea_get_value(m.textarea) == ""
+
+      {m, _} = Model.effect_result(m, :attach, attach_result())
+      refute m.transcript.reasoning?
+
+      assert {:noreply, %{transcript: %{reasoning?: true}}, []} = submit(m, "/thinking")
     end
   end
 

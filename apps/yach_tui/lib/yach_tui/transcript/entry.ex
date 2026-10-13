@@ -5,8 +5,8 @@ defmodule YachTui.Transcript.Entry do
 
   Compaction entries keep their collapsed label in `result`.
 
-  `height` memoizes the measured row count; `dirty?` marks text that changed
-  without being re-measured yet.
+  `height` memoizes the measured row count (0 for hidden reasoning); `dirty?`
+  marks text that changed without being re-measured yet.
   """
 
   defstruct id: nil,
@@ -35,7 +35,7 @@ defmodule YachTui.Transcript.Entry do
           started_at: integer() | nil,
           duration_ms: non_neg_integer() | nil,
           expanded?: boolean(),
-          height: pos_integer(),
+          height: non_neg_integer(),
           dirty?: boolean()
         }
 end

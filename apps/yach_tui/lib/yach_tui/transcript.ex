@@ -8,17 +8,30 @@ defmodule YachTui.Transcript do
   An entry is re-measured only when its text, `expanded?` or the width
   changes. `follow?` keeps the view pinned to the bottom until the user
   selects upward.
+
+  User, assistant, reasoning and tool entries each get their own background
+  and one padding row above and below; a user entry opens with a rule that
+  separates turns. With `reasoning?`
+  off, reasoning entries measure to height 0 and selection skips them.
   """
 
   alias ExRatatui.Style
+  alias ExRatatui.Widgets.Block
   alias ExRatatui.Widgets.Markdown
   alias ExRatatui.Widgets.Paragraph
   alias Sycophant.Message.Content.Text
+  alias Sycophant.Message.Content.Thinking
   alias Yach.Session.Compaction
   alias YachTui.Measure
   alias YachTui.Transcript.Entry
 
-  defstruct entries: [], selected: nil, scroll: 0, follow?: true, width: 0, viewport: 0
+  defstruct entries: [],
+            selected: nil,
+            scroll: 0,
+            follow?: true,
+            width: 0,
+            viewport: 0,
+            reasoning?: true
 
   @type t :: %__MODULE__{
           entries: [Entry.t()],
@@ -26,11 +39,24 @@ defmodule YachTui.Transcript do
           scroll: non_neg_integer(),
           follow?: boolean(),
           width: non_neg_integer(),
-          viewport: non_neg_integer()
+          viewport: non_neg_integer(),
+          reasoning?: boolean()
         }
 
   @result_lines 200
   @dim %Style{modifiers: [:dim]}
+
+  # Truecolor backgrounds tuned for dark terminal themes.
+  @user %Style{bg: {:rgb, 38, 46, 64}}
+  @assistant %Style{bg: {:rgb, 28, 30, 34}}
+  @reasoning %Style{fg: {:rgb, 160, 150, 175}, bg: {:rgb, 40, 32, 48}, modifiers: [:italic]}
+  @tool_bg {:rgb, 30, 38, 34}
+  @padded %Block{padding: {1, 1, 1, 1}}
+  @turn_rule %Block{
+    borders: [:top],
+    border_style: %Style{bg: :reset, modifiers: [:dim]},
+    padding: {1, 1, 1, 1}
+  }
 
   @doc """
   Builds the transcript from persisted history. Tool calls without a result
@@ -44,19 +70,40 @@ defmodule YachTui.Transcript do
           boolean()
         ) :: t()
   def from_history(rows, width, viewport, idle?) do
+    t = %__MODULE__{width: width, viewport: viewport}
+
     entries =
       rows
       |> Enum.reduce([], &history_entry/2)
       |> Enum.reverse()
       |> Enum.map(fn
         %Entry{kind: :tool, status: :pending} = e when idle? ->
-          measure(%{e | status: :interrupted}, width)
+          measure(%{e | status: :interrupted}, t)
 
         e ->
-          measure(e, width)
+          measure(e, t)
       end)
 
-    follow(%__MODULE__{entries: entries, width: width, viewport: viewport})
+    follow(%{t | entries: entries})
+  end
+
+  @doc "Shows or hides reasoning entries. A hidden selected entry clears the selection."
+  @spec set_reasoning(t(), boolean()) :: t()
+  def set_reasoning(t, on?) do
+    t = %{t | reasoning?: on?}
+
+    entries =
+      Enum.map(t.entries, fn
+        %Entry{kind: :reasoning} = e -> measure(e, t)
+        e -> e
+      end)
+
+    t = %{t | entries: entries}
+
+    case t.selected && Enum.at(entries, t.selected) do
+      %Entry{height: 0} -> follow(%{t | selected: nil, follow?: true})
+      _ -> scroll_into_view(t)
+    end
   end
 
   @doc """
@@ -75,7 +122,7 @@ defmodule YachTui.Transcript do
   def measure_dirty(t) do
     entries =
       Enum.map(t.entries, fn
-        %Entry{dirty?: true} = e -> measure(e, t.width)
+        %Entry{dirty?: true} = e -> measure(e, t)
         e -> e
       end)
 
@@ -130,20 +177,9 @@ defmodule YachTui.Transcript do
     end)
   end
 
-  @doc "Ends a turn: measures pending entries and drops collapsed reasoning."
+  @doc "Ends a turn: measures pending entries."
   @spec finalize_turn(t()) :: t()
-  def finalize_turn(t) do
-    selected_id = t.selected && Enum.at(t.entries, t.selected).id
-    entries = Enum.reject(t.entries, &match?(%Entry{kind: :reasoning, expanded?: false}, &1))
-
-    t =
-      case Enum.find_index(entries, &(&1.id == selected_id)) do
-        nil -> %{t | entries: entries, selected: nil, follow?: true}
-        index -> %{t | entries: entries, selected: index}
-      end
-
-    t |> measure_dirty() |> scroll_into_view()
-  end
+  def finalize_turn(t), do: t |> measure_dirty() |> scroll_into_view()
 
   @doc "Appends a system notice."
   @spec notice(t(), String.t()) :: t()
@@ -155,33 +191,37 @@ defmodule YachTui.Transcript do
 
   def toggle_selected(t) do
     entry = Enum.at(t.entries, t.selected)
-    entry = measure(%{entry | expanded?: not entry.expanded?}, t.width)
+    entry = measure(%{entry | expanded?: not entry.expanded?}, t)
     scroll_into_view(%{t | entries: List.replace_at(t.entries, t.selected, entry)})
   end
 
   @doc """
-  Moves the selection. Moving up stops following the bottom; moving down past
-  the last entry clears the selection and resumes following.
+  Moves the selection, skipping hidden entries. Moving up stops following the
+  bottom; moving down past the last entry clears the selection and resumes
+  following.
   """
   @spec select(t(), :up | :down | :page_up | :page_down) :: t()
   def select(%__MODULE__{entries: []} = t, _direction), do: t
 
-  def select(t, :up), do: move_to(t, (t.selected || length(t.entries)) - 1)
+  def select(t, :up), do: move_to(t, (t.selected || length(t.entries)) - 1, -1)
   def select(%__MODULE__{selected: nil} = t, down) when down in [:down, :page_down], do: t
-  def select(t, :down), do: move_to(t, t.selected + 1)
+  def select(t, :down), do: move_to(t, t.selected + 1, 1)
 
   def select(t, :page_up) do
     from = t.selected || length(t.entries)
-    move_to(t, from - page_steps(Enum.reverse(Enum.take(t.entries, from)), t.viewport))
+    move_to(t, from - page_steps(Enum.reverse(Enum.take(t.entries, from)), t.viewport), -1)
   end
 
   def select(t, :page_down),
-    do: move_to(t, t.selected + page_steps(Enum.drop(t.entries, t.selected + 1), t.viewport))
+    do: move_to(t, t.selected + page_steps(Enum.drop(t.entries, t.selected + 1), t.viewport), 1)
 
-  defp move_to(t, index) do
-    if index >= length(t.entries),
-      do: follow(%{t | selected: nil, follow?: true}),
-      else: scroll_into_view(%{t | selected: max(index, 0), follow?: false})
+  defp move_to(t, index, step) do
+    cond do
+      index >= length(t.entries) -> follow(%{t | selected: nil, follow?: true})
+      index < 0 -> move_to(t, 0, 1)
+      Enum.at(t.entries, index).height == 0 -> move_to(t, index + step, step)
+      true -> scroll_into_view(%{t | selected: index, follow?: false})
+    end
   end
 
   defp page_steps(entries, viewport) do
@@ -209,13 +249,15 @@ defmodule YachTui.Transcript do
   @spec resize(t(), non_neg_integer(), non_neg_integer()) :: t()
   def resize(t, width, viewport) do
     entries =
-      if width == t.width, do: t.entries, else: Enum.map(t.entries, &measure(&1, width))
+      if width == t.width,
+        do: t.entries,
+        else: Enum.map(t.entries, &measure(&1, %{t | width: width}))
 
     scroll_into_view(%{t | entries: entries, width: width, viewport: viewport})
   end
 
   @doc "Widgets with their heights, ready for a `WidgetList`."
-  @spec items(t()) :: [{ExRatatui.widget(), pos_integer()}]
+  @spec items(t()) :: [{ExRatatui.widget(), non_neg_integer()}]
   def items(t), do: Enum.map(t.entries, &{widget_for(&1, t.width), &1.height})
 
   @doc "Persisted user and assistant messages as `{label, row_id}`, oldest first."
@@ -229,7 +271,7 @@ defmodule YachTui.Transcript do
   defp update_tool(t, call_id, fun) do
     entries =
       Enum.map(t.entries, fn
-        %Entry{kind: :tool, tool_call: %{id: ^call_id}} = e -> measure(fun.(e), t.width)
+        %Entry{kind: :tool, tool_call: %{id: ^call_id}} = e -> measure(fun.(e), t)
         e -> e
       end)
 
@@ -242,7 +284,7 @@ defmodule YachTui.Transcript do
         follow(%{t | entries: Enum.drop(t.entries, -1)})
 
       {%Entry{kind: :assistant, row_id: nil} = open, text} ->
-        open = measure(%{open | text: text, row_id: id}, t.width)
+        open = measure(%{open | text: text, row_id: id}, t)
         follow(%{t | entries: Enum.drop(t.entries, -1) ++ [open]})
 
       {_last, ""} ->
@@ -279,24 +321,40 @@ defmodule YachTui.Transcript do
     end)
   end
 
+  defp reasoning_text(parts) when is_list(parts) do
+    for(
+      %Thinking{} = part <- parts,
+      text = part.text || part.summary,
+      text not in [nil, ""],
+      do: text
+    )
+    |> Enum.join("\n\n")
+  end
+
+  defp reasoning_text(_content), do: ""
+
   defp ensure_open(t, kind) do
     case List.last(t.entries) do
       %Entry{kind: ^kind, row_id: nil} -> t
-      _ -> %{t | entries: t.entries ++ [new(kind, "")]}
+      _ -> %{t | entries: t.entries ++ [measure(new(kind, ""), t)]}
     end
   end
 
-  defp append(t, entry), do: follow(%{t | entries: t.entries ++ [measure(entry, t.width)]})
+  defp append(t, entry), do: follow(%{t | entries: t.entries ++ [measure(entry, t)]})
 
   defp history_entry(%{message: %{role: :user}} = row, acc),
     do: [user_entry(row) | acc]
 
   defp history_entry(%{id: id, message: %{role: :assistant} = message}, acc) do
     acc =
-      case assistant_text(message.content) do
-        "" -> acc
-        text -> [new(:assistant, text, row_id: id) | acc]
-      end
+      Enum.reduce(
+        [reasoning: reasoning_text(message.content), assistant: assistant_text(message.content)],
+        acc,
+        fn
+          {_kind, ""}, acc -> acc
+          {kind, text}, acc -> [new(kind, text, row_id: id) | acc]
+        end
+      )
 
     Enum.reduce(message.tool_calls || [], acc, &[tool_entry(&1) | &2])
   end
@@ -322,10 +380,24 @@ defmodule YachTui.Transcript do
 
   defp tool_entry(call), do: new(:tool, "", id: call.id, tool_call: call, status: :pending)
 
-  defp measure(entry, width) when width > 0,
-    do: %{entry | height: Measure.height(widget_for(entry, width), width), dirty?: false}
+  defp measure(%Entry{kind: :reasoning} = entry, %__MODULE__{reasoning?: false}),
+    do: %{entry | height: 0, dirty?: false}
 
-  defp measure(entry, _width), do: %{entry | dirty?: false}
+  defp measure(entry, %__MODULE__{width: width}) when width > 0 do
+    # Measure trims trailing blank rows, so measure without the bottom padding and add it back.
+    height =
+      case widget_for(entry, width) do
+        %{block: %Block{padding: {l, r, t, 1}} = block} = widget ->
+          Measure.height(%{widget | block: %{block | padding: {l, r, t, 0}}}, width) + 1
+
+        widget ->
+          Measure.height(widget, width)
+      end
+
+    %{entry | height: height, dirty?: false}
+  end
+
+  defp measure(entry, _t), do: %{entry | dirty?: false}
 
   defp follow(%__MODULE__{follow?: false} = t), do: t
 
@@ -334,15 +406,20 @@ defmodule YachTui.Transcript do
   defp total_height(t), do: t.entries |> Enum.map(& &1.height) |> Enum.sum()
 
   defp widget_for(%Entry{kind: :user, text: text}, _width),
-    do: %Paragraph{text: "> " <> text, wrap: true}
+    do: %Paragraph{text: "> " <> text, style: @user, block: @turn_rule, wrap: true}
 
-  defp widget_for(%Entry{kind: :assistant, text: text}, _width), do: %Markdown{content: text}
+  defp widget_for(%Entry{kind: :assistant, text: text}, _width),
+    do: %Markdown{content: text, style: @assistant, block: @padded}
 
   defp widget_for(%Entry{kind: :reasoning, expanded?: false, text: text}, width),
-    do: %Paragraph{text: truncate("▸ thinking: " <> last_line(text), width), style: @dim}
+    do: %Paragraph{
+      text: truncate("▸ thinking: " <> last_line(text), width - 2),
+      style: @reasoning,
+      block: @padded
+    }
 
   defp widget_for(%Entry{kind: :reasoning, text: text}, _width),
-    do: %Paragraph{text: "▾ thinking\n" <> text, style: @dim, wrap: true}
+    do: %Paragraph{text: "▾ thinking\n" <> text, style: @reasoning, block: @padded, wrap: true}
 
   defp widget_for(%Entry{kind: :compaction, expanded?: false, result: label}, width),
     do: %Paragraph{text: truncate("▸ " <> label, width), style: @dim}
@@ -351,12 +428,16 @@ defmodule YachTui.Transcript do
     do: %Paragraph{text: "▾ context compacted\n" <> text, style: @dim, wrap: true}
 
   defp widget_for(%Entry{kind: :tool, expanded?: false} = e, width),
-    do: %Paragraph{text: truncate("▸ " <> tool_header(e), width)}
+    do: %Paragraph{
+      text: truncate("▸ " <> tool_header(e), width - 2),
+      style: tool_style(e),
+      block: @padded
+    }
 
   defp widget_for(%Entry{kind: :tool} = e, _width) do
     args = Enum.map(e.tool_call.arguments, fn {k, v} -> "#{k}: #{format_arg(v)}" end)
     body = Enum.join(["▾ " <> tool_header(e) | args] ++ result_lines(e.result), "\n")
-    %Paragraph{text: body, wrap: true}
+    %Paragraph{text: body, style: tool_style(e), block: @padded, wrap: true}
   end
 
   defp widget_for(%Entry{kind: :notice, text: text}, _width),
@@ -368,6 +449,11 @@ defmodule YachTui.Transcript do
   defp summary(%{"path" => path}) when is_binary(path), do: path
   defp summary(%{"command" => command}) when is_binary(command), do: first_line(command)
   defp summary(arguments), do: inspect(arguments)
+
+  defp tool_style(%Entry{status: :pending}), do: %Style{fg: :yellow, bg: @tool_bg}
+  defp tool_style(%Entry{status: :error}), do: %Style{fg: :light_red, bg: @tool_bg}
+  defp tool_style(%Entry{status: :interrupted}), do: %Style{bg: @tool_bg, modifiers: [:dim]}
+  defp tool_style(_entry), do: %Style{bg: @tool_bg}
 
   defp tool_status(%Entry{status: :pending}), do: "running…"
   defp tool_status(%Entry{status: :interrupted}), do: "interrupted"

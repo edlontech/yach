@@ -15,6 +15,10 @@ defmodule YachTui.CommandsTest do
     assert Commands.parse("/models") == {:command, :models}
   end
 
+  test "parses /thinking" do
+    assert Commands.parse("/thinking") == {:command, :thinking}
+  end
+
   test "parses /help" do
     assert Commands.parse("/help") == {:command, :help}
   end
@@ -32,7 +36,7 @@ defmodule YachTui.CommandsTest do
 
   test "lists client-local commands with descriptions for /help" do
     assert [{"/new", "start a fresh session"} | _] = Commands.list()
-    assert length(Commands.list()) == 7
+    assert length(Commands.list()) == 8
     assert {"/help", "list commands"} in Commands.list()
   end
 end
