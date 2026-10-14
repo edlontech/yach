@@ -8,12 +8,16 @@ defmodule Yach.Tools.WriteTest do
     ctx = %{session_id: "s", tool_call_id: "c", cwd: cwd}
     path = Path.join(cwd, "x/y/z.txt")
 
-    assert {:ok, "wrote 5 bytes to " <> ^path} =
+    assert {:ok, "created x/y/z.txt (1 lines, 5 bytes)"} =
              Write.call(%{"path" => "x/y/z.txt", "content" => "héll"}, ctx)
 
     assert File.read!(path) == "héll"
-    assert {:ok, _} = Write.call(%{"path" => path, "content" => "new"}, ctx)
-    assert File.read!(path) == "new"
+
+    assert {:ok, "overwrote " <> _} =
+             Write.call(%{"path" => path, "content" => "a\nb\n"}, ctx)
+
+    assert File.read!(path) == "a\nb\n"
+    assert {:ok, "unchanged " <> _} = Write.call(%{"path" => path, "content" => "a\nb\n"}, ctx)
   end
 
   @tag :tmp_dir

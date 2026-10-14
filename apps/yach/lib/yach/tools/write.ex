@@ -7,7 +7,7 @@ defmodule Yach.Tools.Write do
     %Sycophant.Tool{
       name: "write",
       description:
-        "Create or overwrite a file with the given content, creating parent directories",
+        "Create or overwrite a whole file, creating parent directories. For changes inside an existing file prefer edit",
       parameters: %{
         "type" => "object",
         "properties" => %{
@@ -24,15 +24,33 @@ defmodule Yach.Tools.Write do
   @impl true
   def call(%{"path" => path, "content" => content}, %{cwd: cwd})
       when is_binary(path) and is_binary(content) do
-    path = Path.expand(path, cwd)
+    full = Path.expand(path, cwd)
 
-    with :ok <- File.mkdir_p(Path.dirname(path)),
-         :ok <- File.write(path, content) do
-      {:ok, "wrote #{byte_size(content)} bytes to #{path}"}
-    else
-      {:error, reason} -> {:error, "#{reason}: #{path}"}
+    case File.read(full) do
+      {:ok, ^content} ->
+        {:ok, "unchanged #{path}"}
+
+      {:ok, _} ->
+        write(full, content, "overwrote #{path}")
+
+      {:error, _} ->
+        write(full, content, "created #{path}")
     end
   end
 
   def call(_, _), do: {:error, "missing path or content"}
+
+  defp write(full, content, verb) do
+    with :ok <- File.mkdir_p(Path.dirname(full)),
+         :ok <- File.write(full, content) do
+      lines = content |> :binary.matches("\n") |> length()
+
+      lines =
+        if content != "" and not String.ends_with?(content, "\n"), do: lines + 1, else: lines
+
+      {:ok, "#{verb} (#{lines} lines, #{byte_size(content)} bytes)"}
+    else
+      {:error, reason} -> {:error, "#{reason}: #{full}"}
+    end
+  end
 end

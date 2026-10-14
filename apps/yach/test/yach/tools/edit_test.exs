@@ -11,42 +11,65 @@ defmodule Yach.Tools.EditTest do
 
   @moduletag :tmp_dir
 
-  test "replaces a unique match and reports its line", %{path: path, ctx: ctx} do
-    args = %{"path" => "a.txt", "old_text" => "abc", "new_text" => "xyz"}
-    assert {:ok, "replaced 1 occurrence at line 3"} = Edit.call(args, ctx)
-    assert File.read!(path) == "one\ntwo\nthree xyz\nfour\n"
-  end
-
-  test "rejects missing, repeated and empty old_text without touching the file", %{
+  test "applies several edits against the original file and reports their lines", %{
     path: path,
     ctx: ctx
   } do
-    edit = &Edit.call(%{"path" => "a.txt", "old_text" => &1, "new_text" => "z"}, ctx)
-    assert {:error, "old_text not found"} = edit.("nope")
-    assert {:error, "old_text matches 2 times, must match exactly once"} = edit.("t")
-    assert {:error, "old_text is empty"} = edit.("")
+    edits = [
+      %{"old_text" => "abc", "new_text" => "xyz"},
+      %{"old_text" => "one", "new_text" => "1 one"},
+      %{"old_text" => "four\n", "new_text" => ""}
+    ]
+
+    assert {:ok, "edited a.txt: 3 replacements (lines 1, 3, 4)"} =
+             Edit.call(%{"path" => "a.txt", "edits" => edits}, ctx)
+
+    assert File.read!(path) == "1 one\ntwo\nthree xyz\n"
+  end
+
+  test "accepts a single top-level old_text/new_text pair", %{path: path, ctx: ctx} do
+    args = %{"path" => "a.txt", "old_text" => "abc", "new_text" => "xyz"}
+    assert {:ok, "edited a.txt: 1 replacements (lines 3)"} = Edit.call(args, ctx)
+    assert File.read!(path) == "one\ntwo\nthree xyz\nfour\n"
+  end
+
+  test "rejects missing, repeated, empty and overlapping edits without touching the file", %{
+    path: path,
+    ctx: ctx
+  } do
+    edit = &Edit.call(%{"path" => "a.txt", "edits" => &1}, ctx)
+    one = &[%{"old_text" => &1, "new_text" => "z"}]
+    assert {:error, "edit 1: old_text not found"} = edit.(one.("nope"))
+
+    assert {:error, "edit 1: old_text matches 2 times, must match exactly once"} =
+             edit.(one.("t"))
+
+    assert {:error, "edit 1: old_text is empty"} = edit.(one.(""))
+    assert {:error, "edit 2: old_text not found"} = edit.(one.("abc") ++ one.("nope"))
+    assert {:error, "edits overlap" <> _} = edit.(one.("three abc") ++ one.("abc\nfour"))
+    assert {:error, "edit 1: needs old_text" <> _} = edit.([%{"old_text" => "abc"}])
     assert File.read!(path) == "one\ntwo\nthree abc\nfour\n"
   end
 
   test "matches literally", %{ctx: ctx} do
     edit = &Edit.call(%{"path" => "a.txt", "old_text" => &1, "new_text" => "z"}, ctx)
-    assert {:error, "old_text not found"} = edit.("a.c")
-    assert {:error, "old_text not found"} = edit.("three  abc")
+    assert {:error, "edit 1: old_text not found"} = edit.("a.c")
+    assert {:error, "edit 1: old_text not found"} = edit.("three  abc")
   end
 
   test "reports file and argument errors", %{ctx: ctx} do
     assert {:error, "no such file: " <> _} =
              Edit.call(%{"path" => "missing.txt", "old_text" => "a", "new_text" => "b"}, ctx)
 
-    assert {:error, "missing path, old_text or new_text"} =
-             Edit.call(%{"path" => "a.txt"}, ctx)
+    assert {:error, "missing path or edits"} = Edit.call(%{"path" => "a.txt"}, ctx)
+    assert {:error, "missing path or edits"} = Edit.call(%{"path" => "a.txt", "edits" => []}, ctx)
   end
 
   test "exposes a manual tool with string-keyed schema" do
     spec = Edit.spec()
     assert spec.name == "edit"
     assert spec.function == nil
-    assert spec.parameters["required"] == ["path", "old_text", "new_text"]
+    assert spec.parameters["required"] == ["path", "edits"]
   end
 
   test "is registered at startup" do

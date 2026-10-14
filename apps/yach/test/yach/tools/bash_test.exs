@@ -12,6 +12,14 @@ defmodule Yach.Tools.BashTest do
     assert String.trim(output) == cwd
   end
 
+  @tag :tmp_dir
+  test "keeps only the tail of long output", %{tmp_dir: cwd} do
+    ctx = %{session_id: "s", tool_call_id: "c", cwd: cwd}
+    assert {:ok, out} = Bash.call(%{"command" => "seq 1 2500"}, ctx)
+    assert String.starts_with?(out, "[output truncated: showing last 2000 of 2500 lines]\n501\n")
+    assert String.ends_with?(out, "2500\n")
+  end
+
   test "exposes a manual tool with string-keyed schema" do
     spec = Bash.spec()
     assert spec.function == nil

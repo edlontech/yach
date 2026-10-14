@@ -1,9 +1,13 @@
 defmodule Yach.Tools.Edit do
   @moduledoc """
-  Replaces one exact occurrence of text in a file relative to the session working directory.
+  Applies one or more exact text replacements to a file relative to the
+  session working directory.
 
-  `old_text` is matched literally and must occur exactly once; there is no
-  fuzzy or whitespace-normalized matching.
+  Every `old_text` is matched literally against the original file and must
+  occur exactly once; edits must not overlap. All edits are validated before
+  anything is written, so a bad edit leaves the file untouched. A single
+  `old_text`/`new_text` pair at the top level is accepted as a one-element
+  `edits` list.
   """
   @behaviour Yach.Tool
 
@@ -12,15 +16,27 @@ defmodule Yach.Tools.Edit do
     %Sycophant.Tool{
       name: "edit",
       description:
-        "Replace old_text with new_text in a file. old_text must match exactly once, character for character",
+        "Replace text in a file. Each old_text must match exactly once, character for character, " <>
+          "and is matched against the original file; keep it as short as uniquely possible. " <>
+          "Batch all changes to one file into a single call",
       parameters: %{
         "type" => "object",
         "properties" => %{
           "path" => %{"type" => "string"},
-          "old_text" => %{"type" => "string"},
-          "new_text" => %{"type" => "string"}
+          "edits" => %{
+            "type" => "array",
+            "minItems" => 1,
+            "items" => %{
+              "type" => "object",
+              "properties" => %{
+                "old_text" => %{"type" => "string"},
+                "new_text" => %{"type" => "string"}
+              },
+              "required" => ["old_text", "new_text"]
+            }
+          }
         },
-        "required" => ["path", "old_text", "new_text"]
+        "required" => ["path", "edits"]
       },
       function: nil,
       strict: false
@@ -28,29 +44,75 @@ defmodule Yach.Tools.Edit do
   end
 
   @impl true
-  def call(%{"path" => path, "old_text" => old, "new_text" => new}, %{cwd: cwd})
-      when is_binary(path) and is_binary(old) and is_binary(new) do
-    path = Path.expand(path, cwd)
+  def call(%{"path" => path, "edits" => edits}, %{cwd: cwd})
+      when is_binary(path) and is_list(edits) and edits != [] do
+    full = Path.expand(path, cwd)
 
-    with {:ok, content} <- read(path),
-         {:ok, {start, _}} <- find_once(content, old),
-         :ok <- write(path, String.replace(content, old, new)) do
-      line = content |> binary_part(0, start) |> :binary.matches("\n") |> length()
-      {:ok, "replaced 1 occurrence at line #{line + 1}"}
+    with {:ok, content} <- read(full),
+         {:ok, matches} <- locate(content, edits),
+         :ok <- write(full, apply_edits(content, matches)) do
+      lines = matches |> Enum.map(&line_of(content, elem(&1, 0))) |> Enum.join(", ")
+      {:ok, "edited #{path}: #{length(matches)} replacements (lines #{lines})"}
     end
   end
 
-  def call(_, _), do: {:error, "missing path, old_text or new_text"}
+  def call(%{"old_text" => old, "new_text" => new} = args, ctx) do
+    args
+    |> Map.drop(["old_text", "new_text"])
+    |> Map.put("edits", [%{"old_text" => old, "new_text" => new}])
+    |> call(ctx)
+  end
 
-  defp find_once(_content, ""), do: {:error, "old_text is empty"}
+  def call(_, _), do: {:error, "missing path or edits"}
 
-  defp find_once(content, old) do
+  defp locate(content, edits) do
+    edits
+    |> Enum.with_index(1)
+    |> Enum.reduce_while({:ok, []}, fn {edit, i}, {:ok, acc} ->
+      case find_once(content, edit) do
+        {:ok, {start, len, new}} -> {:cont, {:ok, [{start, len, new} | acc]}}
+        {:error, message} -> {:halt, {:error, "edit #{i}: #{message}"}}
+      end
+    end)
+    |> case do
+      {:ok, matches} -> check_overlap(Enum.sort(matches))
+      error -> error
+    end
+  end
+
+  defp find_once(_content, %{"old_text" => ""}), do: {:error, "old_text is empty"}
+
+  defp find_once(content, %{"old_text" => old, "new_text" => new})
+       when is_binary(old) and is_binary(new) do
     case :binary.matches(content, old) do
-      [match] -> {:ok, match}
+      [{start, len}] -> {:ok, {start, len, new}}
       [] -> {:error, "old_text not found"}
       matches -> {:error, "old_text matches #{length(matches)} times, must match exactly once"}
     end
   end
+
+  defp find_once(_content, _edit), do: {:error, "needs old_text and new_text strings"}
+
+  defp check_overlap([{s1, l1, _}, {s2, _, _} | _]) when s1 + l1 > s2,
+    do: {:error, "edits overlap, each old_text must cover distinct text"}
+
+  defp check_overlap([_ | rest] = all) when rest != [] do
+    with {:ok, _} <- check_overlap(rest), do: {:ok, all}
+  end
+
+  defp check_overlap(all), do: {:ok, all}
+
+  defp apply_edits(content, matches) do
+    {io, pos} =
+      Enum.reduce(matches, {[], 0}, fn {start, len, new}, {io, pos} ->
+        {[io, binary_part(content, pos, start - pos), new], start + len}
+      end)
+
+    IO.iodata_to_binary([io, binary_part(content, pos, byte_size(content) - pos)])
+  end
+
+  defp line_of(content, start),
+    do: (content |> binary_part(0, start) |> :binary.matches("\n") |> length()) + 1
 
   defp read(path) do
     case File.read(path) do
