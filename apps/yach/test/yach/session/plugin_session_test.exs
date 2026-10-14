@@ -59,6 +59,21 @@ defmodule Yach.Session.PluginSessionTest do
                    2_000
   end
 
+  test "restarting a plugin clears its widget", %{cwd: cwd} do
+    id = start_session(cwd)
+    assert await(fn -> ready?(cwd) end, true) == true
+    assert :ok = Session.command(id, "fixture_cmd", "widget")
+    assert_receive %Yach.Event{type: :ui_widget, data: %{lines: ["fixture widget"]}}, 2_000
+
+    assert :ok = Plugins.restart(cwd, "yach_fixture")
+
+    assert_receive %Yach.Event{
+                     type: :ui_widget,
+                     data: %{source: "yach_fixture", key: "fixture", lines: nil}
+                   },
+                   2_000
+  end
+
   test "a project declaration hides the global one's tools and commands", %{cwd: cwd} do
     global = Path.join([home(), ".yach", "plugins.exs"])
     original = File.read!(global)

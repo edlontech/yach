@@ -161,6 +161,16 @@ defmodule Yach.PluginsTest do
     assert await_status(ctx.cwd, :ready) == :ready
   end
 
+  test "restarting a plugin tells sessions its node is gone", ctx do
+    declare(ctx.cwd)
+    install_row(ctx.scope)
+    :ok = Plugins.reload(ctx.cwd)
+    assert await_status(ctx.cwd, :ready) == :ready
+
+    assert :ok = Plugins.restart(ctx.cwd, "yach_fixture")
+    assert_receive {:plugins, :node_down, "yach_fixture"}, 2_000
+  end
+
   test "declarations keep file order and only installed ones restart", ctx do
     declare(
       ctx.cwd,

@@ -14,8 +14,8 @@ defmodule Yach.Plugins do
   builds run in the caller of `install/2` and `update/3`. Owners are stopped
   from a task so a slow bootstrap never blocks the catalog, and every message
   from an owner carries its pid so a stale message cannot touch a newer owner.
-  Status changes are published on `topic/1` as `{:plugins, :changed}` and lost
-  nodes as `{:plugins, :node_down, plugin_id}`.
+  Status changes are published on `topic/1` as `{:plugins, :changed}` and
+  stopped or lost nodes as `{:plugins, :node_down, plugin_id}`.
   """
   use GenServer
 
@@ -450,11 +450,18 @@ defmodule Yach.Plugins do
 
   # NOTE: the owner may sit in a 30 s bootstrap; stopping it from a task keeps
   # the catalog responsive. The owner's later DOWN no longer matches any
-  # tracked owner pid and is ignored.
+  # tracked owner pid and is ignored, so sessions learn the node is gone from
+  # the node_down published here.
   defp stop_owner(%{owner: owner} = instance) when is_pid(owner) do
     Task.Supervisor.start_child(Yach.Plugin.Tasks, fn ->
       DynamicSupervisor.terminate_child(Yach.Plugin.Nodes, owner)
     end)
+
+    Phoenix.PubSub.broadcast(
+      Yach.PubSub,
+      "plugins:" <> elem(instance.key, 0),
+      {:plugins, :node_down, instance.declaration.id}
+    )
 
     %{instance | owner: nil, node: nil, hooks: [], status: :unavailable}
   end
