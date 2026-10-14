@@ -38,7 +38,7 @@ defmodule Yach.Session do
   Returns as soon as the command is accepted; it runs in its own supervised
   process under the session's command timeout, in any session state. Its
   outcome arrives as a `:command_finished` event, and anything it shows the
-  user arrives as `:ui_notify` or `:ui_status` events.
+  user arrives as `:ui_notify`, `:ui_widget` or `:ui_segment` events.
   """
   @spec command(String.t(), String.t(), String.t()) ::
           :ok | {:error, UnknownCommand.t() | SessionNotFound.t()}
@@ -105,6 +105,11 @@ defmodule Yach.Session do
           %{id: String.t(), root_session_id: String.t(), model: String.t(), cwd: Path.t()}
           | {:error, SessionNotFound.t()}
   def info(id), do: call(id, :info)
+
+  @doc "The status-line segments set through `Yach.UI.segment/4`, by source and key."
+  @spec segments(String.t()) ::
+          %{{String.t(), String.t()} => Yach.UI.segment()} | {:error, SessionNotFound.t()}
+  def segments(id), do: call(id, :segments)
 
   defp call(id, request) do
     case Registry.whereis({:server, id}) do

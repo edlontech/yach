@@ -33,7 +33,7 @@ defmodule Yach.Session.CommandTest do
 
     register("speak", fn _args, ctx ->
       Yach.UI.notify(ctx, "hi")
-      Yach.UI.status(ctx, "busy")
+      Yach.UI.segment(ctx, "s", "busy")
       :ok
     end)
 
@@ -114,14 +114,14 @@ defmodule Yach.Session.CommandTest do
 
     assert [
              {:ui_notify, %{text: "hi"}},
-             {:ui_status, %{text: "busy"}},
+             {:ui_segment, %{source: "core", key: "s", segment: %{text: "busy"}}},
              {:command_finished, %{name: "speak", result: :ok}}
            ] = events_until(:command_finished)
   end
 
   test "Yach.UI is fire-and-forget when the session is gone" do
     assert :ok = Yach.UI.notify(%{session_id: "missing"}, "x")
-    assert :ok = Yach.UI.status(%{session_id: "missing"}, nil)
+    assert :ok = Yach.UI.segment(%{session_id: "missing"}, "k", nil)
   end
 
   test "commands during a streaming turn leave the turn untouched" do
@@ -196,7 +196,7 @@ defmodule Yach.Session.CommandTest do
       %Yach.Event{type: ^type, data: data} ->
         [{type, data}]
 
-      %Yach.Event{type: other, data: data} when other in [:ui_notify, :ui_status] ->
+      %Yach.Event{type: other, data: data} when other in [:ui_notify, :ui_segment] ->
         [{other, data} | events_until(type)]
 
       %Yach.Event{} ->

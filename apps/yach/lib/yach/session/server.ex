@@ -32,12 +32,15 @@ defmodule Yach.Session.Server do
       clients: [],
       requests: %{},
       widgets: %{},
+      segments: %{},
       prepared: %{},
       queue: :queue.new()
     ]
   end
 
   @queue_limit 8
+  @segment_colors Yach.UI.colors()
+  @segment_max 40
 
   def start_link(opts) do
     session = Keyword.fetch!(opts, :session)
@@ -470,6 +473,10 @@ defmodule Yach.Session.Server do
     {:keep_state, data, [{:reply, from, data.history}]}
   end
 
+  defp handle_common(_state, {:call, from}, :segments, data) do
+    {:keep_state, data, [{:reply, from, data.segments}]}
+  end
+
   defp handle_common(_state, {:call, from}, {:dequeue, id}, data) do
     queue = :queue.delete_with(fn {queued_id, _} -> queued_id == id end, data.queue)
 
@@ -554,9 +561,21 @@ defmodule Yach.Session.Server do
     {:keep_state, data, [{:reply, from, :ok}]}
   end
 
-  defp handle_common(_state, {:call, from}, {:ui, :status, text}, data) do
-    broadcast(data, :ui_status, %{text: text})
-    {:keep_state, data, [{:reply, from, :ok}]}
+  defp handle_common(_state, {:call, from}, {:ui, :segment, source, key, segment}, data)
+       when is_binary(key) do
+    case sanitize_segment(segment) do
+      :invalid ->
+        {:keep_state, data, [{:reply, from, {:error, :unsupported}}]}
+
+      segment ->
+        segments =
+          if segment,
+            do: Map.put(data.segments, {source, key}, segment),
+            else: Map.delete(data.segments, {source, key})
+
+        broadcast(data, :ui_segment, %{source: source, key: key, segment: segment})
+        {:keep_state, %{data | segments: segments}, [{:reply, from, :ok}]}
+    end
   end
 
   defp handle_common(_state, {:call, from}, {:ui, :widget, source, key, lines}, data)
@@ -653,6 +672,16 @@ defmodule Yach.Session.Server do
         {{^source, key}, _lines}, acc ->
           broadcast(acc, :ui_widget, %{source: source, key: key, lines: nil})
           %{acc | widgets: Map.delete(acc.widgets, {source, key})}
+
+        _other, acc ->
+          acc
+      end)
+
+    data =
+      Enum.reduce(data.segments, data, fn
+        {{^source, key}, _segment}, acc ->
+          broadcast(acc, :ui_segment, %{source: source, key: key, segment: nil})
+          %{acc | segments: Map.delete(acc.segments, {source, key})}
 
         _other, acc ->
           acc
@@ -959,6 +988,32 @@ defmodule Yach.Session.Server do
   end
 
   defp status(data, status), do: tap(data, &broadcast(&1, :status_changed, %{status: status}))
+
+  # Plugins can call the server directly, so the shape is checked here too;
+  # control characters (ESC included) become spaces so text cannot drive the
+  # terminal, and empty text removes the segment.
+  defp sanitize_segment(nil), do: nil
+
+  defp sanitize_segment(%{text: text, color: color, align: align, priority: priority})
+       when is_binary(text) and (is_nil(color) or color in @segment_colors) and
+              align in [:left, :right] and is_integer(priority) do
+    if String.valid?(text) do
+      case text |> String.replace(~r/[[:cntrl:]]/u, " ") |> String.trim() do
+        "" -> nil
+        text -> %{text: cap(text), color: color, align: align, priority: priority}
+      end
+    else
+      :invalid
+    end
+  end
+
+  defp sanitize_segment(_segment), do: :invalid
+
+  defp cap(text) do
+    if String.length(text) > @segment_max,
+      do: String.slice(text, 0, @segment_max - 1) <> "\u2026",
+      else: text
+  end
 
   defp broadcast(data, type, payload) do
     PubSub.broadcast(data.session.id, %Event{

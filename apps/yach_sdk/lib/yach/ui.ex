@@ -12,9 +12,17 @@ defmodule Yach.UI do
   `confirm/3` and `input/3` wait for the oldest attached client to answer. A
   declined prompt is `{:ok, false}`; cancellation, timeout, no client and
   client loss are errors, never approval or input.
+
+  `segment/4` sets a keyed piece of the client's status line, owned by the
+  calling source so plugins never overwrite each other. When the line is too
+  narrow, the lowest priority segments are dropped first; the core ones are
+  the model (100), `thinking hidden` (60) and the session id (50), while the
+  activity indicator and the notice are never dropped.
   """
 
   @default_confirm_timeout 120_000
+  @colors ~w(black red green yellow blue magenta cyan gray dark_gray light_red light_green
+             light_yellow light_blue light_magenta light_cyan white)a
 
   @type context :: %{
           optional(:server) => pid(),
@@ -53,9 +61,51 @@ defmodule Yach.UI do
   @spec notify(context(), String.t()) :: :ok
   def notify(context, text), do: call(context, {:ui, :notify, text})
 
-  @doc "Sets the client's status line to `text`, or clears it with `nil`."
-  @spec status(context(), String.t() | nil) :: :ok
-  def status(context, text), do: call(context, {:ui, :status, text})
+  @type segment :: %{
+          text: String.t(),
+          color: atom() | nil,
+          align: :left | :right,
+          priority: integer()
+        }
+
+  @doc "The named colors a segment may use."
+  @spec colors() :: [atom()]
+  def colors, do: @colors
+
+  @doc """
+  Sets the status-line segment `key` for this source to `text`, or removes it
+  with `nil`. Options: `color:` (one of `colors/0`, default none), `align:`
+  (`:left`, the default, or `:right`) and `priority:` (integer, default 0).
+  The host trims the text and caps it at 40 characters.
+  """
+  @spec segment(context(), String.t(), String.t() | nil, keyword()) :: :ok
+  def segment(context, key, text, opts \\ [])
+
+  def segment(context, key, nil, _opts) when is_binary(key),
+    do: call(context, {:ui, :segment, source(context), key, nil})
+
+  def segment(context, key, text, opts) when is_binary(key) and is_binary(text) do
+    opts = Keyword.validate!(opts, color: nil, align: :left, priority: 0)
+    color = opts[:color]
+    align = opts[:align]
+    priority = opts[:priority]
+
+    unless is_nil(color) or color in @colors,
+      do: raise(ArgumentError, "unknown segment color #{inspect(color)}")
+
+    unless align in [:left, :right],
+      do: raise(ArgumentError, "segment align must be :left or :right")
+
+    unless is_integer(priority), do: raise(ArgumentError, "segment priority must be an integer")
+
+    segment = %{text: text, color: color, align: align, priority: priority}
+    call(context, {:ui, :segment, source(context), key, segment})
+  end
+
+  def segment(_context, key, text, _opts) do
+    raise ArgumentError,
+          "segment key must be a string and text a string or nil, got #{inspect(key)} and #{inspect(text)}"
+  end
 
   @doc "Shows `lines` under `key` above the status line, or removes it with `nil`."
   @spec widget(context(), String.t(), [String.t()] | nil) :: :ok

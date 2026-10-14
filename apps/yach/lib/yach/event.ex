@@ -28,8 +28,8 @@ defmodule Yach.Event do
 
   `:command_finished` has `%{name: String.t(), result: :ok | {:error, Exception.t()}}`
   once a command started by `Yach.Session.command/3` ends, times out or crashes.
-  `:ui_notify` has `%{text: String.t()}` and `:ui_status` has
-  `%{text: String.t() | nil}`; both come from `Yach.UI` calls made by a command.
+  `:ui_notify` has `%{text: String.t()}` and comes from a `Yach.UI.notify/2`
+  call made by a tool, command, hook or listener.
 
   `:ui_request` has `%{request_id: reference(), client_id: String.t(), kind: :confirm |
   :input, prompt: String.t(), source: String.t()}` and is addressed to one attached
@@ -37,7 +37,9 @@ defmodule Yach.Event do
   confirm, `{:ok, String.t()}` for an input); `:ui_request_closed` has
   `%{request_id: reference()}` once a request is answered, timed out or
   cancelled. `:ui_widget` has `%{source: String.t(), key: String.t(),
-  lines: [String.t()] | nil}`; `nil` removes the widget.
+  lines: [String.t()] | nil}`; `nil` removes the widget. `:ui_segment` has
+  `%{source: String.t(), key: String.t(), segment: Yach.UI.segment() | nil}`;
+  `nil` removes the status-line segment.
 
   `:skill_loaded` has `%{name: String.t(), path: Path.t(), source: :model | :user}`
   and is broadcast when the model finishes reading a listed `SKILL.md`, or when
@@ -69,10 +71,10 @@ defmodule Yach.Event do
           | :model_changed
           | :command_finished
           | :ui_notify
-          | :ui_status
           | :ui_request
           | :ui_request_closed
           | :ui_widget
+          | :ui_segment
           | :skill_loaded
           | :compaction_started
           | :compaction_finished

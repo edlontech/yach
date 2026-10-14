@@ -137,6 +137,63 @@ defmodule Yach.Session.UITest do
     assert_receive %Yach.Event{type: :ui_widget, data: %{source: "core", key: "w", lines: nil}}
   end
 
+  test "segments are set, replaced and removed per source and key", %{id: id} do
+    register("segment", fn args, ctx ->
+      text = if args == "nil", do: nil, else: args
+      Yach.UI.segment(ctx, "k", text, color: :green, align: :right, priority: 2)
+    end)
+
+    :ok = command(id, "segment", "first")
+
+    assert_receive %Yach.Event{
+      type: :ui_segment,
+      data: %{
+        source: "core",
+        key: "k",
+        segment: %{text: "first", color: :green, align: :right, priority: 2}
+      }
+    }
+
+    :ok = command(id, "segment", "second")
+    assert_receive %Yach.Event{type: :ui_segment, data: %{segment: %{text: "second"}}}
+    assert %{{"core", "k"} => %{text: "second"}} = Session.segments(id)
+
+    :ok = command(id, "segment", "nil")
+    assert_receive %Yach.Event{type: :ui_segment, data: %{key: "k", segment: nil}}
+    assert Session.segments(id) == %{}
+  end
+
+  test "segment text is sanitized and malformed segments are refused", %{id: id} do
+    server = Yach.Session.Registry.whereis({:server, id})
+    set = &GenStateMachine.call(server, {:ui, :segment, "p", &1, segment(&2)})
+
+    assert :ok = set.("esc", "\e[31mred\nline")
+
+    assert_receive %Yach.Event{
+      type: :ui_segment,
+      data: %{key: "esc", segment: %{text: "[31mred line"}}
+    }
+
+    assert :ok = set.("long", String.duplicate("a", 60))
+    long = String.duplicate("a", 39) <> "\u2026"
+    assert_receive %Yach.Event{type: :ui_segment, data: %{key: "long", segment: %{text: ^long}}}
+
+    assert :ok = set.("esc", "   ")
+    assert_receive %Yach.Event{type: :ui_segment, data: %{key: "esc", segment: nil}}
+    assert Map.keys(Session.segments(id)) == [{"p", "long"}]
+
+    for bad <- [%{text: 1}, %{segment("t") | color: :pink}, %{segment("t") | text: <<255>>}] do
+      assert GenStateMachine.call(server, {:ui, :segment, "p", "k", bad}) ==
+               {:error, :unsupported}
+    end
+
+    GenStateMachine.cast(server, {:clear_source, "p"})
+    assert_receive %Yach.Event{type: :ui_segment, data: %{source: "p", key: "long", segment: nil}}
+    assert Session.segments(id) == %{}
+  end
+
+  defp segment(text), do: %{text: text, color: nil, align: :left, priority: 0}
+
   test "Yach.SDK.Session.info/1 answers through the context server", %{id: id} do
     owner = self()
 
