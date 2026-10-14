@@ -117,7 +117,8 @@ defmodule Yach.Session.Compaction do
   @spec due?([Message.t()], String.t()) :: boolean()
   def due?(rows, model) do
     with size when is_integer(size) <- context_size(rows, model),
-         {:ok, %{limits: %{context: window}}} when is_integer(window) <- LLMDB.model(model) do
+         {:ok, %{limits: %{context: window}}} when is_integer(window) <-
+           LLMDB.model(Yach.Models.catalog_spec(model)) do
       size >= Keyword.get(Application.get_env(:yach, :compaction, []), :threshold, 0.8) * window
     else
       _ -> false

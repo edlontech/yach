@@ -1,19 +1,57 @@
 defmodule Yach.Models do
   @moduledoc """
   Chat models usable from this machine: tool-capable LLMDB models whose
-  provider has credentials (app config or environment variables).
+  provider has credentials (app config or environment variables), followed by
+  eligible ChatGPT plan models in account order.
   """
 
-  @doc "Lists `%{spec: \"provider:id\", name: display_name}` in LLMDB provider and model order."
+  alias Yach.Auth.ChatGPT
+
+  require Logger
+
+  @doc "Lists API-key models in LLMDB order, then eligible `chatgpt:` account models."
   @spec available() :: [%{spec: String.t(), name: String.t()}]
   def available do
-    for provider <- LLMDB.providers(),
-        configured?(provider.id),
-        {_provider, id} <-
-          LLMDB.candidates(require: [chat: true, tools: true], scope: provider.id),
-        {:ok, model} <- [LLMDB.model(provider.id, id)] do
-      %{spec: "#{provider.id}:#{id}", name: model.name || id}
+    api_models =
+      for provider <- LLMDB.providers(),
+          configured?(provider.id),
+          {_provider, id} <-
+            LLMDB.candidates(require: [chat: true, tools: true], scope: provider.id),
+          {:ok, model} <- [LLMDB.model(provider.id, id)] do
+        %{spec: "#{provider.id}:#{id}", name: model.name || id}
+      end
+
+    api_models ++ chat_gpt_models()
+  end
+
+  @doc "Maps ChatGPT plan specs to their OpenAI LLMDB catalog specs."
+  @spec catalog_spec(String.t()) :: String.t()
+  def catalog_spec("chatgpt:" <> slug), do: "openai:" <> slug
+  def catalog_spec(spec), do: spec
+
+  defp chat_gpt_models do
+    case ChatGPT.status() do
+      {:signed_in, %{plan_usage?: true}} ->
+        eligible_chat_gpt_models()
+
+      _ ->
+        []
     end
+  end
+
+  defp eligible_chat_gpt_models do
+    eligible =
+      LLMDB.candidates(require: [chat: true, tools: true], scope: :openai)
+      |> MapSet.new(fn {_provider, slug} -> slug end)
+
+    Enum.flat_map(ChatGPT.models(), fn %{slug: slug, display_name: name} ->
+      if MapSet.member?(eligible, slug) do
+        [%{spec: "chatgpt:" <> slug, name: name <> " (ChatGPT plan)"}]
+      else
+        Logger.debug("Skipping ChatGPT model absent from tool-capable LLMDB chat models: #{slug}")
+        []
+      end
+    end)
   end
 
   defp configured?(provider),
