@@ -23,6 +23,7 @@ defmodule YachTui.Model do
   alias YachTui.Completion
   alias YachTui.Picker
   alias YachTui.Transcript
+  alias YachTui.Usage
 
   defstruct session_id: nil,
             model_name: nil,
@@ -32,6 +33,7 @@ defmodule YachTui.Model do
             elapsed: 0,
             timer: nil,
             transcript: %Transcript{},
+            usage: %Usage{},
             queue: [],
             queue_selected: 0,
             textarea: nil,
@@ -92,6 +94,7 @@ defmodule YachTui.Model do
           elapsed: non_neg_integer(),
           timer: term(),
           transcript: Transcript.t(),
+          usage: Usage.t(),
           queue: [%{prompt_id: String.t(), text: String.t()}],
           queue_selected: non_neg_integer(),
           textarea: reference(),
@@ -137,8 +140,10 @@ defmodule YachTui.Model do
   defp event(m, :turn_started, _data),
     do: {%{m | turn_started_at: now(), elapsed: 0}, start_timer(m)}
 
-  defp event(m, :message, %{message: row}),
-    do: {transcript(m, &Transcript.replace_open(&1, row)), []}
+  defp event(m, :message, %{message: row}) do
+    m = transcript(m, &Transcript.replace_open(&1, row))
+    {%{m | usage: Usage.add(m.usage, row, m.model_name)}, []}
+  end
 
   defp event(%__MODULE__{status: :idle} = m, delta, _data)
        when delta in [:text_delta, :reasoning_delta],
@@ -201,7 +206,7 @@ defmodule YachTui.Model do
   defp event(m, :session_started, _data),
     do: {%{m | notice: "session recovered"}, [:attach]}
 
-  defp event(m, :model_changed, %{model: model}), do: {%{m | model_name: model}, []}
+  defp event(m, :model_changed, %{model: model}), do: {set_model(m, model), []}
 
   defp event(m, :ui_notify, %{text: text}),
     do: {transcript(m, &Transcript.notice(&1, text)), []}
@@ -247,6 +252,7 @@ defmodule YachTui.Model do
         cwd: info.cwd,
         status: status,
         queue: queue,
+        usage: Usage.from_history(history, info.model),
         transcript:
           history
           |> Transcript.from_history(m.width, m.transcript.viewport, status == :idle)
@@ -297,7 +303,7 @@ defmodule YachTui.Model do
     do: {open_picker(m, kind, items), []}
 
   defp result(m, {:set_model, model}, :ok),
-    do: {notice(%{m | model_name: model}, "model set to #{model}"), []}
+    do: {notice(set_model(m, model), "model set to #{model}"), []}
 
   defp result(m, {:set_model, _model}, {:error, error}), do: {notice(m, message(error)), []}
 
@@ -675,6 +681,9 @@ defmodule YachTui.Model do
   defp stop_timer(_m), do: [{:timer, :stop}]
 
   defp notice(m, text), do: %{m | notice: text}
+
+  defp set_model(m, model),
+    do: %{m | model_name: model, usage: Usage.set_model(m.usage, model)}
 
   defp say(m, text), do: transcript(m, &Transcript.notice(&1, text))
 

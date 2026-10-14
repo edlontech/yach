@@ -97,17 +97,20 @@ defmodule Yach.Session.Compaction do
 
   @doc "Normalizes usage, including cache tokens for Anthropic and Amazon Bedrock."
   @spec context_tokens(map(), String.t()) :: non_neg_integer()
-  def context_tokens(usage, model) do
+  def context_tokens(usage, model),
+    do: prompt_tokens(usage, model) + Map.get(usage, "output_tokens", 0)
+
+  @doc """
+  Tokens the request sent as prompt. Anthropic and Amazon Bedrock report cache
+  reads and writes outside `input_tokens`; other providers count them inside it.
+  """
+  @spec prompt_tokens(map(), String.t()) :: non_neg_integer()
+  def prompt_tokens(usage, model) do
     keys =
       if hd(String.split(model, ":", parts: 2)) in ["anthropic", "amazon_bedrock"] do
-        [
-          "input_tokens",
-          "output_tokens",
-          "cache_read_input_tokens",
-          "cache_creation_input_tokens"
-        ]
+        ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
       else
-        ["input_tokens", "output_tokens"]
+        ["input_tokens"]
       end
 
     Enum.sum(Enum.map(keys, &Map.get(usage, &1, 0)))
@@ -117,8 +120,7 @@ defmodule Yach.Session.Compaction do
   @spec due?([Message.t()], String.t()) :: boolean()
   def due?(rows, model) do
     with size when is_integer(size) <- context_size(rows, model),
-         {:ok, %{limits: %{context: window}}} when is_integer(window) <-
-           LLMDB.model(Yach.Models.catalog_spec(model)) do
+         window when is_integer(window) <- Yach.Models.context_window(model) do
       size >= Keyword.get(Application.get_env(:yach, :compaction, []), :threshold, 0.8) * window
     else
       _ -> false

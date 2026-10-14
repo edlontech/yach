@@ -50,6 +50,29 @@ defmodule YachTui.StatusLineTest do
                List.last(StatusLine.items(m))
     end
 
+    test "usage items are right-aligned and shown once known", %{m: m} do
+      usage = %YachTui.Usage{
+        cost: 0.01234,
+        cache_read: 900,
+        prompt: 1000,
+        context: 170_000,
+        window: 200_000
+      }
+
+      items = StatusLine.items(%{m | usage: usage})
+
+      assert [
+               %{text: "ctx 170k/200k 85%", align: :right, priority: 90, style: %{fg: :yellow}},
+               %{text: "$0.0123", align: :right, priority: 80},
+               %{text: "cache 90%", align: :right, priority: 70}
+             ] = Enum.filter(items, &(&1.align == :right and &1.priority in [70, 80, 90]))
+
+      usage = %YachTui.Usage{cost: 12.5, context: 900}
+
+      assert [%{text: "ctx 900", style: %{fg: nil}}, %{text: "$12.50"}, %{text: "B"}] =
+               Enum.filter(StatusLine.items(%{m | usage: usage}), &(&1.align == :right))
+    end
+
     test "thinking hidden and the notice appear only when set", %{m: m} do
       m = %{m | notice: "queue full", transcript: Transcript.set_reasoning(m.transcript, false)}
 

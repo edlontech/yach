@@ -29,6 +29,15 @@ defmodule Yach.Models do
   def catalog_spec("chatgpt:" <> slug), do: "openai:" <> slug
   def catalog_spec(spec), do: spec
 
+  @doc "The context window of a model spec in tokens, or nil when LLMDB does not know it."
+  @spec context_window(String.t()) :: pos_integer() | nil
+  def context_window(spec) do
+    case LLMDB.model(catalog_spec(spec)) do
+      {:ok, %{limits: %{context: window}}} when is_integer(window) -> window
+      _ -> nil
+    end
+  end
+
   defp chat_gpt_models do
     case ChatGPT.status() do
       {:signed_in, %{plan_usage?: true}} ->

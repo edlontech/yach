@@ -15,6 +15,7 @@ defmodule YachTui.StatusLine do
   alias ExRatatui.Text.Span
   alias ExRatatui.Widgets.Paragraph
   alias YachTui.Model
+  alias YachTui.Usage
 
   @dim %Style{modifiers: [:dim]}
   @sep " │ "
@@ -27,7 +28,10 @@ defmodule YachTui.StatusLine do
           priority: integer() | :pinned
         }
 
-  @doc "Core items followed by plugin segments sorted by `{source, key}`."
+  @doc """
+  Core items followed by plugin segments sorted by `{source, key}`. Session
+  usage (context, cost, cache hit rate) is right-aligned and shown once known.
+  """
   @spec items(Model.t()) :: [item()]
   def items(model) do
     busy? = model.status != :idle
@@ -38,7 +42,10 @@ defmodule YachTui.StatusLine do
         item(activity(model), if(busy?, do: %Style{fg: :yellow}, else: @dim), :pinned),
         item(String.slice(model.session_id, 0, 8), @dim, 50),
         not model.transcript.reasoning? && item("thinking hidden", @dim, 60),
-        model.notice && item(model.notice, %Style{fg: :cyan}, :pinned)
+        model.notice && item(model.notice, %Style{fg: :cyan}, :pinned),
+        context(model.usage),
+        cost(model.usage.cost),
+        cache(model.usage)
       ]
       |> Enum.filter(& &1)
 
@@ -81,8 +88,36 @@ defmodule YachTui.StatusLine do
     [{%Paragraph{text: [Line.new(spans)]}, rect}]
   end
 
-  defp item(text, style, priority),
-    do: %{text: text, style: style, align: :left, priority: priority}
+  defp item(text, style, priority, align \\ :left),
+    do: %{text: text, style: style, align: align, priority: priority}
+
+  defp context(%Usage{context: nil}), do: nil
+
+  defp context(%Usage{context: tokens, window: nil}),
+    do: item("ctx #{k(tokens)}", %Style{}, 90, :right)
+
+  defp context(%Usage{context: tokens, window: window} = usage) do
+    percent = Usage.context_percent(usage)
+    style = if percent >= 80, do: %Style{fg: :yellow}, else: %Style{}
+    item("ctx #{k(tokens)}/#{k(window)} #{percent}%", style, 90, :right)
+  end
+
+  defp cost(nil), do: nil
+
+  defp cost(cost) do
+    decimals = if cost < 1, do: 4, else: 2
+    item("$" <> :erlang.float_to_binary(cost / 1, decimals: decimals), %Style{}, 80, :right)
+  end
+
+  defp cache(usage) do
+    case Usage.cache_hit_rate(usage) do
+      nil -> nil
+      rate -> item("cache #{rate}%", %Style{}, 70, :right)
+    end
+  end
+
+  defp k(tokens) when tokens < 1000, do: Integer.to_string(tokens)
+  defp k(tokens), do: "#{round(tokens / 1000)}k"
 
   defp activity(%Model{status: :idle}), do: "idle"
 
