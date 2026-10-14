@@ -81,6 +81,7 @@ defmodule Yach.SDK.FixturePlugin do
 
     @impl true
     def call(event, payload, %{server: server} = ctx) when is_pid(server) do
+      if event == "session_started", do: Yach.UI.segment(ctx, "fixture", "fixture segment")
       send({:yach_listener_probe, node(server)}, {:yach_listener, event, payload, ctx[:source]})
       :ok
     end

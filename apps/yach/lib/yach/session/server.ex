@@ -33,6 +33,7 @@ defmodule Yach.Session.Server do
       requests: %{},
       widgets: %{},
       segments: %{},
+      listeners: [],
       prepared: %{},
       queue: :queue.new()
     ]
@@ -80,6 +81,7 @@ defmodule Yach.Session.Server do
 
     Yach.Plugins.reload(session.cwd)
     Yach.Plugins.subscribe(session.cwd)
+    data = refresh_listeners(data)
 
     broadcast(data, :session_started, %{
       recovered: history != [],
@@ -118,6 +120,7 @@ defmodule Yach.Session.Server do
 
   def idle(:internal, {:turn_finished, outcome}, data) do
     broadcast(data, :turn_finished, %{turn_id: data.turn_id, outcome: outcome})
+    notify(data, "turn_finished", turn_payload(data, outcome))
 
     :telemetry.execute(
       [:yach, :turn, :stop],
@@ -318,10 +321,7 @@ defmodule Yach.Session.Server do
         Process.demonitor(ref, [:flush])
         acc = persist(acc, interrupted_result(call), false)
 
-        broadcast(acc, :tool_call_finished, %{
-          tool_call: call,
-          result: {:error, %Yach.Error.Tool.Interrupted{name: call.name}}
-        })
+        tool_finished(acc, call, {:error, %Yach.Error.Tool.Interrupted{name: call.name}})
 
         broadcast(acc, :message, %{message: List.last(acc.history)})
         {acc, [{{:timeout, call.id}, :cancel} | actions]}
@@ -500,7 +500,9 @@ defmodule Yach.Session.Server do
     case Store.update_session(data.session, %{model: model}) do
       {:ok, session} ->
         broadcast(data, :model_changed, %{model: model})
-        {:keep_state, %{data | session: session}, [{:reply, from, :ok}]}
+        data = %{data | session: session}
+        notify(data, "model_changed", %{"model" => model})
+        {:keep_state, data, [{:reply, from, :ok}]}
 
       {:error, _changeset} = error ->
         {:keep_state, data, [{:reply, from, error}]}
@@ -714,6 +716,9 @@ defmodule Yach.Session.Server do
     {:keep_state, data}
   end
 
+  defp handle_common(_state, :info, {:plugins, :changed}, data),
+    do: {:keep_state, refresh_listeners(data)}
+
   defp handle_common(_state, :info, _message, data), do: {:keep_state, data}
 
   defp handle_common(_state, {:call, from}, _request, data) do
@@ -886,7 +891,7 @@ defmodule Yach.Session.Server do
         false
       )
 
-    broadcast(data, :tool_call_finished, %{tool_call: call, result: result})
+    tool_finished(data, call, result)
     broadcast(data, :message, %{message: List.last(data.history)})
     effective = audit_metadata["effective_arguments"] || call.arguments
     maybe_skill_loaded(data, %{call | arguments: effective}, result)
@@ -988,6 +993,54 @@ defmodule Yach.Session.Server do
   end
 
   defp status(data, status), do: tap(data, &broadcast(&1, :status_changed, %{status: status}))
+
+  # Listeners seen for the first time (a plugin that became ready, or a new
+  # node after a restart) get session_started, so they can set their segments.
+  defp refresh_listeners(data) do
+    listeners = Yach.Plugins.listeners(data.session.cwd)
+    added = Yach.Listeners.added(data.listeners, listeners)
+    payload = %{"recovered" => data.history != []}
+
+    Yach.Listeners.notify(added, "session_started", payload, listener_context(data), data.tasks)
+    %{data | listeners: listeners}
+  end
+
+  defp notify(data, event, payload),
+    do: Yach.Listeners.notify(data.listeners, event, payload, listener_context(data), data.tasks)
+
+  defp listener_context(data) do
+    %{
+      session_id: data.session.id,
+      cwd: data.session.cwd,
+      server: self(),
+      model: data.session.model
+    }
+  end
+
+  defp tool_finished(data, call, result) do
+    broadcast(data, :tool_call_finished, %{tool_call: call, result: result})
+
+    notify(data, "tool_call_finished", %{
+      "tool" => call.name,
+      "call_id" => call.id,
+      "ok" => match?({:ok, _}, result)
+    })
+  end
+
+  defp turn_payload(data, outcome) do
+    usage =
+      Enum.find_value(Enum.reverse(data.history), %{}, fn row ->
+        row.message.role == :assistant && row.message.metadata["usage"]
+      end)
+
+    %{
+      "turn_id" => data.turn_id,
+      "outcome" => Atom.to_string(outcome),
+      "model" => data.session.model,
+      "usage" => usage,
+      "context_tokens" => Compaction.context_size(data.history, data.session.model)
+    }
+  end
 
   # Plugins can call the server directly, so the shape is checked here too;
   # control characters (ESC included) become spaces so text cannot drive the

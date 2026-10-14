@@ -7,6 +7,7 @@ defmodule Yach.Session.PluginSessionTest do
   """
   use Yach.DataCase, async: false
   import Yach.PluginCase
+  import ExUnit.CaptureLog
 
   alias Yach.Plugins
   alias Yach.ProjectTrust
@@ -97,6 +98,139 @@ defmodule Yach.Session.PluginSessionTest do
     assert project_node != global_node
     assert %{dispatch: {_, _, [^project_node | _]}} = fixture_echo(project)
     assert Enum.count(Plugins.entries(cwd).tools, &(&1.spec.name == "fixture_echo")) == 1
+  end
+
+  describe "listeners" do
+    setup do
+      Process.register(self(), :yach_listener_probe)
+      :ok
+    end
+
+    test "session_started reaches a ready plugin once and again after a restart", %{cwd: cwd} do
+      id = start_session(cwd)
+
+      assert_receive {:yach_listener, "session_started", %{"recovered" => false}, "yach_fixture"},
+                     5_000
+
+      assert_receive %Yach.Event{
+                       type: :ui_segment,
+                       data: %{
+                         source: "yach_fixture",
+                         key: "fixture",
+                         segment: %{text: "fixture segment"}
+                       }
+                     },
+                     2_000
+
+      assert %{{"yach_fixture", "fixture"} => _} = Session.segments(id)
+      refute_receive {:yach_listener, "session_started", _, _}, 300
+
+      assert :ok = Plugins.restart(cwd, "yach_fixture")
+
+      assert_receive %Yach.Event{
+                       type: :ui_segment,
+                       data: %{source: "yach_fixture", key: "fixture", segment: nil}
+                     },
+                     2_000
+
+      assert_receive {:yach_listener, "session_started", _, "yach_fixture"}, 5_000
+
+      assert_receive %Yach.Event{
+                       type: :ui_segment,
+                       data: %{source: "yach_fixture", segment: %{text: "fixture segment"}}
+                     },
+                     2_000
+    end
+
+    test "model_changed reaches listeners", %{cwd: cwd} do
+      id = start_session(cwd)
+      assert_receive {:yach_listener, "session_started", _, _}, 5_000
+      assert :ok = Session.set_model(id, "fake:other")
+
+      assert_receive {:yach_listener, "model_changed", %{"model" => "fake:other"},
+                      "yach_fixture"},
+                     2_000
+    end
+
+    test "a turn notifies its tool call and its end without waiting on a slow listener",
+         %{cwd: cwd} do
+      File.write!(
+        Path.join(cwd, ".yach/plugins.exs"),
+        ~s|%{plugins: [{:yach_fixture, path: "#{@dep_dir}", disable_hooks: ["slow"]}], safety: false}|
+      )
+
+      :ok = Plugins.reload(cwd)
+      Mimic.set_mimic_global()
+      call = %Sycophant.ToolCall{id: "c1", name: "fixture_echo", arguments: %{"text" => "hi"}}
+
+      Mimic.expect(Sycophant, :generate_text, 2, fn model, messages, _opts ->
+        if List.last(messages).role == :user,
+          do: response(model, messages, nil, [call]),
+          else: response(model, messages, "done")
+      end)
+
+      id = start_session(cwd)
+      assert_receive {:yach_listener, "session_started", _, _}, 5_000
+
+      log =
+        capture_log(fn ->
+          assert :ok = Session.prompt(id, "echo")
+
+          assert_receive {:yach_listener, "tool_call_finished",
+                          %{"tool" => "fixture_echo", "call_id" => "c1", "ok" => true},
+                          "yach_fixture"},
+                         5_000
+
+          assert_receive {:yach_listener, "turn_finished",
+                          %{
+                            "outcome" => "completed",
+                            "turn_id" => turn_id,
+                            "model" => "fake:m",
+                            "usage" => %{"input_tokens" => 1},
+                            "context_tokens" => tokens
+                          }, "yach_fixture"},
+                         5_000
+
+          assert is_binary(turn_id) and is_integer(tokens)
+          Process.sleep(300)
+        end)
+
+      assert log =~ "listener yach_fixture/slow_listener failed on turn_finished"
+
+      assert turn_events() == [
+               :turn_started,
+               :tool_call_started,
+               :tool_call_finished,
+               :turn_finished
+             ]
+    end
+  end
+
+  defp turn_events do
+    receive do
+      %Yach.Event{type: type}
+      when type in [:turn_started, :tool_call_started, :tool_call_finished, :turn_finished] ->
+        [type | turn_events()]
+
+      %Yach.Event{} ->
+        turn_events()
+    after
+      0 -> []
+    end
+  end
+
+  defp response(model, messages, text, calls \\ []) do
+    assistant = %Sycophant.Message{role: :assistant, content: text, tool_calls: calls}
+
+    {:ok,
+     %Sycophant.Response{
+       model: model,
+       text: text,
+       tool_calls: calls,
+       finish_reason: if(calls == [], do: :stop, else: :tool_use),
+       usage: %Sycophant.Usage{input_tokens: 1, output_tokens: 1},
+       context: %Sycophant.Context{messages: messages ++ [assistant]}
+     }}
   end
 
   test "a restarted catalog reloads for live sessions", %{cwd: cwd} do
