@@ -1,3 +1,5 @@
 Mimic.copy(Sycophant)
+Mimic.copy(Yach.Auth.ChatGPT)
+Mimic.copy(YachTui.Browser)
 ExUnit.start()
 Ecto.Adapters.SQL.Sandbox.mode(Yach.Repo, :manual)

@@ -16,6 +16,7 @@ defmodule YachTui.Model do
   """
 
   alias ExRatatui.Event.Key
+  alias Sycophant.Error.Invalid.OAuthFailed
   alias Yach.Error.Invalid.SessionBusy
   alias Yach.Error.Invalid.SessionNotFound
   alias YachTui.Commands
@@ -66,6 +67,9 @@ defmodule YachTui.Model do
           | {:ui_reply, reference(), {:ok, boolean() | String.t()} | {:error, :cancelled}}
           | {:trust, Path.t()}
           | {:check_trust, Path.t()}
+          | {:login, :start | {:complete, String.t()}}
+          | :logout
+          | {:open_browser, String.t()}
   @typedoc """
   A modal request waiting for an answer. Confirm and input requests come
   from `:ui_request` events addressed to this client; an input request keeps
@@ -310,7 +314,56 @@ defmodule YachTui.Model do
 
   defp result(m, {:timer, :start}, {:ok, timer}), do: {%{m | timer: timer}, []}
   defp result(m, {:timer, :stop}, _result), do: {%{m | timer: nil}, []}
+
+  defp result(m, {:login, :start}, {:ok, url}) do
+    text =
+      "Open this URL to sign in to ChatGPT: #{url}. If the browser cannot reach this " <>
+        "machine, run /login <the address it was redirected to>."
+
+    {say(m, text), [{:open_browser, url}]}
+  end
+
+  defp result(m, {:login, :start}, {:error, :login_unavailable}),
+    do: {say(m, "ChatGPT sign-in is unavailable, try again"), []}
+
+  defp result(m, {:login, :start}, {:error, error}),
+    do: {say(m, message(error)), []}
+
+  defp result(m, {:login, {:complete, _url}}, {:error, :invalid_url}),
+    do: {say(m, "not a sign-in redirect URL"), []}
+
+  defp result(m, {:login, {:complete, _url}}, {:error, :no_pending_login}),
+    do: {say(m, "no sign-in in progress, run /login first"), []}
+
+  defp result(m, :logout, :ok),
+    do: {say(m, "signed out of ChatGPT"), []}
+
+  defp result(m, :logout, {:error, :sign_out_failed}),
+    do: {say(m, "could not sign out of ChatGPT, try again"), []}
+
   defp result(m, _effect, _result), do: {m, []}
+
+  @doc """
+  Shows the outcome of a ChatGPT sign-in started with `{:login, :start}`, as
+  sent by `Yach.Auth.ChatGPT` to the process that started it.
+  """
+  @spec auth_outcome(t(), term()) :: {t(), [effect()]}
+  def auth_outcome(model, outcome) do
+    {model |> say(outcome_text(outcome)) |> sync(), []}
+  end
+
+  defp outcome_text({:signed_in, %{email: email, plan_usage?: true}}), do: signed_in(email)
+
+  defp outcome_text({:signed_in, %{email: email, plan_usage?: false}}),
+    do: signed_in(email) <> ", but plan usage was not granted; run /login to re-authorize"
+
+  defp outcome_text({:login_failed, :cancelled}), do: "sign-in cancelled"
+  defp outcome_text({:login_failed, %OAuthFailed{code: "access_denied"}}), do: "sign-in cancelled"
+  defp outcome_text({:login_failed, :timeout}), do: "sign-in timed out"
+  defp outcome_text({:login_failed, error}), do: message(error)
+
+  defp signed_in(nil), do: "signed in to ChatGPT"
+  defp signed_in(email), do: "signed in to ChatGPT as #{email}"
 
   @doc """
   Routes a key press by focus. Ctrl-C quits from anywhere; key releases are
@@ -474,6 +527,9 @@ defmodule YachTui.Model do
   defp submit(m, _text, {:command, :models}), do: {m, [{:open_picker, :models}]}
   defp submit(m, _text, {:command, :skills}), do: {m, [{:open_picker, :skills}]}
   defp submit(m, _text, {:command, :thinking}), do: {toggle_reasoning(m), []}
+  defp submit(m, _text, {:command, {:login, ""}}), do: {m, [{:login, :start}]}
+  defp submit(m, _text, {:command, {:login, url}}), do: {m, [{:login, {:complete, url}}]}
+  defp submit(m, _text, {:command, :logout}), do: {m, [:logout]}
   defp submit(m, _text, {:runtime, "skill", ""}), do: {m, [{:open_picker, :skills}]}
   defp submit(m, _text, {:runtime, "mcp", ""}), do: {m, [{:open_picker, :mcp}]}
 
@@ -619,6 +675,8 @@ defmodule YachTui.Model do
   defp stop_timer(_m), do: [{:timer, :stop}]
 
   defp notice(m, text), do: %{m | notice: text}
+
+  defp say(m, text), do: transcript(m, &Transcript.notice(&1, text))
 
   defp message(error) when is_exception(error), do: Exception.message(error)
   defp message(error), do: inspect(error)

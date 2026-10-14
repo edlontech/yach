@@ -14,7 +14,9 @@ defmodule Yach.Command.RegistryScopedTest do
   defp entry(name), do: %Entry{name: name, description: "d", dispatch: {Kernel, :+, []}}
 
   test "reserved client words are refused globally and per scope" do
-    assert Registry.reserved() == ~w(new resume fork models skills thinking quit help)
+    assert Registry.reserved() ==
+             ~w(new resume fork models skills thinking login logout quit help)
+
     assert {:error, {:reserved_name, "help"}} = Registry.register(entry("help"), @reg)
 
     assert {:error, {:reserved_name, "quit"}} =

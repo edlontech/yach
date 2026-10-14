@@ -15,24 +15,40 @@ defmodule YachTui.Commands do
     {"/models", :models, "switch the model"},
     {"/skills", :skills, "pick a skill for the next prompt"},
     {"/thinking", :thinking, "show or hide reasoning (Ctrl-T)"},
+    {"/login", :login, "sign in to ChatGPT (or /login <redirect url>)"},
+    {"/logout", :logout, "sign out of ChatGPT"},
     {"/quit", :quit, "exit"},
     {"/help", :help, "list commands"}
   ]
 
-  @type local :: :new | :resume | :fork | :models | :skills | :thinking | :quit | :help
+  @type local ::
+          :new
+          | :resume
+          | :fork
+          | :models
+          | :skills
+          | :thinking
+          | {:login, String.t()}
+          | :logout
+          | :quit
+          | :help
 
   @doc """
   Input starting with `/` is a command named by its first word; anything else
   is text. For runtime commands `name` is the word without its slash and `args`
-  the trimmed remainder of the line.
+  the trimmed remainder of the line. `/login` keeps its trimmed remainder too,
+  as `{:login, args}`, so a pasted redirect URL reaches the Model.
   """
   @spec parse(String.t()) :: {:command, local()} | {:runtime, String.t(), String.t()} | :text
   def parse(input) do
     case input |> String.trim() |> String.split(~r/\s+/, parts: 2) do
       ["/" <> name = word | rest] ->
+        args = rest |> List.first("") |> String.trim()
+
         case List.keyfind(@commands, word, 0) do
+          {_word, :login, _description} -> {:command, {:login, args}}
           {_word, command, _description} -> {:command, command}
-          nil -> {:runtime, name, rest |> List.first("") |> String.trim()}
+          nil -> {:runtime, name, args}
         end
 
       _ ->

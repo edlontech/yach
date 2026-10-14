@@ -4,7 +4,8 @@ defmodule YachTui.App do
   `YachTui.Model` and `YachTui.View`.
 
   It routes terminal input and session events into the Model, runs the
-  effects the Model returns against `Yach.Session` and `Yach.Sessions`, and
+  effects the Model returns against `Yach.Session`, `Yach.Sessions` and
+  `Yach.Auth.ChatGPT`, and
   feeds each outcome back with `YachTui.Model.effect_result/3`. These are the
   only side effects in the client besides headless measurement.
 
@@ -14,8 +15,10 @@ defmodule YachTui.App do
   use ExRatatui.App
 
   alias ExRatatui.Event
+  alias Yach.Auth.ChatGPT
   alias Yach.Session
   alias Yach.Sessions
+  alias YachTui.Browser
   alias YachTui.Commands
   alias YachTui.Model
   alias YachTui.View
@@ -61,6 +64,12 @@ defmodule YachTui.App do
   end
 
   def handle_info(:tick, model), do: {:noreply, Model.tick(model)}
+
+  def handle_info({ChatGPT, outcome}, model) do
+    {model, effects} = Model.auth_outcome(model, outcome)
+    {:noreply, run(model, effects)}
+  end
+
   def handle_info(_message, model), do: {:noreply, model}
 
   defp run(model, []), do: model
@@ -128,6 +137,10 @@ defmodule YachTui.App do
     Session.unsubscribe(model.session_id)
   end
 
+  defp execute({:login, :start}, _model), do: ChatGPT.start_login(self())
+  defp execute({:login, {:complete, url}}, _model), do: ChatGPT.complete_login(url)
+  defp execute(:logout, _model), do: ChatGPT.logout()
+  defp execute({:open_browser, url}, _model), do: Browser.open(url)
   defp execute({:timer, :start}, _model), do: :timer.send_interval(1_000, :tick)
   defp execute({:timer, :stop}, model), do: :timer.cancel(model.timer)
 

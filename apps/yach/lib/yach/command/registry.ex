@@ -14,7 +14,7 @@ defmodule Yach.Command.Registry do
 
   alias Yach.Command.Entry
 
-  @reserved ~w(new resume fork models skills thinking quit help)
+  @reserved ~w(new resume fork models skills thinking login logout quit help)
 
   @spec child_spec(keyword()) :: Supervisor.child_spec()
   def child_spec(opts) do
