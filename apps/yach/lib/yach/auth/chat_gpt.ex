@@ -6,6 +6,10 @@ defmodule Yach.Auth.ChatGPT do
   login, logout, or refresh by another VM is seen at once. No credential is ever
   held in process state.
 
+  A login races the loopback callback against a pasted redirect URL; the first
+  one carrying the pending `state` wins and the exchange runs in a
+  `Yach.Auth.Tasks` child. Only that pending login is held in process state.
+
   The host ID in the credential file identifies this installation to OpenAI. A
   Yach home copied to another machine reuses it; delete `~/.yach/auth/` on the
   copy.
@@ -17,6 +21,7 @@ defmodule Yach.Auth.ChatGPT do
   alias Sycophant.Error.Invalid.OAuthFailed
   alias Sycophant.OAuth.Credential
   alias Sycophant.OAuth.OpenAI
+  alias Yach.Auth.Callback
   alias Yach.Auth.Lease
   alias Yach.Auth.Store
   alias Yach.Error.Provider.ChatGPT, as: ChatGPTError
@@ -80,10 +85,85 @@ defmodule Yach.Auth.ChatGPT do
     :exit, _reason -> {:error, :sign_out_failed}
   end
 
-  @impl true
-  def init(_opts), do: {:ok, %{}}
+  @doc """
+  Starts a sign-in and returns the authorization URL to open.
+
+  Replaces any login in progress, whose subscriber receives
+  `{:login_failed, :cancelled}`. The outcome is sent to `subscriber` as
+  `{Yach.Auth.ChatGPT, outcome}`.
+  """
+  @spec start_login(pid()) :: {:ok, String.t()} | {:error, term()}
+  def start_login(subscriber) when is_pid(subscriber) do
+    GenServer.call(__MODULE__, {:start_login, subscriber}, 60_000)
+  catch
+    :exit, _reason -> {:error, :login_unavailable}
+  end
+
+  @doc """
+  Completes the pending login with a pasted redirect URL.
+
+  Accepts only a URL with path `/auth/callback`, a query, and the pending
+  login's `state`; anything else returns `{:error, :invalid_url}` and the login
+  keeps waiting.
+  """
+  @spec complete_login(String.t()) :: :ok | {:error, :no_pending_login | :invalid_url}
+  def complete_login(url) when is_binary(url) do
+    GenServer.call(__MODULE__, {:complete_login, url}, 60_000)
+  catch
+    :exit, _reason -> {:error, :no_pending_login}
+  end
+
+  @doc "Cancels the login in progress, if any; its subscriber receives `{:login_failed, :cancelled}`."
+  @spec cancel_login() :: :ok
+  def cancel_login do
+    GenServer.call(__MODULE__, :cancel_login, 60_000)
+  catch
+    :exit, _reason -> :ok
+  end
 
   @impl true
+  def init(opts),
+    do: {:ok, %{login_timeout: Keyword.get(opts, :login_timeout, :timer.minutes(10))}}
+
+  @impl true
+  def handle_call({:start_login, subscriber}, _from, state) do
+    state = end_login(state, {:login_failed, :cancelled})
+    record = read()
+    host_id = host_id(record)
+
+    with {:ok, socket, redirect_uri} <- Callback.listen(),
+         {:ok, url, session} <- authorize(socket, redirect_uri, host_id, record) do
+      pending = %{
+        session: session,
+        socket: socket,
+        acceptor: Callback.accept(socket, self()),
+        timer: :erlang.start_timer(state.login_timeout, self(), :login_timeout),
+        subscriber: subscriber,
+        host_id: host_id
+      }
+
+      {:reply, {:ok, url}, Map.merge(state, pending)}
+    else
+      error -> {:reply, error, state}
+    end
+  end
+
+  def handle_call({:complete_login, url}, _from, %{session: session} = state) do
+    with %URI{path: "/auth/callback", query: query} when is_binary(query) <- URI.parse(url),
+         params = URI.decode_query(query),
+         true <- state_matches?(params, session) do
+      {:reply, :ok, exchange(state, params)}
+    else
+      _invalid -> {:reply, {:error, :invalid_url}, state}
+    end
+  end
+
+  def handle_call({:complete_login, _url}, _from, state),
+    do: {:reply, {:error, :no_pending_login}, state}
+
+  def handle_call(:cancel_login, _from, state),
+    do: {:reply, :ok, end_login(state, {:login_failed, :cancelled})}
+
   def handle_call(:access_token, _from, state) do
     {:reply, token(read(), &refresh_under_lease/1), state}
   end
@@ -103,10 +183,112 @@ defmodule Yach.Auth.ChatGPT do
   end
 
   @impl true
+  def handle_info({:callback, params}, %{session: session} = state) do
+    if state_matches?(params, session) do
+      {:noreply, exchange(state, params)}
+    else
+      {:noreply, %{state | acceptor: Callback.accept(state.socket, self())}}
+    end
+  end
+
+  def handle_info({:callback, _params}, state), do: {:noreply, state}
+
+  def handle_info({ref, result}, %{task: %Task{ref: ref}} = state) do
+    Process.demonitor(ref, [:flush])
+    {:noreply, end_login(state, login_outcome(result, state.host_id))}
+  end
+
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{task: %Task{ref: ref}} = state) do
+    {:noreply, end_login(state, {:login_failed, %RuntimeError{message: "sign-in failed"}})}
+  end
+
+  def handle_info({:timeout, timer, :login_timeout}, %{timer: timer} = state),
+    do: {:noreply, end_login(state, {:login_failed, :timeout})}
+
+  def handle_info({:timeout, _timer, :login_timeout}, state), do: {:noreply, state}
+
+  @impl true
   def format_status(%{state: %{session: _session} = state} = status),
     do: %{status | state: %{state | session: :redacted}}
 
   def format_status(status), do: status
+
+  defp host_id(%{host_id: host_id}), do: host_id
+  defp host_id(nil), do: "urn:uuid:" <> Ecto.UUID.generate()
+
+  defp authorize(socket, redirect_uri, host_id, record) do
+    opts = [host_id: host_id, redirect_uri: redirect_uri] ++ login_opts(record)
+
+    case OpenAI.authorize_url(opts) do
+      {:ok, _url, _session} = authorized ->
+        authorized
+
+      {:error, _error} = error ->
+        :gen_tcp.close(socket)
+        error
+    end
+  end
+
+  defp login_opts(%{client_id: client_id} = record) when is_binary(client_id) do
+    opts = [client_id: client_id, id_token_hint: record.id_token]
+    if record.email, do: opts ++ [login_hint: record.email], else: opts
+  end
+
+  defp login_opts(_record), do: [agent_name: "Yach"]
+
+  defp state_matches?(%{"state" => given}, %{state: expected})
+       when is_binary(given) and byte_size(given) == byte_size(expected),
+       do: :crypto.hash_equals(given, expected)
+
+  defp state_matches?(_params, _session), do: false
+
+  defp exchange(%{session: session} = state, params) do
+    state = close_listener(state)
+
+    task =
+      Task.Supervisor.async_nolink(Yach.Auth.Tasks, fn -> OpenAI.exchange(session, params) end)
+
+    Map.merge(Map.take(state, [:login_timeout, :subscriber, :host_id]), %{task: task})
+  end
+
+  defp login_outcome({:ok, credential}, host_id) do
+    record = %{
+      host_id: host_id,
+      client_id: credential.client_id,
+      email: credential.email,
+      id_token: credential.id_token,
+      credential: credential
+    }
+
+    case Lease.with_lease(@name, fn -> Store.write(@name, record) end, []) do
+      :ok ->
+        {:signed_in,
+         %{email: credential.email, plan_usage?: OpenAI.plan_usage_enabled?(credential)}}
+
+      {:error, reason} ->
+        message = "could not save ChatGPT sign-in to #{Store.path(@name)}: #{inspect(reason)}"
+        {:login_failed, %RuntimeError{message: message}}
+    end
+  end
+
+  defp login_outcome({:error, error}, _host_id), do: {:login_failed, error}
+
+  defp end_login(state, outcome) do
+    state = close_listener(state)
+    if task = state[:task], do: Task.shutdown(task, :brutal_kill)
+    if subscriber = state[:subscriber], do: send(subscriber, {__MODULE__, outcome})
+    Map.take(state, [:login_timeout])
+  end
+
+  defp close_listener(%{socket: socket, acceptor: acceptor, timer: timer} = state) do
+    :erlang.cancel_timer(timer)
+    Process.unlink(acceptor)
+    Process.exit(acceptor, :kill)
+    :gen_tcp.close(socket)
+    Map.drop(state, [:session, :socket, :acceptor, :timer])
+  end
+
+  defp close_listener(state), do: state
 
   defp sign_out(%{credential: %Credential{}} = record),
     do: Store.write(@name, %{record | credential: nil})
