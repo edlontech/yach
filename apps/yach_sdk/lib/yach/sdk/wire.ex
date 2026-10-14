@@ -8,30 +8,34 @@ defmodule Yach.SDK.Wire do
   """
 
   @default_hook_timeout 5_000
+  @default_listener_timeout 5_000
 
   @doc """
   Reads `module.manifest/0` on the plugin node and returns the wire manifest
-  plus the callback table (`"tool:<name>"`, `"command:<name>"`, `"hook:<id>"`
-  to the module whose `call` runs it) that stays on this node.
+  plus the callback table (`"tool:<name>"`, `"command:<name>"`, `"hook:<id>"`,
+  `"listener:<id>"` to the module whose `call` runs it) that stays on this node.
   """
   @spec export_manifest(module()) ::
           {:ok, map(), %{String.t() => module()}} | {:error, [String.t()]}
   def export_manifest(module) do
     manifest = module.manifest()
 
-    with :ok <- known_keys(manifest, [:tools, :commands, :hooks, :skills], "manifest"),
+    with :ok <- known_keys(manifest, [:tools, :commands, :hooks, :listeners, :skills], "manifest"),
          {:ok, tools} <- export_tools(Map.get(manifest, :tools, [])),
          {:ok, commands} <- export_commands(Map.get(manifest, :commands, [])),
          {:ok, hooks} <- export_hooks(Map.get(manifest, :hooks, [])),
+         {:ok, listeners} <- export_listeners(Map.get(manifest, :listeners, [])),
          {:ok, skills} <- export_skills(Map.get(manifest, :skills, [])) do
       wire = %{
         "tools" => Enum.map(tools, &elem(&1, 0)),
         "commands" => Enum.map(commands, &elem(&1, 0)),
         "hooks" => Enum.map(hooks, &elem(&1, 0)),
+        "listeners" => Enum.map(listeners, &elem(&1, 0)),
         "skills" => skills
       }
 
-      callbacks = Map.new(tools ++ commands ++ hooks, fn {_entry, key, mod} -> {key, mod} end)
+      callbacks =
+        Map.new(tools ++ commands ++ hooks ++ listeners, fn {_entry, key, mod} -> {key, mod} end)
 
       {:ok, wire, callbacks}
     else
@@ -45,7 +49,8 @@ defmodule Yach.SDK.Wire do
   """
   @spec validate_manifest(term()) :: {:ok, map()} | {:error, [String.t()]}
   def validate_manifest(%{} = manifest) do
-    with :ok <- known_keys(manifest, ["tools", "commands", "hooks", "skills"], "manifest"),
+    with :ok <-
+           known_keys(manifest, ["tools", "commands", "hooks", "listeners", "skills"], "manifest"),
          :ok <-
            each(
              manifest,
@@ -72,12 +77,21 @@ defmodule Yach.SDK.Wire do
          :ok <-
            each(
              manifest,
+             "listeners",
+             &validate_shape(&1, %{"id" => :binary, "event" => :binary, "timeout" => :integer})
+           ),
+         :ok <-
+           each(
+             manifest,
              "skills",
              &if(is_binary(&1), do: :ok, else: {:error, "skill path must be a string"})
            ),
          true <-
            Enum.all?(manifest["hooks"], &(&1["event"] in Yach.Hook.events())) ||
-             {:error, "unknown hook event"} do
+             {:error, "unknown hook event"},
+         true <-
+           Enum.all?(manifest["listeners"], &(&1["event"] in Yach.Listener.events())) ||
+             {:error, "unknown listener event"} do
       {:ok, manifest}
     else
       {:error, errors} -> {:error, List.wrap(errors)}
@@ -235,6 +249,34 @@ defmodule Yach.SDK.Wire do
   end
 
   defp export_hook(hook), do: {:error, "invalid hook #{inspect(hook)}"}
+
+  defp export_listeners(listeners) when is_list(listeners) do
+    with {:ok, exported} <- collect(listeners, &export_listener/1),
+         ids = Enum.map(exported, fn {entry, _, _} -> entry["id"] end),
+         true <- ids == Enum.uniq(ids) || {:error, "duplicate listener id"} do
+      {:ok, exported}
+    end
+  end
+
+  defp export_listeners(_), do: {:error, "manifest listeners must be a list"}
+
+  defp export_listener(%{id: id, event: event, module: mod} = listener)
+       when is_binary(id) and id != "" do
+    timeout = Map.get(listener, :timeout, @default_listener_timeout)
+
+    with :ok <- known_keys(listener, [:id, :event, :module, :timeout], "listener #{id}"),
+         :ok <- module?(mod, :call, 3, "listener #{id}"),
+         true <-
+           event in Yach.Listener.events() ||
+             {:error, "listener #{id} has unknown event #{inspect(event)}"},
+         true <-
+           (is_integer(timeout) and timeout > 0) ||
+             {:error, "listener #{id} timeout must be a positive integer"} do
+      {:ok, {%{"id" => id, "event" => event, "timeout" => timeout}, "listener:" <> id, mod}}
+    end
+  end
+
+  defp export_listener(listener), do: {:error, "invalid listener #{inspect(listener)}"}
 
   defp export_skills(skills) when is_list(skills) do
     if Enum.all?(skills, &is_binary/1),

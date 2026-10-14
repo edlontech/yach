@@ -9,6 +9,7 @@ defmodule Yach.Plugin.BuildTest do
     "tools" => [],
     "commands" => [],
     "hooks" => [],
+    "listeners" => [],
     "skills" => ["priv/skills"]
   }
 
@@ -44,7 +45,7 @@ defmodule Yach.Plugin.BuildTest do
     Map.merge(
       %{
         "sdk_version" => "0.1.3",
-        "wire_version" => 1,
+        "wire_version" => 2,
         "manifest" => @manifest
       },
       overrides
@@ -89,7 +90,7 @@ defmodule Yach.Plugin.BuildTest do
 
     assert {:error, {:validate, _}} =
              run(ctx.declaration, ctx.home,
-               boot: fn _ -> {:ok, bootstrap(%{"wire_version" => 2})} end
+               boot: fn _ -> {:ok, bootstrap(%{"wire_version" => 1})} end
              )
 
     escaping = bootstrap(%{"manifest" => %{@manifest | "skills" => ["../../etc"]}})

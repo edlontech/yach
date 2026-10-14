@@ -21,6 +21,21 @@ defmodule Yach.SDK.WireTest do
                %{"id" => "policy", "event" => "before_tool_call", "timeout" => 5000},
                %{"id" => "slow", "event" => "before_tool_call", "timeout" => 100}
              ],
+             "listeners" => [
+               %{
+                 "id" => "probe_session_started",
+                 "event" => "session_started",
+                 "timeout" => 5000
+               },
+               %{"id" => "probe_turn_finished", "event" => "turn_finished", "timeout" => 5000},
+               %{"id" => "probe_model_changed", "event" => "model_changed", "timeout" => 5000},
+               %{
+                 "id" => "probe_tool_call_finished",
+                 "event" => "tool_call_finished",
+                 "timeout" => 5000
+               },
+               %{"id" => "slow_listener", "event" => "turn_finished", "timeout" => 100}
+             ],
              "skills" => ["test/support/skills"]
            }
 
@@ -28,7 +43,12 @@ defmodule Yach.SDK.WireTest do
              "tool:fixture_echo" => FixturePlugin.Echo,
              "command:fixture_cmd" => FixturePlugin.Cmd,
              "hook:policy" => FixturePlugin.Policy,
-             "hook:slow" => FixturePlugin.Slow
+             "hook:slow" => FixturePlugin.Slow,
+             "listener:probe_session_started" => FixturePlugin.Probe,
+             "listener:probe_turn_finished" => FixturePlugin.Probe,
+             "listener:probe_model_changed" => FixturePlugin.Probe,
+             "listener:probe_tool_call_finished" => FixturePlugin.Probe,
+             "listener:slow_listener" => FixturePlugin.SlowListener
            }
   end
 
@@ -47,6 +67,20 @@ defmodule Yach.SDK.WireTest do
     assert {:error, ["hook a has unknown event " <> _]} = export(%{hooks: [%{hook | event: "x"}]})
     assert {:error, ["manifest has unknown keys " <> _]} = export(%{renderers: []})
     assert {:error, ["hook a timeout" <> _]} = export(%{hooks: [Map.put(hook, :timeout, 0)]})
+  end
+
+  test "rejects duplicate listener ids, unknown events, non-modules and unknown keys" do
+    listener = %{id: "l", event: "turn_finished", module: FixturePlugin.Probe}
+    assert {:error, ["duplicate listener id"]} = export(%{listeners: [listener, listener]})
+
+    assert {:error, ["listener l has unknown event " <> _]} =
+             export(%{listeners: [%{listener | event: "before_tool_call"}]})
+
+    assert {:error, ["listener l String is not a module" <> _]} =
+             export(%{listeners: [%{listener | module: String}]})
+
+    assert {:error, ["listener l has unknown keys " <> _]} =
+             export(%{listeners: [Map.put(listener, :priority, 1)]})
   end
 
   defmodule AtomName do
@@ -84,7 +118,7 @@ defmodule Yach.SDK.WireTest do
   test "validate_manifest/1 rejects missing manifest keys and entry fields" do
     {:ok, wire, _} = Wire.export_manifest(FixturePlugin)
 
-    for key <- ["tools", "commands", "hooks", "skills"] do
+    for key <- ["tools", "commands", "hooks", "listeners", "skills"] do
       assert {:error, ["manifest #{key} is missing"]} ==
                Wire.validate_manifest(Map.delete(wire, key))
     end
@@ -97,6 +131,14 @@ defmodule Yach.SDK.WireTest do
 
     assert {:error, ["entry timeout must be integer"]} =
              Wire.validate_manifest(%{wire | "hooks" => [Map.delete(hook, "timeout") | hooks]})
+
+    [listener | listeners] = wire["listeners"]
+
+    assert {:error, ["unknown listener event"]} =
+             Wire.validate_manifest(%{
+               wire
+               | "listeners" => [%{listener | "event" => "before_tool_call"} | listeners]
+             })
   end
 
   test "results round-trip through encode and decode" do

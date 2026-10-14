@@ -11,6 +11,19 @@ defmodule Yach.SDK.FixturePlugin do
         %{id: "policy", event: "before_tool_call", module: __MODULE__.Policy},
         %{id: "slow", event: "before_tool_call", module: __MODULE__.Slow, timeout: 100}
       ],
+      listeners:
+        Enum.map(
+          Yach.Listener.events(),
+          &%{id: "probe_" <> &1, event: &1, module: __MODULE__.Probe}
+        ) ++
+          [
+            %{
+              id: "slow_listener",
+              event: "turn_finished",
+              module: __MODULE__.SlowListener,
+              timeout: 100
+            }
+          ],
       skills: ["test/support/skills"]
     }
   end
@@ -54,6 +67,30 @@ defmodule Yach.SDK.FixturePlugin do
   defmodule Slow do
     @moduledoc false
     @behaviour Yach.Hook
+
+    @impl true
+    def call(_event, _payload, _ctx), do: Process.sleep(:infinity)
+  end
+
+  defmodule Probe do
+    @moduledoc """
+    Reports every notification to the process registered as `:yach_listener_probe`
+    on the host node, when the context names a session server.
+    """
+    @behaviour Yach.Listener
+
+    @impl true
+    def call(event, payload, %{server: server} = ctx) when is_pid(server) do
+      send({:yach_listener_probe, node(server)}, {:yach_listener, event, payload, ctx[:source]})
+      :ok
+    end
+
+    def call(_event, _payload, _ctx), do: :ok
+  end
+
+  defmodule SlowListener do
+    @moduledoc false
+    @behaviour Yach.Listener
 
     @impl true
     def call(_event, _payload, _ctx), do: Process.sleep(:infinity)

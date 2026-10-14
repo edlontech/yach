@@ -29,4 +29,7 @@ defmodule Yach.SDK.Callback do
   defp args("tool:" <> _, payload, context), do: [payload["arguments"], context]
   defp args("command:" <> _, payload, context), do: [payload["args"], context]
   defp args("hook:" <> _, payload, context), do: [payload["event"], payload["payload"], context]
+
+  defp args("listener:" <> _, payload, context),
+    do: [payload["event"], payload["payload"], context]
 end

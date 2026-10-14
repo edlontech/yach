@@ -11,6 +11,6 @@ defmodule Yach.SDK do
   @spec version() :: String.t()
   def version, do: :yach_sdk |> Application.spec(:vsn) |> to_string()
 
-  @spec wire_version() :: 1
-  def wire_version, do: 1
+  @spec wire_version() :: 2
+  def wire_version, do: 2
 end

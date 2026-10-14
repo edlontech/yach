@@ -9,8 +9,9 @@ defmodule Yach.Plugin do
       end
 
   `manifest/0` lists the modules implementing `Yach.Tool` and `Yach.Command`,
-  the `Yach.Hook` callbacks with their ids and events, and skill directories
-  relative to the plugin source root. The manifest is static: Yach reads it
+  the `Yach.Hook` and `Yach.Listener` callbacks with their ids and events, and
+  skill directories relative to the plugin source root. Hook and listener
+  timeouts default to 5 000 ms. The manifest is static: Yach reads it
   once at install time and refuses a plugin whose manifest differs at boot.
   """
 
@@ -21,10 +22,18 @@ defmodule Yach.Plugin do
           optional(:timeout) => pos_integer()
         }
 
+  @type listener :: %{
+          required(:id) => String.t(),
+          required(:event) => String.t(),
+          required(:module) => module(),
+          optional(:timeout) => pos_integer()
+        }
+
   @type manifest :: %{
           optional(:tools) => [module()],
           optional(:commands) => [module()],
           optional(:hooks) => [hook()],
+          optional(:listeners) => [listener()],
           optional(:skills) => [Path.t()]
         }
 

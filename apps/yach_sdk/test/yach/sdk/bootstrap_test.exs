@@ -14,7 +14,7 @@ defmodule Yach.SDK.BootstrapTest do
 
     assert %{
              "sdk_version" => "0.1.0",
-             "wire_version" => 1,
+             "wire_version" => 2,
              "manifest" => %{"hooks" => [%{"id" => "policy"}, _]}
            } = result
   end
@@ -44,6 +44,16 @@ defmodule Yach.SDK.BootstrapTest do
       }
 
       assert %{"deny" => _} = Callback.run("hook:policy", payload, %{})
+    end
+
+    test "runs listeners with the event, payload and context" do
+      Process.register(self(), :yach_listener_probe)
+      payload = %{"event" => "model_changed", "payload" => %{"model" => "m"}}
+
+      assert Callback.run("listener:probe_model_changed", payload, %{server: self(), source: "p"}) ==
+               %{"ok" => nil}
+
+      assert_received {:yach_listener, "model_changed", %{"model" => "m"}, "p"}
     end
 
     test "turns raises and unknown ids into error data" do
