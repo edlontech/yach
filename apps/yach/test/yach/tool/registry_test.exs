@@ -65,9 +65,17 @@ defmodule Yach.Tool.RegistryTest do
 
   test "application registers discovered built-ins at startup" do
     assert Yach.Tools.builtins() ==
-             [Yach.Tools.Bash, Yach.Tools.Edit, Yach.Tools.Read, Yach.Tools.Write]
+             [
+               Yach.Tools.AskUserQuestion,
+               Yach.Tools.Bash,
+               Yach.Tools.Edit,
+               Yach.Tools.Read,
+               Yach.Tools.Write
+             ]
 
     assert {:ok, %Entry{dispatch: {Yach.Tools.Bash, :call, []}}} = Registry.lookup("bash")
-    assert Enum.map(Registry.list(), & &1.spec.name) |> Enum.sort() == ~w(bash edit read write)
+
+    assert Enum.map(Registry.list(), & &1.spec.name) |> Enum.sort() ==
+             ~w(ask_user_question bash edit read write)
   end
 end

@@ -21,6 +21,8 @@ defmodule Yach.Commands.ToolsTest do
       |> Enum.map(&"#{&1.name}: #{&1.description}")
 
     assert String.split(text, "\n") == expected
-    assert Enum.map(expected, &hd(String.split(&1, ":"))) == ["bash", "edit", "read", "write"]
+
+    assert Enum.map(expected, &hd(String.split(&1, ":"))) ==
+             ["ask_user_question", "bash", "edit", "read", "write"]
   end
 end
