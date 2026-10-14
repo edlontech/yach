@@ -7,7 +7,8 @@ defmodule Yach.Plugin.Call do
   cancelling or killing the host action kills the remote work, and
   `Task.yield/2` plus `Task.shutdown/2` resolve the result-or-deadline race to
   exactly one outcome. Registry entries dispatch here with
-  `{Yach.Plugin.Call, :tool | :command, [node, callback_id, plugin_id]}`; the
+  `{Yach.Plugin.Call, :tool | :command, [node, callback_id, plugin_id]}`; hooks
+  and listeners are called directly by `Yach.Hooks` and `Yach.Listeners`. The
   plugin id becomes the context's `:source`, so `Yach.UI` calls made by the
   callback are attributed to (and cleared with) that plugin.
   """
@@ -49,6 +50,16 @@ defmodule Yach.Plugin.Call do
     case invoke(node, id, %{"event" => event, "payload" => payload}, context, timeout) do
       result when result == :ok or elem(result, 0) in [:continue, :deny, :error] -> result
       other -> {:error, failed(id, "bad_return", inspect(other))}
+    end
+  end
+
+  @doc "Runs a listener callback under its declared timeout; any non-error result is `:ok`."
+  @spec listener(node(), String.t(), String.t(), map(), map(), timeout()) ::
+          :ok | {:error, Exception.t()}
+  def listener(node, id, event, payload, context, timeout) do
+    case invoke(node, id, %{"event" => event, "payload" => payload}, context, timeout) do
+      {:error, _} = error -> error
+      _other -> :ok
     end
   end
 

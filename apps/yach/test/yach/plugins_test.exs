@@ -161,6 +161,26 @@ defmodule Yach.PluginsTest do
     assert await_status(ctx.cwd, :ready) == :ready
   end
 
+  test "listeners of ready plugins are routed to their node", ctx do
+    declare(ctx.cwd)
+    install_row(ctx.scope)
+    :ok = Plugins.reload(ctx.cwd)
+    assert await_status(ctx.cwd, :ready) == :ready
+
+    {:ok, %{hooks: [%{node: node} | _]}} = Plugins.snapshot(ctx.cwd)
+    listeners = Plugins.listeners(ctx.cwd)
+
+    assert length(listeners) == 5
+    assert Enum.all?(listeners, &match?(%{plugin_id: "yach_fixture", node: ^node}, &1))
+
+    assert %{event: "turn_finished", timeout: 100} =
+             Enum.find(listeners, &(&1.listener_id == "slow_listener"))
+
+    other = Path.join(ctx.cwd, "other")
+    File.mkdir_p!(other)
+    assert Plugins.listeners(other) == []
+  end
+
   test "restarting a plugin tells sessions its node is gone", ctx do
     declare(ctx.cwd)
     install_row(ctx.scope)

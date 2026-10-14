@@ -8,6 +8,8 @@ defmodule Yach.Plugins do
   one predicate per session scope list: every declaration installed and
   every plugin that declares a hook `:ready`, otherwise tools and model
   requests fail closed while commands and diagnostics keep working.
+  Listeners never gate readiness: `listeners/1` returns those of ready
+  plugins only.
 
   Configuration and installation rows are read in the caller of `reload/1`,
   never inside this server, which keeps every handler in memory;
@@ -31,6 +33,14 @@ defmodule Yach.Plugins do
   @type hook_ref :: %{
           plugin_id: String.t(),
           hook_id: String.t(),
+          event: String.t(),
+          timeout: pos_integer(),
+          node: node()
+        }
+
+  @type listener_ref :: %{
+          plugin_id: String.t(),
+          listener_id: String.t(),
           event: String.t(),
           timeout: pos_integer(),
           node: node()
@@ -115,6 +125,10 @@ defmodule Yach.Plugins do
   @doc "Skill directories of ready plugins visible from `cwd`, in effective order."
   @spec skill_dirs(Path.t()) :: [{String.t(), Path.t()}]
   def skill_dirs(cwd), do: call({:skill_dirs, scope_keys(cwd)}, [])
+
+  @doc "Listeners of ready plugins visible from `cwd`, in effective order."
+  @spec listeners(Path.t()) :: [listener_ref()]
+  def listeners(cwd), do: call({:listeners, scope_keys(cwd)}, [])
 
   # The catalog restarts with its supervisor; callers then fail closed rather
   # than crash with it.
@@ -242,6 +256,15 @@ defmodule Yach.Plugins do
     {:reply, list, state}
   end
 
+  def handle_call({:listeners, scope_keys}, _from, state) do
+    listeners =
+      for %{status: :ready, listeners: listeners} <- visible(state, scope_keys),
+          listener <- listeners,
+          do: listener
+
+    {:reply, listeners, state}
+  end
+
   def handle_call({:skill_dirs, scope_keys}, _from, state) do
     dirs =
       for %{status: :ready, install: install, declaration: %{id: id}} <-
@@ -281,13 +304,11 @@ defmodule Yach.Plugins do
   end
 
   @impl true
-  def handle_cast({:node_ready, key, owner, node, hooks}, state) do
+  def handle_cast({:node_ready, key, owner, node, hooks, listeners}, state) do
     from_owner(state, key, owner, fn instance ->
       telemetry(:register, instance)
-
-      publish(
-        put_instance(state, %{instance | status: :ready, reason: nil, node: node, hooks: hooks})
-      )
+      ready = %{status: :ready, reason: nil, node: node, hooks: hooks, listeners: listeners}
+      publish(put_instance(state, Map.merge(instance, ready)))
     end)
   end
 
@@ -388,6 +409,7 @@ defmodule Yach.Plugins do
           node: nil,
           owner: nil,
           hooks: [],
+          listeners: [],
           attempts: []
         }
     end
@@ -425,7 +447,17 @@ defmodule Yach.Plugins do
       DynamicSupervisor.start_child(Yach.Plugin.Nodes, {Yach.Plugin.Node, instance: spec})
 
     Process.monitor(owner)
-    instance = %{instance | status: :booting, reason: nil, owner: owner, node: nil, hooks: []}
+
+    instance = %{
+      instance
+      | status: :booting,
+        reason: nil,
+        owner: owner,
+        node: nil,
+        hooks: [],
+        listeners: []
+    }
+
     telemetry(:boot, instance)
     put_instance(state, instance)
   end
@@ -433,7 +465,7 @@ defmodule Yach.Plugins do
   defp retry(state, instance) do
     now = System.monotonic_time(:millisecond)
     attempts = [now | Enum.filter(instance.attempts, &(now - &1 < @attempt_window_ms))]
-    instance = %{instance | attempts: attempts, owner: nil, node: nil, hooks: []}
+    instance = %{instance | attempts: attempts, owner: nil, node: nil, hooks: [], listeners: []}
 
     if length(attempts) < @max_attempts do
       telemetry(:restart, instance)
@@ -463,7 +495,7 @@ defmodule Yach.Plugins do
       {:plugins, :node_down, instance.declaration.id}
     )
 
-    %{instance | owner: nil, node: nil, hooks: [], status: :unavailable}
+    %{instance | owner: nil, node: nil, hooks: [], listeners: [], status: :unavailable}
   end
 
   defp stop_owner(instance), do: instance

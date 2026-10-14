@@ -43,7 +43,12 @@ defmodule Yach.Plugin.Node do
          state = %{state | peer: peer, node: node},
          :ok <- activate(state) do
       Node.monitor(node, true)
-      GenServer.cast(state.catalog, {:node_ready, state.key, self(), node, hooks(state)})
+
+      GenServer.cast(
+        state.catalog,
+        {:node_ready, state.key, self(), node, hooks(state), listeners(state)}
+      )
+
       {:noreply, state}
     else
       {:error, reason} ->
@@ -117,6 +122,18 @@ defmodule Yach.Plugin.Node do
         hook_id: hook["id"],
         event: hook["event"],
         timeout: hook["timeout"],
+        node: node
+      }
+    end
+  end
+
+  defp listeners(%{key: {_scope, id}, node: node, manifest: manifest}) do
+    for listener <- manifest["listeners"] do
+      %{
+        plugin_id: id,
+        listener_id: listener["id"],
+        event: listener["event"],
+        timeout: listener["timeout"],
         node: node
       }
     end

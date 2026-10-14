@@ -46,6 +46,26 @@ defmodule Yach.Plugin.CallTest do
              Call.tool(node, "tool:nope", "yach_fixture", %{}, ctx)
   end
 
+  test "listeners return :ok, or the timeout or failure as an error", %{node: node} do
+    payload = %{"model" => "m"}
+
+    assert Call.listener(
+             node,
+             "listener:probe_model_changed",
+             "model_changed",
+             payload,
+             %{},
+             1_000
+           ) ==
+             :ok
+
+    assert {:error, %CallbackTimeout{callback_id: "listener:slow_listener", timeout: 100}} =
+             Call.listener(node, "listener:slow_listener", "turn_finished", %{}, %{}, 100)
+
+    assert {:error, %CallbackFailed{code: "unknown_callback"}} =
+             Call.listener(node, "listener:nope", "turn_finished", %{}, %{}, 1_000)
+  end
+
   test "a timeout kills the remote task", %{node: node} do
     assert {:error, %CallbackTimeout{callback_id: "hook:slow", timeout: 100}} =
              Call.hook(node, "hook:slow", "before_tool_call", %{}, %{}, 100)
