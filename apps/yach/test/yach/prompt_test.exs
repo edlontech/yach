@@ -13,10 +13,18 @@ defmodule Yach.PromptTest do
   }
 
   describe "system/3" do
-    test "without a base or skills it is the two-sentence default naming cwd" do
-      assert Prompt.system(nil, "/work", []) ==
-               "You are Yach, a coding assistant working in /work. " <>
-                 "Use the available tools to read and change files."
+    test "without a base or skills it is the default prompt naming cwd" do
+      text = Prompt.system(nil, "/work", [])
+
+      assert String.starts_with?(
+               text,
+               "You are Yach, an expert coding assistant working in /work."
+             )
+
+      assert text =~ "<tools>"
+      assert text =~ "- edit:"
+      assert text =~ "<rules>"
+      refute text =~ "<available_skills>"
     end
 
     test "keeps a custom base and appends the skills listing" do
