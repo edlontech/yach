@@ -17,6 +17,9 @@ defmodule Mix.Tasks.Yach do
     * `--cwd` - working directory for a new session; defaults to the
       current directory.
 
+  To use a ChatGPT subscription instead of an API key, sign in first with
+  `mix yach.auth login`.
+
   Run it from the umbrella root. Logs go to `~/.yach/logs/tui.log` while the
   TUI runs. `/quit` or Ctrl-C restores the terminal and stops the VM.
   """
@@ -55,8 +58,12 @@ defmodule Mix.Tasks.Yach do
 
   defp model(nil, nil) do
     case last_used() || System.get_env("YACH_MODEL") || first_available() do
-      nil -> {:error, "no model: pass --model or configure a provider API key"}
-      model -> {:ok, model}
+      nil ->
+        {:error,
+         "no model: pass --model, configure a provider API key, or run mix yach.auth login"}
+
+      model ->
+        {:ok, model}
     end
   end
 
