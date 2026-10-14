@@ -15,6 +15,8 @@ defmodule Yach.Application do
     Supervisor.start_link(
       [
         Yach.Repo,
+        {Task.Supervisor, name: Yach.Auth.Tasks},
+        Yach.Auth.ChatGPT,
         Yach.Tool.Registry,
         Yach.Tools,
         Yach.Command.Registry,
