@@ -13,6 +13,13 @@ defmodule Yach.Session.UITest do
       :ok
     end)
 
+    register("select", fn args, ctx ->
+      options = [%{label: "A", description: "first"}, %{label: "B", description: nil}]
+      result = Yach.UI.select(ctx, "Pick?", options, multi: args == "multi")
+      send(owner, {:select_result, result})
+      :ok
+    end)
+
     register("notice", fn _args, ctx ->
       Yach.UI.notify(ctx, "before")
       Yach.UI.widget(ctx, "w", ["line 1"])
@@ -97,6 +104,49 @@ defmodule Yach.Session.UITest do
     send(client, :die)
     assert_receive {:confirm_result, {:error, :client_lost}}
     assert_receive %Yach.Event{type: :ui_request_closed, data: %{request_id: ^ref2}}
+  end
+
+  test "a select request carries its options and resolves with the chosen labels", %{id: id} do
+    {:ok, client_id} = Session.attach_client(id)
+    :ok = command(id, "select")
+
+    assert_receive %Yach.Event{
+      type: :ui_request,
+      data: %{
+        request_id: ref,
+        client_id: ^client_id,
+        kind: :select,
+        prompt: "Pick?",
+        source: "core",
+        options: [%{label: "A", description: "first"}, %{label: "B", description: nil}],
+        multi: false
+      }
+    }
+
+    assert :ok = Session.ui_reply(id, ref, {:ok, ["B"]})
+    assert_receive {:select_result, {:ok, ["B"]}}
+    assert_receive %Yach.Event{type: :ui_request_closed, data: %{request_id: ^ref}}
+
+    :ok = command(id, "select", "multi")
+    assert_receive %Yach.Event{type: :ui_request, data: %{request_id: ref2, multi: true}}
+    assert :ok = Session.ui_reply(id, ref2, {:ok, ["A", "B"]})
+    assert_receive {:select_result, {:ok, ["A", "B"]}}
+  end
+
+  test "a select reply that is not a list of strings is a cancel", %{id: id} do
+    :ok = command(id, "select")
+    assert_receive {:select_result, {:error, :no_client}}
+
+    {:ok, _} = Session.attach_client(id)
+    :ok = command(id, "select")
+    assert_receive %Yach.Event{type: :ui_request, data: %{request_id: ref}}
+    assert :ok = Session.ui_reply(id, ref, {:ok, "B"})
+    assert_receive {:select_result, {:error, :cancelled}}
+
+    :ok = command(id, "select")
+    assert_receive %Yach.Event{type: :ui_request, data: %{request_id: ref2}}
+    assert :ok = Session.ui_reply(id, ref2, {:ok, [1]})
+    assert_receive {:select_result, {:error, :cancelled}}
   end
 
   test "the oldest attached client is selected and a declined confirm is {:ok, false}", %{id: id} do

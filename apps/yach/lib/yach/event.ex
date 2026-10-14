@@ -32,9 +32,11 @@ defmodule Yach.Event do
   call made by a tool, command, hook or listener.
 
   `:ui_request` has `%{request_id: reference(), client_id: String.t(), kind: :confirm |
-  :input, prompt: String.t(), source: String.t()}` and is addressed to one attached
-  client, which answers with `Yach.Session.ui_reply/3` (`{:ok, boolean()}` for a
-  confirm, `{:ok, String.t()}` for an input); `:ui_request_closed` has
+  :input | :select, prompt: String.t(), source: String.t()}` and is addressed to one
+  attached client, which answers with `Yach.Session.ui_reply/3` (`{:ok, boolean()}` for a
+  confirm, `{:ok, String.t()}` for an input, `{:ok, [String.t()]}` for a select). A
+  select also carries `options: [%{label: String.t(), description: String.t() | nil}]`
+  and `multi: boolean()`; `:ui_request_closed` has
   `%{request_id: reference()}` once a request is answered, timed out or
   cancelled. `:ui_widget` has `%{source: String.t(), key: String.t(),
   lines: [String.t()] | nil}`; `nil` removes the widget. `:ui_segment` has

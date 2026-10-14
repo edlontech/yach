@@ -9,9 +9,9 @@ defmodule Yach.UI do
   arrive in order without any further protocol. The session server is a
   `gen_statem`, which accepts these calls as `{:call, from}` events.
 
-  `confirm/3` and `input/3` wait for the oldest attached client to answer. A
-  declined prompt is `{:ok, false}`; cancellation, timeout, no client and
-  client loss are errors, never approval or input.
+  `confirm/3`, `input/3` and `select/4` wait for the oldest attached client
+  to answer. A declined prompt is `{:ok, false}`; cancellation, timeout, no
+  client and client loss are errors, never approval, input or a choice.
 
   `segment/4` sets a keyed piece of the client's status line, owned by the
   calling source so plugins never overwrite each other. When the line is too
@@ -42,12 +42,50 @@ defmodule Yach.UI do
           | {:error, :timeout | :no_client | :client_lost | :cancelled | :no_session}
   def input(context, prompt, opts), do: request(:input, context, prompt, opts)
 
-  defp request(kind, %{server: server} = context, prompt, opts)
+  @type option :: %{label: String.t(), description: String.t() | nil}
+
+  @doc """
+  Asks the user to pick from `options`, each a map with a non-empty `label`
+  and an optional `description`. Options: `multi:` (default `false`) lets the
+  user pick several; `timeout:` in ms (default 120 000).
+
+  The reply lists the chosen labels in option order, or holds the one line
+  the user typed when the client lets them answer freely instead.
+  """
+  @spec select(context(), String.t(), [option()], keyword()) ::
+          {:ok, [String.t()]}
+          | {:error, :timeout | :no_client | :client_lost | :cancelled | :no_session}
+  def select(context, prompt, options, opts \\ []) do
+    opts = Keyword.validate!(opts, multi: false, timeout: @default_confirm_timeout)
+    multi = opts[:multi]
+
+    unless is_list(options) and options != [] and Enum.all?(options, &option?/1),
+      do: raise(ArgumentError, "select options must be a non-empty list of %{label: string}")
+
+    unless is_boolean(multi), do: raise(ArgumentError, "select multi must be a boolean")
+
+    options = for o <- options, do: %{label: o.label, description: Map.get(o, :description)}
+    request(:select, context, prompt, opts, %{options: options, multi: multi})
+  end
+
+  defp option?(%{label: label} = option) when is_binary(label) and label != "",
+    do: is_nil(Map.get(option, :description)) or is_binary(option.description)
+
+  defp option?(_other), do: false
+
+  defp request(kind, context, prompt, opts, extra \\ nil)
+
+  defp request(kind, %{server: server} = context, prompt, opts, extra)
        when is_pid(server) and is_binary(prompt) do
     timeout = Keyword.get(opts, :timeout, @default_confirm_timeout)
 
     if is_integer(timeout) and timeout >= 0 do
-      GenServer.call(server, {:ui, kind, source(context), prompt, timeout}, timeout + 1_000)
+      message =
+        if extra,
+          do: {:ui, kind, source(context), prompt, timeout, extra},
+          else: {:ui, kind, source(context), prompt, timeout}
+
+      GenServer.call(server, message, timeout + 1_000)
     else
       raise ArgumentError, "#{kind} timeout must be a non-negative integer"
     end
@@ -55,7 +93,7 @@ defmodule Yach.UI do
     :exit, _ -> {:error, :timeout}
   end
 
-  defp request(_kind, _context, _prompt, _opts), do: {:error, :no_session}
+  defp request(_kind, _context, _prompt, _opts, _extra), do: {:error, :no_session}
 
   @doc "Shows `text` to the user as a transient notice in the transcript."
   @spec notify(context(), String.t()) :: :ok

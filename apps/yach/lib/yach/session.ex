@@ -86,9 +86,14 @@ defmodule Yach.Session do
 
   @doc """
   Answers a `:ui_request` addressed to the calling client. `result` is
-  `{:ok, boolean}` for confirm or `{:error, :cancelled}`.
+  `{:ok, boolean}` for a confirm, `{:ok, text}` for an input, `{:ok, labels}`
+  for a select, or `{:error, :cancelled}`.
   """
-  @spec ui_reply(String.t(), reference(), {:ok, boolean()} | {:error, :cancelled}) ::
+  @spec ui_reply(
+          String.t(),
+          reference(),
+          {:ok, boolean() | String.t() | [String.t()]} | {:error, :cancelled}
+        ) ::
           :ok | {:error, :unknown_request | SessionNotFound.t()}
   def ui_reply(id, request_id, result), do: call(id, {:ui_reply, request_id, result})
 

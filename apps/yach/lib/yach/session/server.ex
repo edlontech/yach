@@ -594,36 +594,18 @@ defmodule Yach.Session.Server do
   defp handle_common(_state, {:call, from}, {:ui, kind, source, prompt, timeout}, data)
        when kind in [:confirm, :input] and is_binary(prompt) and is_integer(timeout) and
               timeout >= 0 do
-    case data.clients do
-      [] ->
-        ui_telemetry(data, :stop, kind, source, :no_client)
-        {:keep_state, data, [{:reply, from, {:error, :no_client}}]}
+    open_request(from, kind, source, prompt, timeout, %{}, data)
+  end
 
-      [client | _] ->
-        {caller, _tag} = from
-        request_id = make_ref()
-
-        request = %{
-          from: from,
-          client_pid: client.pid,
-          caller_ref: Process.monitor(caller),
-          source: source,
-          kind: kind
-        }
-
-        ui_telemetry(data, :start, kind, source, nil)
-
-        broadcast(data, :ui_request, %{
-          request_id: request_id,
-          client_id: client.id,
-          kind: kind,
-          prompt: prompt,
-          source: source
-        })
-
-        {:keep_state, %{data | requests: Map.put(data.requests, request_id, request)},
-         [{{:timeout, {:ui, request_id}}, timeout, :ui_timeout}]}
-    end
+  defp handle_common(
+         _state,
+         {:call, from},
+         {:ui, :select, source, prompt, timeout, %{options: options, multi: multi}},
+         data
+       )
+       when is_binary(prompt) and is_integer(timeout) and timeout >= 0 and is_list(options) and
+              is_boolean(multi) do
+    open_request(from, :select, source, prompt, timeout, %{options: options, multi: multi}, data)
   end
 
   defp handle_common(_state, {:call, from}, {:ui_reply, request_id, result}, data) do
@@ -941,6 +923,42 @@ defmodule Yach.Session.Server do
     }
   end
 
+  defp open_request(from, kind, source, prompt, timeout, extra, data) do
+    case data.clients do
+      [] ->
+        ui_telemetry(data, :stop, kind, source, :no_client)
+        {:keep_state, data, [{:reply, from, {:error, :no_client}}]}
+
+      [client | _] ->
+        {caller, _tag} = from
+        request_id = make_ref()
+
+        request = %{
+          from: from,
+          client_pid: client.pid,
+          caller_ref: Process.monitor(caller),
+          source: source,
+          kind: kind
+        }
+
+        ui_telemetry(data, :start, kind, source, nil)
+
+        event =
+          Map.merge(extra, %{
+            request_id: request_id,
+            client_id: client.id,
+            kind: kind,
+            prompt: prompt,
+            source: source
+          })
+
+        broadcast(data, :ui_request, event)
+
+        {:keep_state, %{data | requests: Map.put(data.requests, request_id, request)},
+         [{{:timeout, {:ui, request_id}}, timeout, :ui_timeout}]}
+    end
+  end
+
   defp close_request(data, request_id, reply) do
     case Map.pop(data.requests, request_id) do
       {nil, _} ->
@@ -964,10 +982,16 @@ defmodule Yach.Session.Server do
 
   defp normalize_reply(:confirm, {:ok, approved}) when is_boolean(approved), do: {:ok, approved}
   defp normalize_reply(:input, {:ok, text}) when is_binary(text), do: {:ok, text}
+
+  defp normalize_reply(:select, {:ok, labels} = reply) when is_list(labels) do
+    if Enum.all?(labels, &is_binary/1), do: reply, else: {:error, :cancelled}
+  end
+
   defp normalize_reply(_kind, _other), do: {:error, :cancelled}
 
   defp outcome({:ok, true}), do: :ok
   defp outcome({:ok, text}) when is_binary(text), do: :ok
+  defp outcome({:ok, labels}) when is_list(labels), do: :ok
   defp outcome({:ok, false}), do: :declined
   defp outcome({:error, reason}), do: reason
   defp outcome(nil), do: :caller_gone
