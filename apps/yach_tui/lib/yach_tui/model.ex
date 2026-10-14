@@ -50,6 +50,7 @@ defmodule YachTui.Model do
             height: 0
 
   @request_keys [:request_id, :kind, :prompt, :source]
+  @select_keys @request_keys ++ [:options, :multi]
 
   @type focus :: :input | :transcript | :queue | :picker
   @type effect ::
@@ -66,24 +67,32 @@ defmodule YachTui.Model do
           | {:timer, :start | :stop}
           | {:command, String.t(), String.t()}
           | :load_commands
-          | {:ui_reply, reference(), {:ok, boolean() | String.t()} | {:error, :cancelled}}
+          | {:ui_reply, reference(),
+             {:ok, boolean() | String.t() | [String.t()]} | {:error, :cancelled}}
           | {:trust, Path.t()}
           | {:check_trust, Path.t()}
           | {:login, :start | {:complete, String.t()}}
           | :logout
           | {:open_browser, String.t()}
   @typedoc """
-  A modal request waiting for an answer. Confirm and input requests come
-  from `:ui_request` events addressed to this client; an input request keeps
-  the typed text in `input`. The trust prompt is a local request with id
-  `:trust`. `dialogs` is first in, first out and only its head is shown.
+  A modal request waiting for an answer. Confirm, input and select requests
+  come from `:ui_request` events addressed to this client; an input request
+  keeps the typed text in `input`. A select request keeps the highlighted row
+  in `selected` (index `length(options)` is the free-text row) and the toggled
+  rows in `checked`; once the user picks the free-text row it gains `input`
+  and behaves as an input request. The trust prompt is a local request with
+  id `:trust`. `dialogs` is first in, first out and only its head is shown.
   """
   @type request :: %{
           required(:request_id) => reference() | :trust,
-          required(:kind) => :confirm | :trust | :input,
+          required(:kind) => :confirm | :trust | :input | :select,
           required(:prompt) => String.t(),
           required(:source) => String.t(),
-          optional(:input) => String.t()
+          optional(:input) => String.t(),
+          optional(:options) => [%{label: String.t(), description: String.t() | nil}],
+          optional(:multi) => boolean(),
+          optional(:selected) => non_neg_integer(),
+          optional(:checked) => MapSet.t(non_neg_integer())
         }
   @type t :: %__MODULE__{
           session_id: String.t(),
@@ -480,21 +489,50 @@ defmodule YachTui.Model do
 
   defp dialog_key(m, _request, %Key{code: "g", modifiers: ["ctrl"]}), do: {m, [:cancel]}
 
-  defp dialog_key(m, %{kind: :input} = request, %Key{code: "enter", modifiers: []}),
+  defp dialog_key(m, %{input: _} = request, %Key{code: "enter", modifiers: []}),
     do: answer(m, request, {:ok, request.input})
 
-  defp dialog_key(m, %{kind: :input} = request, %Key{code: "esc", modifiers: []}),
+  defp dialog_key(m, %{input: _} = request, %Key{code: "esc", modifiers: []}),
     do: answer(m, request, {:error, :cancelled})
 
-  defp dialog_key(m, %{kind: :input} = request, %Key{code: "backspace"}),
+  defp dialog_key(m, %{input: _} = request, %Key{code: "backspace"}),
     do: {put_input(m, String.slice(request.input, 0..-2//1)), []}
 
-  defp dialog_key(m, %{kind: :input} = request, %Key{code: code, modifiers: modifiers})
+  defp dialog_key(m, %{input: _} = request, %Key{code: code, modifiers: modifiers})
        when modifiers in [[], ["shift"]] do
     if String.length(code) == 1, do: {put_input(m, request.input <> code), []}, else: {m, []}
   end
 
-  defp dialog_key(m, %{kind: :input}, _key), do: {m, []}
+  defp dialog_key(m, %{input: _}, _key), do: {m, []}
+
+  defp dialog_key(m, %{kind: :select} = r, %Key{code: "up", modifiers: []}),
+    do: {put_dialog(m, %{r | selected: max(r.selected - 1, 0)}), []}
+
+  defp dialog_key(m, %{kind: :select} = r, %Key{code: "down", modifiers: []}),
+    do: {put_dialog(m, %{r | selected: min(r.selected + 1, length(r.options))}), []}
+
+  defp dialog_key(m, %{kind: :select, multi: true} = r, %Key{code: " ", modifiers: []})
+       when r.selected < length(r.options) do
+    checked =
+      if MapSet.member?(r.checked, r.selected),
+        do: MapSet.delete(r.checked, r.selected),
+        else: MapSet.put(r.checked, r.selected)
+
+    {put_dialog(m, %{r | checked: checked}), []}
+  end
+
+  defp dialog_key(m, %{kind: :select} = r, %Key{code: "enter", modifiers: []}) do
+    cond do
+      r.selected == length(r.options) -> {put_dialog(m, Map.put(r, :input, "")), []}
+      r.multi and MapSet.size(r.checked) > 0 -> answer(m, r, {:ok, labels(r, r.checked)})
+      true -> answer(m, r, {:ok, labels(r, [r.selected])})
+    end
+  end
+
+  defp dialog_key(m, %{kind: :select} = r, %Key{code: "esc", modifiers: []}),
+    do: answer(m, r, {:error, :cancelled})
+
+  defp dialog_key(m, %{kind: :select}, _key), do: {m, []}
 
   defp dialog_key(m, request, %Key{code: code, modifiers: []}) when code in ["y", "enter"],
     do: answer(m, request, {:ok, true})
@@ -513,17 +551,29 @@ defmodule YachTui.Model do
     case {request.kind, reply} do
       {:trust, {:ok, true}} -> {m, [{:trust, m.cwd}]}
       {:trust, _declined} -> {m, []}
-      {_confirm_or_input, reply} -> {m, [{:ui_reply, id, reply}]}
+      {:select, {:ok, text}} when is_binary(text) -> {m, [{:ui_reply, id, {:ok, [text]}}]}
+      {_kind, reply} -> {m, [{:ui_reply, id, reply}]}
     end
+  end
+
+  defp labels(request, indexes) do
+    for {%{label: label}, index} <- Enum.with_index(request.options),
+        index in indexes,
+        do: label
   end
 
   defp dialog_request(%{kind: :input} = request),
     do: request |> Map.take(@request_keys) |> Map.put(:input, "")
 
+  defp dialog_request(%{kind: :select} = request),
+    do: request |> Map.take(@select_keys) |> Map.merge(%{selected: 0, checked: MapSet.new()})
+
   defp dialog_request(request), do: Map.take(request, @request_keys)
 
-  defp put_input(%__MODULE__{dialogs: [request | rest]} = m, text),
-    do: %{m | dialogs: [%{request | input: text} | rest]}
+  defp put_input(m, text), do: put_dialog(m, %{hd(m.dialogs) | input: text})
+
+  defp put_dialog(%__MODULE__{dialogs: [_ | rest]} = m, request),
+    do: %{m | dialogs: [request | rest]}
 
   defp submit(m, "", :text), do: {m, []}
   defp submit(m, text, :text), do: {m, [{:prompt, text}]}
@@ -575,7 +625,7 @@ defmodule YachTui.Model do
   when it has focus. A paste never reaches a dialog's hidden prompt.
   """
   @spec paste(t(), String.t()) :: {t(), [effect()]}
-  def paste(%__MODULE__{dialogs: [%{kind: :input} = request | _]} = model, content),
+  def paste(%__MODULE__{dialogs: [%{input: _} = request | _]} = model, content),
     do: {put_input(model, request.input <> content), []}
 
   def paste(%__MODULE__{dialogs: [_ | _]} = model, _content), do: {model, []}

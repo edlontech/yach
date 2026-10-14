@@ -213,6 +213,89 @@ defmodule YachTui.DialogFlowTest do
     refute ExRatatui.textarea_get_value(state(pid).textarea) =~ "sk-pasted"
   end
 
+  @db_options [
+    %{label: "Postgres", description: "Managed, already in the stack"},
+    %{label: "SQLite", description: nil}
+  ]
+  @feature_options [
+    %{label: "Caching", description: "HTTP cache"},
+    %{label: "Metrics", description: nil}
+  ]
+
+  test "a select dialog picks one option with the arrows" do
+    {id, pid} = start_app()
+    select(id, "Which database?", @db_options, [])
+    assert_screen(pid, "Which database?")
+    assert_screen(pid, "> Postgres")
+    assert_screen(pid, "Managed, already in the stack")
+    assert_screen(pid, "Type your own answer")
+    refute_screen(pid, "[space] toggle")
+    press(pid, "down")
+    assert_screen(pid, "> SQLite")
+    press(pid, "enter")
+    assert_receive {:select_result, {:ok, ["SQLite"]}}, 2_000
+    refute_screen(pid, "Which database?")
+
+    select(id, "Again?", @db_options, [])
+    assert_screen(pid, "Again?")
+    press(pid, "esc")
+    assert_receive {:select_result, {:error, :cancelled}}, 2_000
+  end
+
+  test "a multi select toggles with space and falls back to the highlighted row" do
+    {id, pid} = start_app()
+    select(id, "Which features?", @feature_options, multi: true)
+    assert_screen(pid, "> [ ] Caching")
+    assert_screen(pid, "[space] toggle")
+    press(pid, " ")
+    press(pid, "down")
+    press(pid, " ")
+    assert_screen(pid, "[x] Caching")
+    assert_screen(pid, "> [x] Metrics")
+    press(pid, "enter")
+    assert_receive {:select_result, {:ok, ["Caching", "Metrics"]}}, 2_000
+
+    select(id, "Nothing toggled?", @feature_options, multi: true)
+    assert_screen(pid, "Nothing toggled?")
+    press(pid, "down")
+    press(pid, "enter")
+    assert_receive {:select_result, {:ok, ["Metrics"]}}, 2_000
+  end
+
+  test "the last row of a select turns into a text input" do
+    {id, pid} = start_app()
+    select(id, "Which language?", @db_options, [])
+    assert_screen(pid, "Which language?")
+    press(pid, "down")
+    press(pid, "down")
+    assert_screen(pid, "> Type your own answer")
+    press(pid, "enter")
+    assert_screen(pid, "[enter] submit")
+    for code <- ["z", "i", "g"], do: press(pid, code)
+    assert_screen(pid, "> zig")
+    press(pid, "enter")
+    assert_receive {:select_result, {:ok, ["zig"]}}, 2_000
+  end
+
+  defp select(id, prompt, options, opts) do
+    name = "select_#{System.unique_integer([:positive])}"
+
+    :ok =
+      Yach.Command.Registry.register(%Yach.Command.Entry{
+        name: name,
+        description: "t",
+        dispatch: {__MODULE__, :run_select, [prompt, options, opts, self()]}
+      })
+
+    :ok = Session.command(id, name, "")
+  end
+
+  @doc false
+  def run_select(prompt, options, opts, owner, _args, ctx) do
+    send(owner, {:select_result, Yach.UI.select(ctx, prompt, options, opts)})
+    :ok
+  end
+
   defp input(id, prompt) do
     name = "input_#{System.unique_integer([:positive])}"
 

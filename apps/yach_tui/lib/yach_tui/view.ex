@@ -119,8 +119,11 @@ defmodule YachTui.View do
   defp dialog(%Model{dialogs: [request | _]}, area) do
     text =
       case request do
-        %{kind: :input, input: input} ->
+        %{input: input} ->
           request.prompt <> "\n\n> " <> input <> "\n\n[enter] submit  [esc] cancel"
+
+        %{kind: :select} ->
+          request.prompt <> "\n\n" <> select_rows(request) <> "\n\n" <> select_hint(request)
 
         _confirm ->
           request.prompt <> "\n\n[y] yes  [n] no  [esc] cancel"
@@ -131,6 +134,31 @@ defmodule YachTui.View do
   end
 
   defp dialog(_model, _area), do: []
+
+  defp select_rows(%{options: options, selected: selected, multi: multi, checked: checked}) do
+    rows =
+      options
+      |> Enum.with_index()
+      |> Enum.map(fn {option, index} ->
+        marker =
+          cond do
+            not multi -> ""
+            MapSet.member?(checked, index) -> "[x] "
+            true -> "[ ] "
+          end
+
+        row = cursor(index == selected) <> marker <> option.label
+        if option.description, do: row <> "\n      " <> option.description, else: row
+      end)
+
+    Enum.join(rows ++ [cursor(selected == length(options)) <> "Type your own answer"], "\n")
+  end
+
+  defp cursor(true), do: "> "
+  defp cursor(false), do: "  "
+
+  defp select_hint(%{multi: true}), do: "[enter] submit  [space] toggle  [esc] cancel"
+  defp select_hint(_request), do: "[enter] submit  [esc] cancel"
 
   defp picker(%Model{picker: nil}, _area), do: []
 

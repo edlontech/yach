@@ -437,6 +437,31 @@ defmodule YachTui.ModelTest do
 
   defp type(m, text), do: ExRatatui.textarea_insert_str(m.textarea, text)
 
+  describe "select dialog" do
+    test "space toggles, enter replies with the checked labels in option order", %{m: m} do
+      {m, []} = Model.effect_result(m, :attach, attach_result(client_id: "c1"))
+      ref = make_ref()
+
+      {m, []} =
+        event(m, :ui_request, %{
+          request_id: ref,
+          client_id: "c1",
+          kind: :select,
+          prompt: "Pick?",
+          source: "core",
+          options: [%{label: "A", description: "first"}, %{label: "B", description: nil}],
+          multi: true
+        })
+
+      {:noreply, m, []} = Model.handle_key(m, key("down"))
+      {:noreply, m, []} = Model.handle_key(m, key(" "))
+      {:noreply, m, []} = Model.handle_key(m, key("up"))
+      {:noreply, m, []} = Model.handle_key(m, key(" "))
+      {:noreply, m, [{:ui_reply, ^ref, {:ok, ["A", "B"]}}]} = Model.handle_key(m, key("enter"))
+      assert m.dialogs == []
+    end
+  end
+
   defp typed(m, text) do
     text
     |> String.graphemes()
