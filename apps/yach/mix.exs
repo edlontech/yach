@@ -25,7 +25,7 @@ defmodule Yach.MixProject do
     [
       {:recode, "~> 0.8", only: [:dev, :test], runtime: false},
       {:yach_sdk, in_umbrella: true},
-      {:sycophant, "~> 0.5"},
+      {:sycophant, github: "edlontech/sycophant", branch: "main"},
       {:ex_json_schema, "~> 0.11"},
       {:quiver, "~> 0.4"},
       {:mdex, "~> 0.14"},
