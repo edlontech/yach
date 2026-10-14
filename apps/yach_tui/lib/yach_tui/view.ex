@@ -1,7 +1,7 @@
 defmodule YachTui.View do
   @moduledoc """
   Turns a `YachTui.Model` into the full frame: transcript, queued prompts,
-  plugin widgets, status line and input box, with the picker and then the
+  plugin widgets, input box and status line, with the picker and then the
   current dialog as popups on top.
 
   Pure: it reads the model and returns `{widget, rect}` pairs without I/O.
@@ -10,8 +10,6 @@ defmodule YachTui.View do
   alias ExRatatui.Layout
   alias ExRatatui.Layout.Rect
   alias ExRatatui.Style
-  alias ExRatatui.Text.Line
-  alias ExRatatui.Text.Span
   alias ExRatatui.Widgets.Block
   alias ExRatatui.Widgets.Clear
   alias ExRatatui.Widgets.List
@@ -21,11 +19,11 @@ defmodule YachTui.View do
   alias ExRatatui.Widgets.WidgetList
   alias YachTui.Completion
   alias YachTui.Model
+  alias YachTui.StatusLine
   alias YachTui.Transcript
 
   @dim %Style{modifiers: [:dim]}
   @selected %Style{modifiers: [:reversed]}
-  @spinner ~w(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
 
   @spec render(Model.t(), ExRatatui.Frame.t()) :: [{ExRatatui.widget(), Rect.t()}]
   def render(model, frame) do
@@ -36,18 +34,17 @@ defmodule YachTui.View do
     else
       rows = Model.rows(model)
 
-      [transcript, queue, widgets, status, input] =
+      [transcript, queue, widgets, input, status] =
         Layout.split(area, :vertical, [
           {:fill, 1},
           {:length, rows.queue},
           {:length, rows.widgets},
-          {:length, 1},
-          {:length, rows.input}
+          {:length, rows.input},
+          {:length, 1}
         ])
 
       [
         {transcript(model), transcript},
-        {status_line(model), status},
         {%Textarea{
            state: model.textarea,
            cursor_style:
@@ -59,6 +56,7 @@ defmodule YachTui.View do
            block: %Block{title: model.cwd, borders: [:all]}
          }, input}
       ] ++
+        StatusLine.widgets(StatusLine.fit(StatusLine.items(model), status.width), status) ++
         queue_rows(model, queue) ++
         widget_rows(model, widgets) ++
         completion(model, input) ++ picker(model, area) ++ dialog(model, area)
@@ -98,39 +96,6 @@ defmodule YachTui.View do
       scroll_offset: t.scroll,
       highlight_style: if(focus == :transcript, do: @selected, else: %Style{})
     }
-  end
-
-  defp status_line(model) do
-    busy? = model.status != :idle
-
-    spans =
-      [
-        Span.new(model.model_name || ""),
-        Span.new("  "),
-        Span.new(status_text(model), style: if(busy?, do: %Style{fg: :yellow}, else: @dim)),
-        busy? && Span.new("  #{model.elapsed}s"),
-        Span.new("  " <> String.slice(model.session_id, 0, 8), style: @dim),
-        not model.transcript.reasoning? && Span.new("  thinking hidden", style: @dim),
-        model.notice && Span.new("  " <> model.notice, style: %Style{fg: :cyan})
-      ]
-      |> Enum.filter(& &1)
-
-    %Paragraph{text: [Line.new(spans)]}
-  end
-
-  defp status_text(%Model{status: :idle}), do: "idle"
-
-  defp status_text(model) do
-    glyph = Enum.at(@spinner, rem(model.elapsed, length(@spinner)))
-
-    label =
-      case model.status do
-        :compacting -> "compacting"
-        :running_tools -> "running tools"
-        :generating -> "generating"
-      end
-
-    glyph <> " " <> label
   end
 
   defp queue_rows(model, area) do

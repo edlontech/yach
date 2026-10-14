@@ -51,6 +51,34 @@ defmodule YachTui.ViewTest do
     assert draw(hidden) =~ "thinking hidden"
   end
 
+  test "the status line is the row right below the input box", %{m: m} do
+    rows = m |> draw() |> String.split("\n", trim: true)
+    bottom = Enum.find_index(rows, &String.starts_with?(&1, "\u2514"))
+    assert Enum.at(rows, bottom + 1) =~ "idle"
+    assert Enum.count(rows, &(&1 =~ "idle")) == 1
+  end
+
+  test "plugin segments align right and the lowest priority drops first", %{m: m} do
+    m = %{
+      m
+      | notice: "queue full",
+        segments: %{
+          {"p", "branch"} => %{text: "main*", color: :yellow, align: :right, priority: 0},
+          {"p", "low"} => %{text: "LOWSEG", color: nil, align: :left, priority: -10}
+        }
+    }
+
+    status = m |> draw() |> String.split("\n", trim: true) |> List.last()
+    assert String.ends_with?(String.trim_trailing(status), "main*")
+    assert String.length(String.trim_trailing(status)) == 100
+    assert status =~ "LOWSEG"
+
+    narrow = m |> draw(40) |> String.split("\n", trim: true) |> List.last()
+    refute narrow =~ "LOWSEG"
+    assert narrow =~ "idle"
+    assert narrow =~ "queue full"
+  end
+
   test "shows at most three queued prompts above the input", %{m: m} do
     two = queue(m, 2)
     assert two |> draw() |> count("queued:") == 2
@@ -81,8 +109,8 @@ defmodule YachTui.ViewTest do
     menu = %{m | completion: YachTui.Completion.match(commands, "/")}
     lines = menu |> draw() |> String.split("\n")
 
-    assert Enum.at(lines, 30 - 3 - 3) =~ "/models  switch the model"
-    assert Enum.at(lines, 30 - 3 - 2) =~ "/new     start a fresh session"
+    assert Enum.at(lines, 30 - 1 - 3 - 3) =~ "/models  switch the model"
+    assert Enum.at(lines, 30 - 1 - 3 - 2) =~ "/new     start a fresh session"
 
     refute draw(%{m | completion: YachTui.Completion.match(commands, "/x")}) =~ "/models"
     refute draw(%{menu | focus: :transcript}) =~ "/models"

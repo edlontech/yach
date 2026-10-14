@@ -79,12 +79,14 @@ defmodule YachTui.App do
          status when is_atom(status) <- Session.status(id),
          history when is_list(history) <- Session.history(id),
          queue when is_list(queue) <- Session.queue(id),
+         segments when is_map(segments) <- Session.segments(id),
          {:ok, client_id} <- Session.attach_client(id) do
       %{
         info: info,
         status: status,
         history: history,
         queue: queue,
+        segments: segments,
         client_id: client_id,
         ask_trust?: ask_trust?(info.cwd)
       }

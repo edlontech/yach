@@ -48,6 +48,12 @@ defmodule YachTui.ModelTest do
       assert %{kind: :tool, status: :interrupted} = List.last(idle.transcript.entries)
     end
 
+    test "attach replays the session's segments", %{m: m} do
+      segments = %{{"p", "k"} => %{text: "t", color: nil, align: :left, priority: 0}}
+      {m, _} = Model.effect_result(m, :attach, Map.put(attach_result(), :segments, segments))
+      assert m.segments == segments
+    end
+
     test "a failed attach shows a notice", %{m: m} do
       {m, []} = Model.effect_result(m, :attach, {:error, %SessionNotFound{session_id: "x"}})
       assert m.notice =~ "x"
@@ -359,14 +365,15 @@ defmodule YachTui.ModelTest do
       assert text == "/new  start a fresh session\n/tools  list the registered tools"
     end
 
-    test "ui events render as transcript notices and status text", %{m: m} do
+    test "ui events render as transcript notices and status-line segments", %{m: m} do
       {m, []} = event(m, :ui_notify, %{text: "read: reads"})
       assert %{kind: :notice, text: "read: reads"} = List.last(m.transcript.entries)
 
-      {m, []} = event(m, :ui_status, %{text: "busy"})
-      assert m.notice == "busy"
-      {m, []} = event(m, :ui_status, %{text: nil})
-      assert m.notice == nil
+      segment = %{text: "main", color: :green, align: :right, priority: 1}
+      {m, []} = event(m, :ui_segment, %{source: "p", key: "branch", segment: segment})
+      assert m.segments == %{{"p", "branch"} => segment}
+      {m, []} = event(m, :ui_segment, %{source: "p", key: "branch", segment: nil})
+      assert m.segments == %{}
     end
 
     test "a failed command is reported, a successful one is silent", %{m: m} do

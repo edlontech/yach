@@ -118,6 +118,19 @@ defmodule YachTui.DialogFlowTest do
     refute_screen(pid, "WIDGET LINE")
   end
 
+  test "a segment shows on the bottom row and survives a re-attach" do
+    {id, pid} = start_app()
+    server = Yach.Session.Registry.whereis({:server, id})
+    segment = %{text: "SEGMENT", color: :green, align: :right, priority: 0}
+    :ok = GenServer.call(server, {:ui, :segment, "p", "k", segment})
+    assert_screen(pid, "SEGMENT")
+    assert pid |> screen() |> String.split("\n", trim: true) |> List.last() =~ "SEGMENT"
+
+    send(pid, %Yach.Event{session_id: id, type: :session_started, data: %{}})
+    assert_screen(pid, "session recovered")
+    assert screen(pid) =~ "SEGMENT"
+  end
+
   test "a prepared event shows the effective arguments in the tool header" do
     {id, pid} = start_app()
     call = %Sycophant.ToolCall{id: "c1", name: "read", arguments: %{"path" => "original.txt"}}

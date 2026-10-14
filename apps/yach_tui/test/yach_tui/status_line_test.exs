@@ -1,0 +1,60 @@
+defmodule YachTui.StatusLineTest do
+  use ExUnit.Case, async: true
+
+  alias YachTui.Model
+  alias YachTui.StatusLine
+  alias YachTui.Transcript
+
+  defp item(text, priority, align \\ :left),
+    do: %{text: text, style: %ExRatatui.Style{}, align: align, priority: priority}
+
+  describe "fit/2" do
+    test "keeps everything that fits, counting separators and the gap between sides" do
+      items = [item("aaaa", 1), item("bb", 2), item("cc", 3, :right)]
+      # "aaaa │ bb" is 9 columns, the gap 1 and "cc" 2
+      assert StatusLine.fit(items, 12) == items
+      assert StatusLine.fit(items, 11) == [item("bb", 2), item("cc", 3, :right)]
+    end
+
+    test "drops the lowest priority first and, on a tie, the later item" do
+      items = [item("a", 5), item("b", 1), item("c", 1), item("d", 9)]
+      assert StatusLine.fit(items, 9) == [item("a", 5), item("b", 1), item("d", 9)]
+      assert StatusLine.fit(items, 5) == [item("a", 5), item("d", 9)]
+    end
+
+    test "never drops pinned items, even when they alone do not fit" do
+      items = [item("pinned text", :pinned), item("x", 100)]
+      assert StatusLine.fit(items, 5) == [item("pinned text", :pinned)]
+    end
+  end
+
+  describe "items/1" do
+    setup do
+      m = %Model{
+        session_id: "abcdef1234567",
+        model_name: "fake:m",
+        transcript: %Transcript{},
+        segments: %{
+          {"b", "k"} => %{text: "B", color: :green, align: :right, priority: 3},
+          {"a", "z"} => %{text: "A", color: nil, align: :left, priority: 0}
+        }
+      }
+
+      %{m: m}
+    end
+
+    test "core items come first, then plugin segments by source and key", %{m: m} do
+      assert Enum.map(StatusLine.items(m), & &1.text) == ["fake:m", "idle", "abcdef12", "A", "B"]
+
+      assert %{align: :right, priority: 3, style: %{fg: :green}} =
+               List.last(StatusLine.items(m))
+    end
+
+    test "thinking hidden and the notice appear only when set", %{m: m} do
+      m = %{m | notice: "queue full", transcript: Transcript.set_reasoning(m.transcript, false)}
+
+      assert ["fake:m", "idle", "abcdef12", "thinking hidden", "queue full" | _] =
+               Enum.map(StatusLine.items(m), & &1.text)
+    end
+  end
+end

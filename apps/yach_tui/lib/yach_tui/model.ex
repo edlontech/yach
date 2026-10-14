@@ -40,6 +40,7 @@ defmodule YachTui.Model do
             client_id: nil,
             dialogs: [],
             widgets: %{},
+            segments: %{},
             commands: [],
             completion: nil,
             width: 0,
@@ -96,6 +97,7 @@ defmodule YachTui.Model do
           client_id: String.t() | nil,
           dialogs: [request()],
           widgets: %{{String.t(), String.t()} => [String.t()]},
+          segments: %{{String.t(), String.t()} => map()},
           commands: [Completion.item()],
           completion: Completion.t() | nil,
           width: non_neg_integer(),
@@ -200,14 +202,18 @@ defmodule YachTui.Model do
   defp event(m, :ui_notify, %{text: text}),
     do: {transcript(m, &Transcript.notice(&1, text)), []}
 
-  defp event(m, :ui_status, %{text: text}), do: {notice(m, text), []}
-
   defp event(%__MODULE__{client_id: id} = m, :ui_request, %{client_id: id} = request)
        when is_binary(id),
        do: {%{m | dialogs: m.dialogs ++ [dialog_request(request)]}, []}
 
   defp event(m, :ui_request_closed, %{request_id: id}),
     do: {close_dialog(m, id), []}
+
+  defp event(m, :ui_segment, %{source: source, key: key, segment: nil}),
+    do: {%{m | segments: Map.delete(m.segments, {source, key})}, []}
+
+  defp event(m, :ui_segment, %{source: source, key: key, segment: segment}),
+    do: {%{m | segments: Map.put(m.segments, {source, key}, segment)}, []}
 
   defp event(m, :ui_widget, %{source: source, key: key, lines: nil}),
     do: {%{m | widgets: Map.delete(m.widgets, {source, key})}, []}
@@ -243,7 +249,8 @@ defmodule YachTui.Model do
           |> Transcript.set_reasoning(m.transcript.reasoning?),
         client_id: r[:client_id],
         dialogs: [],
-        widgets: %{}
+        widgets: %{},
+        segments: r[:segments] || %{}
     }
 
     m = ask_trust(m, r[:ask_trust?], info.cwd)
