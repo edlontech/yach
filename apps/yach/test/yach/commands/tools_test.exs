@@ -23,6 +23,6 @@ defmodule Yach.Commands.ToolsTest do
     assert String.split(text, "\n") == expected
 
     assert Enum.map(expected, &hd(String.split(&1, ":"))) ==
-             ["ask_user_question", "bash", "edit", "read", "write"]
+             ["ask_user_question", "bash", "edit", "read", "todo", "write"]
   end
 end

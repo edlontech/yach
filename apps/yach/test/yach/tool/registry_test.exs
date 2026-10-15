@@ -70,12 +70,13 @@ defmodule Yach.Tool.RegistryTest do
                Yach.Tools.Bash,
                Yach.Tools.Edit,
                Yach.Tools.Read,
+               Yach.Tools.Todo,
                Yach.Tools.Write
              ]
 
     assert {:ok, %Entry{dispatch: {Yach.Tools.Bash, :call, []}}} = Registry.lookup("bash")
 
     assert Enum.map(Registry.list(), & &1.spec.name) |> Enum.sort() ==
-             ~w(ask_user_question bash edit read write)
+             ~w(ask_user_question bash edit read todo write)
   end
 end

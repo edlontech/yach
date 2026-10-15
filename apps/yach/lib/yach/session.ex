@@ -116,6 +116,11 @@ defmodule Yach.Session do
           %{{String.t(), String.t()} => Yach.UI.segment()} | {:error, SessionNotFound.t()}
   def segments(id), do: call(id, :segments)
 
+  @doc "The widgets shown above the status line, by source and key."
+  @spec widgets(String.t()) ::
+          %{{String.t(), String.t()} => [String.t()]} | {:error, SessionNotFound.t()}
+  def widgets(id), do: call(id, :widgets)
+
   defp call(id, request) do
     case Registry.whereis({:server, id}) do
       nil -> {:error, %SessionNotFound{session_id: id}}

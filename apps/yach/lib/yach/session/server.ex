@@ -9,6 +9,7 @@ defmodule Yach.Session.Server do
   alias Yach.Session.PubSub
   alias Yach.Session.Registry
   alias Yach.Store
+  alias Yach.Todo
 
   defmodule Data do
     @moduledoc false
@@ -33,6 +34,8 @@ defmodule Yach.Session.Server do
       requests: %{},
       widgets: %{},
       segments: %{},
+      todo: Yach.Todo.new(),
+      todo_saved: Yach.Todo.new(),
       listeners: [],
       prepared: %{},
       queue: :queue.new()
@@ -54,6 +57,7 @@ defmodule Yach.Session.Server do
     {:ok, session} = opts |> Keyword.fetch!(:session) |> Map.fetch!(:id) |> Store.fetch_session()
     history = History.load(session.head_message_id)
     orphans = History.orphaned_tool_calls(history)
+    todo = Todo.from_history(history)
 
     data =
       struct!(
@@ -62,6 +66,9 @@ defmodule Yach.Session.Server do
           session: session,
           history: history,
           tasks: Registry.whereis({:tasks, session.id}),
+          todo: todo,
+          todo_saved: todo,
+          widgets: todo_widget(%{}, todo),
           started_at: System.monotonic_time()
         ] ++ Keyword.take(opts, [:tool_timeout, :command_timeout])
       )
@@ -475,6 +482,26 @@ defmodule Yach.Session.Server do
 
   defp handle_common(_state, {:call, from}, :segments, data) do
     {:keep_state, data, [{:reply, from, data.segments}]}
+  end
+
+  defp handle_common(_state, {:call, from}, :widgets, data) do
+    {:keep_state, data, [{:reply, from, data.widgets}]}
+  end
+
+  defp handle_common(_state, {:call, from}, {:todo, args}, data) do
+    case Todo.apply(data.todo, args) do
+      {:ok, todo, text} when todo == data.todo ->
+        {:keep_state, data, [{:reply, from, {:ok, text}}]}
+
+      {:ok, todo, text} ->
+        widgets = todo_widget(data.widgets, todo)
+        lines = widgets[{"core", "todo"}]
+        broadcast(data, :ui_widget, %{source: "core", key: "todo", lines: lines})
+        {:keep_state, %{data | todo: todo, widgets: widgets}, [{:reply, from, {:ok, text}}]}
+
+      {:error, _message} = error ->
+        {:keep_state, data, [{:reply, from, error}]}
+    end
   end
 
   defp handle_common(_state, {:call, from}, {:dequeue, id}, data) do
@@ -1005,6 +1032,13 @@ defmodule Yach.Session.Server do
   end
 
   defp persist(data, message, publish? \\ true) do
+    {message, data} =
+      if data.todo == data.todo_saved,
+        do: {message, data},
+        else:
+          {%{message | metadata: Map.put(message.metadata || %{}, "todo", data.todo)},
+           %{data | todo_saved: data.todo}}
+
     {:ok, row} =
       Store.insert_message(%{
         session_id: data.session.id,
@@ -1017,6 +1051,13 @@ defmodule Yach.Session.Server do
   end
 
   defp status(data, status), do: tap(data, &broadcast(&1, :status_changed, %{status: status}))
+
+  defp todo_widget(widgets, todo) do
+    case Todo.widget_lines(todo) do
+      nil -> Map.delete(widgets, {"core", "todo"})
+      lines -> Map.put(widgets, {"core", "todo"}, lines)
+    end
+  end
 
   # Listeners seen for the first time (a plugin that became ready, or a new
   # node after a restart) get session_started, so they can set their segments.
