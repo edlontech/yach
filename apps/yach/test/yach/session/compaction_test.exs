@@ -40,6 +40,17 @@ defmodule Yach.Session.CompactionTest do
            ]
   end
 
+  test "markers carry a non-empty task list after the summary" do
+    assert Compaction.marker("s", :auto, nil, nil, "") == Compaction.marker("s", :auto, nil, nil)
+
+    content = Compaction.marker("s", :auto, nil, nil, "#1 [ ] a").content
+
+    assert content ==
+             Compaction.marker("s", :auto, nil, nil).content <>
+               "\n\nCurrent task list (already includes the changes in the messages that follow):" <>
+               "\n<tasks>\n#1 [ ] a\n</tasks>"
+  end
+
   test "markers preserve storage metadata and summary framing" do
     message = Compaction.marker("keep this", :manual, "tail", 123)
     assert message.role == :user

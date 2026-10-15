@@ -22,6 +22,38 @@ defmodule Yach.Session.CompactionFlowTest do
     :ok
   end
 
+  test "the marker carries the task list and todo changes leave the system prompt alone" do
+    stub_model(fn
+      :summary, messages, _opts -> response(messages, "SUMMARY")
+      :turn, messages, _opts -> response(messages, "reply")
+    end)
+
+    id = start_session()
+    prime(id)
+    assert_receive {:request, :turn, [%{role: :system} = system | _]}
+
+    server = Yach.Session.Registry.whereis({:server, id})
+    assert {:ok, _} = GenServer.call(server, {:todo, %{"action" => "create", "subject" => "a"}})
+    assert :ok = Session.prompt(id, "two")
+    events_until(:turn_finished)
+
+    marker = Enum.find(Session.history(id), &Compaction.marker?/1)
+    assert marker.message.content =~ "<tasks>\n#1 [ ] a\n</tasks>"
+    assert_receive {:request, :turn, [^system | _]}
+  end
+
+  test "a marker without tasks has no task block" do
+    stub_model(fn
+      :summary, messages, _opts -> response(messages, "SUMMARY")
+      :turn, messages, _opts -> response(messages, "reply")
+    end)
+
+    id = start_session()
+    {_events, history} = compact_once(id)
+    marker = Enum.find(history, &Compaction.marker?/1)
+    refute marker.message.content =~ "<tasks>"
+  end
+
   test "compacts before the next prompt once usage crosses the threshold" do
     handler = "compaction-#{Ecto.UUID.generate()}"
 

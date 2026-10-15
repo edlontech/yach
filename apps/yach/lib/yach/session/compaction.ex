@@ -37,14 +37,19 @@ defmodule Yach.Session.Compaction do
   def marker?(%{message: %{metadata: metadata}}),
     do: is_map(metadata) and is_map(metadata["compaction"])
 
-  @doc "Builds the user summary message stored as an append-only compaction marker."
-  @spec marker(String.t(), reason(), String.t() | nil, non_neg_integer() | nil) ::
+  @doc """
+  Builds the user summary message stored as an append-only compaction marker.
+
+  A non-empty `tasks` (the session's `Yach.Todo.render/1`) follows the summary,
+  so the model keeps the task list once older `todo` calls leave its view.
+  """
+  @spec marker(String.t(), reason(), String.t() | nil, non_neg_integer() | nil, String.t()) ::
           Sycophant.Message.t()
-  def marker(summary, reason, first_kept_id, tokens_before) do
+  def marker(summary, reason, first_kept_id, tokens_before, tasks \\ "") do
     message =
       Sycophant.Message.user(
         "The conversation before this point was compacted. Summary:\n\n<summary>\n" <>
-          summary <> "\n</summary>"
+          summary <> "\n</summary>" <> tasks_block(tasks)
       )
 
     %{
@@ -57,6 +62,13 @@ defmodule Yach.Session.Compaction do
           }
         }
     }
+  end
+
+  defp tasks_block(""), do: ""
+
+  defp tasks_block(tasks) do
+    "\n\nCurrent task list (already includes the changes in the messages that follow):" <>
+      "\n<tasks>\n" <> tasks <> "\n</tasks>"
   end
 
   @doc "Estimates tokens from content bytes and JSON-encoded tool arguments."

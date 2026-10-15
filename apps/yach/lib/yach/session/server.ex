@@ -246,7 +246,8 @@ defmodule Yach.Session.Server do
     case result do
       {:ok, summary} ->
         %{reason: reason, first_kept_id: first_kept_id, tokens_before: tokens} = compaction
-        data = persist(data, Compaction.marker(summary, reason, first_kept_id, tokens))
+        tasks = Todo.render(data.todo)
+        data = persist(data, Compaction.marker(summary, reason, first_kept_id, tokens, tasks))
         compaction_finished(data, compaction, :ok)
         resume(data, compaction.then)
 
