@@ -23,10 +23,12 @@ defmodule Yach.MixProject do
 
   defp deps do
     [
+      {:bandit, "~> 1.8", only: :dev, runtime: false},
       {:recode, "~> 0.8", only: [:dev, :test], runtime: false},
       {:yach_sdk, in_umbrella: true},
       {:sycophant, github: "edlontech/sycophant", branch: "main"},
       {:ex_json_schema, "~> 0.11"},
+      {:tidewave, "~> 0.5", only: :dev, runtime: false},
       {:quiver, "~> 0.4"},
       {:mdex, "~> 0.14"},
       {:gen_state_machine, "~> 3.0"},
