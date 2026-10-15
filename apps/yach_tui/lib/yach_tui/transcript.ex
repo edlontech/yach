@@ -443,12 +443,29 @@ defmodule YachTui.Transcript do
   defp widget_for(%Entry{kind: :notice, text: text}, _width),
     do: %Paragraph{text: text, style: @dim, wrap: true}
 
+  defp tool_header(%Entry{tool_call: %{name: "todo", arguments: arguments}} = e),
+    do: "todo #{todo_summary(arguments)}  #{tool_status(e)}"
+
   defp tool_header(%Entry{tool_call: call} = e),
     do: "#{call.name} #{summary(call.arguments)}  #{tool_status(e)}"
 
   defp summary(%{"path" => path}) when is_binary(path), do: path
   defp summary(%{"command" => command}) when is_binary(command), do: first_line(command)
   defp summary(arguments), do: inspect(arguments)
+
+  defp todo_summary(%{"action" => "create", "subject" => subject}) when is_binary(subject),
+    do: "create: " <> first_line(subject)
+
+  defp todo_summary(%{"action" => "update", "id" => id, "status" => status})
+       when is_integer(id) and is_binary(status),
+       do: "update ##{id} \u2192 #{status}"
+
+  defp todo_summary(%{"action" => action, "id" => id})
+       when action in ["update", "get", "delete"] and is_integer(id),
+       do: "#{action} ##{id}"
+
+  defp todo_summary(%{"action" => action}) when is_binary(action), do: action
+  defp todo_summary(_arguments), do: ""
 
   defp tool_style(%Entry{status: :pending}), do: %Style{fg: :yellow, bg: @tool_bg}
   defp tool_style(%Entry{status: :error}), do: %Style{fg: :light_red, bg: @tool_bg}

@@ -89,6 +89,7 @@ defmodule YachTui.App do
          history when is_list(history) <- Session.history(id),
          queue when is_list(queue) <- Session.queue(id),
          segments when is_map(segments) <- Session.segments(id),
+         widgets when is_map(widgets) <- Session.widgets(id),
          {:ok, client_id} <- Session.attach_client(id) do
       %{
         info: info,
@@ -96,6 +97,7 @@ defmodule YachTui.App do
         history: history,
         queue: queue,
         segments: segments,
+        widgets: widgets,
         client_id: client_id,
         ask_trust?: ask_trust?(info.cwd)
       }

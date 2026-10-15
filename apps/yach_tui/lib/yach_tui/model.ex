@@ -268,7 +268,7 @@ defmodule YachTui.Model do
           |> Transcript.set_reasoning(m.transcript.reasoning?),
         client_id: r[:client_id],
         dialogs: [],
-        widgets: %{},
+        widgets: r[:widgets] || %{},
         segments: r[:segments] || %{}
     }
 

@@ -26,6 +26,14 @@ defmodule YachTui.ModelTest do
       assert m.transcript.viewport == 24 - 1 - 0 - 3
     end
 
+    test "attach shows the session's current widgets", %{m: m} do
+      widgets = %{{"core", "todo"} => ["tasks 0/1 done"]}
+      {m, _effects} = Model.effect_result(m, :attach, attach_result(widgets: widgets))
+      assert m.widgets == widgets
+      {m, _effects} = Model.effect_result(m, :attach, attach_result())
+      assert m.widgets == %{}
+    end
+
     test "attaching to a busy session starts the clock, an idle one stops it", %{m: m} do
       {m, effects} = Model.effect_result(m, :attach, attach_result(status: :generating))
       assert effects == [{:timer, :start}]

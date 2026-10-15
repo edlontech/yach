@@ -366,6 +366,26 @@ defmodule YachTui.TranscriptTest do
     refute widget.text =~ "mcp "
   end
 
+  test "todo calls get a compact header per action" do
+    for {arguments, header} <- [
+          {%{"action" => "create", "subject" => "Write tests"}, "todo create: Write tests"},
+          {%{"action" => "update", "id" => 3, "status" => "completed"},
+           "todo update #3 \u2192 completed"},
+          {%{"action" => "update", "id" => 3, "subject" => "x"}, "todo update #3  "},
+          {%{"action" => "get", "id" => 2}, "todo get #2"},
+          {%{"action" => "delete", "id" => 2}, "todo delete #2"},
+          {%{"action" => "list", "status" => "pending"}, "todo list  "},
+          {%{"action" => "clear"}, "todo clear"},
+          {%{"action" => "create"}, "todo create  "},
+          {%{}, "todo  "}
+        ] do
+      call = %ToolCall{id: "t", name: "todo", arguments: arguments}
+      t = Transcript.tool_started(Transcript.from_history([], 80, 10, true), call)
+      [{widget, _height}] = Transcript.items(t)
+      assert widget.text =~ header, inspect(arguments)
+    end
+  end
+
   test "resize re-measures entries for the new width" do
     t =
       Transcript.notice(Transcript.from_history([], 80, 10, true), String.duplicate("word ", 12))
