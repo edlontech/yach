@@ -59,6 +59,34 @@ defmodule Yach.ProviderChatGPTTest do
     assert_receive {:chunk, %Sycophant.StreamChunk{type: :done}}
   end
 
+  test "keys the prompt cache by session for ChatGPT and API requests" do
+    Mimic.expect(Yach.Auth.ChatGPT, :access_token, fn -> {:ok, "test-access-token"} end)
+
+    Mimic.expect(Sycophant, :generate_text, fn "openai:test-slug", _messages, opts ->
+      assert opts[:credentials] == %{access_token: "test-access-token", session_id: "sess-1"}
+      assert opts[:cache_key] == "sess-1"
+      {:error, %Sycophant.Error.Provider.RateLimited{}}
+    end)
+
+    assert {:error, _} =
+             Yach.Provider.request("chatgpt:test-slug", nil, [], fn _ -> :ok end,
+               tools: [],
+               session: "sess-1"
+             )
+
+    Mimic.expect(Sycophant, :generate_text, fn "openai:test-slug", _messages, opts ->
+      refute Keyword.has_key?(opts, :credentials)
+      assert opts[:cache_key] == "sess-1"
+      {:error, %Sycophant.Error.Provider.RateLimited{}}
+    end)
+
+    assert {:error, _} =
+             Yach.Provider.request("openai:test-slug", nil, [], fn _ -> :ok end,
+               tools: [],
+               session: "sess-1"
+             )
+  end
+
   for {code, reason} <- [
         {"subscription_sharing_usage_limit_exceeded", :usage_limit},
         {"subscription_sharing_user_not_eligible", :not_eligible},

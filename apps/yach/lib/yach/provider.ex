@@ -12,20 +12,26 @@ defmodule Yach.Provider do
   `opts` must carry `tools:`, the plain specs the session's snapshot exposes;
   only those are advertised to the model. `chatgpt:` models use the ChatGPT
   session's access token; other models keep their configured credentials.
+
+  `session:` is a stable id for the conversation, used as the prompt cache
+  key so consecutive turns hit the provider's cache. The ChatGPT plan route
+  ignores the body key and routes by the `session_id` header instead, which
+  Sycophant sends when the credentials carry `:session_id`.
   """
   @spec request(
           String.t(),
           String.t() | nil,
           [Sycophant.Message.t()],
           (Sycophant.StreamChunk.t() -> any()),
-          tools: [Yach.Tool.specification()]
+          tools: [Yach.Tool.specification()],
+          session: String.t() | nil
         ) ::
           {:ok, Sycophant.Message.t()} | {:error, Yach.Error.Provider.RequestFailed.t()}
   def request("chatgpt:" <> slug, system_prompt, history, stream, opts) do
     with {:ok, token} <- Yach.Auth.ChatGPT.access_token(),
          {:error, %RequestFailed{cause: cause} = failed} <-
            generate("openai:" <> slug, system_prompt, history, stream, opts,
-             credentials: %{access_token: token}
+             credentials: chat_gpt_credentials(token, opts[:session])
            ) do
       {:error, %{failed | cause: chat_gpt_error(cause) || cause}}
     else
@@ -40,7 +46,7 @@ defmodule Yach.Provider do
   defp generate(model, system_prompt, history, stream, opts, extra) do
     messages = maybe_system(system_prompt) ++ history
     tools = opts |> Keyword.fetch!(:tools) |> Enum.map(&to_sycophant/1)
-    opts = [tools: tools, stream: stream] ++ extra
+    opts = [tools: tools, stream: stream] ++ cache_key(opts[:session]) ++ extra
 
     case Sycophant.generate_text(model, messages, opts) do
       {:ok, response} ->
@@ -59,6 +65,12 @@ defmodule Yach.Provider do
         {:error, %RequestFailed{cause: cause}}
     end
   end
+
+  defp cache_key(nil), do: []
+  defp cache_key(session), do: [cache_key: session]
+
+  defp chat_gpt_credentials(token, nil), do: %{access_token: token}
+  defp chat_gpt_credentials(token, session), do: %{access_token: token, session_id: session}
 
   @doc "Converts a plain `Yach.Tool.specification/0` into the provider's tool struct."
   @spec to_sycophant(Yach.Tool.specification()) :: Sycophant.Tool.t()

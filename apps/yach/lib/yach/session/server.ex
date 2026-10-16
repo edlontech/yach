@@ -765,7 +765,7 @@ defmodule Yach.Session.Server do
          {:ok, %{system_prompt: prompt, context: blocks}} <-
            Yach.Hooks.before_model(snapshot, payload, context) do
       history = Enum.map(rows, & &1.message) ++ extra
-      safe_request(model, join_prompt([prompt | blocks]), history, stream, specs)
+      safe_request(model, join_prompt([prompt | blocks]), history, stream, specs, context)
     end
   end
 
@@ -778,8 +778,11 @@ defmodule Yach.Session.Server do
 
   # Re-raises any provider crash as a generic error so the original reason,
   # which may carry request contents, never reaches the crash log.
-  defp safe_request(model, system_prompt, history, stream, specs) do
-    Yach.Provider.request(model, system_prompt, history, stream, tools: specs)
+  defp safe_request(model, system_prompt, history, stream, specs, context) do
+    Yach.Provider.request(model, system_prompt, history, stream,
+      tools: specs,
+      session: context.session_id
+    )
   catch
     _, _ -> raise request_failed()
   end
