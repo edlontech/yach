@@ -37,6 +37,15 @@ defmodule Yach.PromptTest do
       assert text =~ "read its SKILL.md with the read tool"
     end
 
+    test "appends AGENTS.md instructions before the skills listing" do
+      text = Prompt.system("base", "/work", [@skill], [{"/home/me/.yach/AGENTS.md", "be nice"}])
+
+      assert String.starts_with?(text, "base\n\n# Instructions\n\n")
+
+      assert text =~
+               "<instructions path=\"/home/me/.yach/AGENTS.md\">\nbe nice\n</instructions>\n\n# Skills"
+    end
+
     test "escapes markup in names and descriptions" do
       text = Prompt.system(nil, "/work", [%{@skill | description: "a <b> & c"}])
       assert text =~ "<description>a &lt;b&gt; &amp; c</description>"

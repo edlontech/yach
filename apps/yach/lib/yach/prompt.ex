@@ -1,7 +1,7 @@
 defmodule Yach.Prompt do
   @moduledoc """
   Builds the text sent to the model: the system prompt with its skills
-  listing, and user messages that carry armed skills. Pure functions, no IO.
+  listing and AGENTS.md instructions, and user messages that carry armed skills. Pure functions, no IO.
   """
 
   alias Yach.Skill
@@ -15,13 +15,23 @@ defmodule Yach.Prompt do
   folder.
   """
 
+  @instructions_intro """
+  # Instructions
+
+  Instructions from AGENTS.md files. Follow them; when they conflict, the \
+  later (more specific) file wins.
+  """
+
   @doc """
   The system prompt: `base` when given, otherwise a short default naming
-  `cwd`, followed by an `<available_skills>` listing when `skills` is not empty.
+  `cwd`, followed by the `{path, text}` `instructions` (AGENTS.md files) and
+  an `<available_skills>` listing when `skills` is not empty.
   """
-  @spec system(String.t() | nil, Path.t(), [Skill.t()]) :: String.t()
-  def system(base, cwd, skills) do
+  @spec system(String.t() | nil, Path.t(), [Skill.t()], [{Path.t(), String.t()}]) ::
+          String.t()
+  def system(base, cwd, skills, instructions \\ []) do
     base = if is_binary(base) and base != "", do: base, else: default(cwd)
+    base = base <> instructions(instructions)
 
     case skills do
       [] -> base
@@ -77,6 +87,17 @@ defmodule Yach.Prompt do
     what the user already knows.
     </rules>\
     """
+  end
+
+  defp instructions([]), do: ""
+
+  defp instructions(files) do
+    blocks =
+      Enum.map_join(files, "\n", fn {path, text} ->
+        "<instructions path=\"#{path}\">\n#{text}\n</instructions>"
+      end)
+
+    "\n\n" <> @instructions_intro <> "\n" <> blocks
   end
 
   defp listing(skills) do

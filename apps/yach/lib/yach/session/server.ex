@@ -757,7 +757,13 @@ defmodule Yach.Session.Server do
   end
 
   defp prepare_request(base, rows, model, stream, context, extra \\ []) do
-    system_prompt = Yach.Prompt.system(base, context.cwd, Yach.Skills.list(context.cwd))
+    system_prompt =
+      Yach.Prompt.system(
+        base,
+        context.cwd,
+        Yach.Skills.list(context.cwd),
+        Yach.Instructions.list(context.cwd)
+      )
 
     with {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
          specs = Enum.map(snapshot.tools, & &1.spec),
