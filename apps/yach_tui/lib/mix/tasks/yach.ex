@@ -14,6 +14,8 @@ defmodule Mix.Tasks.Yach do
       recently used session, then `YACH_MODEL`, then the first model in
       `Yach.Models.available/0`. Change it later with `/models`.
     * `--resume` - id of a saved session to resume, with its own model.
+    * `--mode` - permission mode: ask, auto or yolo. New sessions default to
+      `YACH_MODE`, then ask; resumed sessions keep their mode unless overridden.
     * `--cwd` - working directory for a new session; defaults to the
       current directory.
 
@@ -28,13 +30,14 @@ defmodule Mix.Tasks.Yach do
   @impl true
   def run(args) do
     {opts, _rest} =
-      OptionParser.parse!(args, strict: [model: :string, resume: :string, cwd: :string])
+      OptionParser.parse!(args,
+        strict: [model: :string, resume: :string, cwd: :string, mode: :string]
+      )
 
     Mix.Task.run("app.start")
 
     id =
-      with {:ok, model} <- model(opts[:resume], opts[:model]),
-           {:ok, id} <- session(opts[:resume], model, opts[:cwd]) do
+      with {:ok, id} <- open_session(opts) do
         id
       else
         {:error, error} -> fail("could not open the session: #{message(error)}")
@@ -70,10 +73,34 @@ defmodule Mix.Tasks.Yach do
   defp last_used, do: Yach.Sessions.list() |> List.first() |> then(&(&1 && &1.model))
   defp first_available, do: Yach.Models.available() |> List.first() |> then(&(&1 && &1.spec))
 
-  defp session(nil, model, cwd),
-    do: Yach.Sessions.start(model: model, cwd: Path.expand(cwd || File.cwd!()))
+  @doc false
+  def open_session(opts) do
+    with {:ok, mode} <- parse_mode(opts[:mode]),
+         {:ok, model} <- model(opts[:resume], opts[:model]) do
+      case opts[:resume] do
+        nil ->
+          Yach.Sessions.start(
+            model: model,
+            cwd: Path.expand(opts[:cwd] || File.cwd!()),
+            mode: mode
+          )
 
-  defp session(id, _model, _cwd), do: Yach.Sessions.resume(id)
+        id ->
+          with {:ok, ^id} <- Yach.Sessions.resume(id),
+               :ok <- if(opts[:mode], do: Yach.Session.set_mode(id, mode), else: :ok),
+               do: {:ok, id}
+      end
+    end
+  end
+
+  defp parse_mode(nil), do: {:ok, Yach.Permissions.Mode.default()}
+
+  defp parse_mode(text) do
+    case Yach.Permissions.Mode.parse(text) do
+      {:ok, _} = ok -> ok
+      :error -> {:error, "unknown mode #{text}; use ask, auto or yolo"}
+    end
+  end
 
   defp message(error) when is_exception(error), do: Exception.message(error)
   defp message(error), do: inspect(error)

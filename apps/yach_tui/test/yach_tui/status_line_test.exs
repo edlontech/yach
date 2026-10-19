@@ -44,7 +44,14 @@ defmodule YachTui.StatusLineTest do
     end
 
     test "core items come first, then plugin segments by source and key", %{m: m} do
-      assert Enum.map(StatusLine.items(m), & &1.text) == ["fake:m", "idle", "abcdef12", "A", "B"]
+      assert Enum.map(StatusLine.items(m), & &1.text) == [
+               "fake:m",
+               "idle",
+               "abcdef12",
+               "ask",
+               "A",
+               "B"
+             ]
 
       assert %{align: :right, priority: 3, style: %{fg: :green}} =
                List.last(StatusLine.items(m))

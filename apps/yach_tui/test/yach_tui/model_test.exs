@@ -222,7 +222,10 @@ defmodule YachTui.ModelTest do
 
     test "Enter runs slash commands", %{m: m} do
       assert {:noreply, _, [{:open_picker, :sessions}]} = submit(m, "/resume")
-      assert {:noreply, _, [{:start, [model: "fake:m", cwd: "/tmp"]}]} = submit(m, "/new")
+
+      assert {:noreply, _, [{:start, [model: "fake:m", cwd: "/tmp", mode: :ask]}]} =
+               submit(m, "/new")
+
       assert {:stop, _, []} = submit(m, "/quit")
       assert {:noreply, _, []} = submit(m, "/help")
       assert {:noreply, _, [{:command, "tools", "a b"}]} = submit(m, "/tools a b")
@@ -413,7 +416,9 @@ defmodule YachTui.ModelTest do
       {set, []} = Model.effect_result(m, {:set_model, "fake:next"}, :ok)
       assert set.model_name == "fake:next"
       assert set.notice == "model set to fake:next"
-      assert {:noreply, _, [{:start, [model: "fake:next", cwd: "/tmp"]}]} = submit(set, "/new")
+
+      assert {:noreply, _, [{:start, [model: "fake:next", cwd: "/tmp", mode: :ask]}]} =
+               submit(set, "/new")
 
       {failed, []} =
         Model.effect_result(m, {:set_model, "x"}, {:error, %SessionNotFound{session_id: "s"}})

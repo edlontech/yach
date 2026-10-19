@@ -43,6 +43,7 @@ defmodule YachTui.StatusLine do
         item(String.slice(model.session_id, 0, 8), @dim, 50),
         not model.transcript.reasoning? && item("thinking hidden", @dim, 60),
         model.notice && item(model.notice, %Style{fg: :cyan}, :pinned),
+        item(to_string(model.permission_mode), mode_style(model.permission_mode), 90),
         context(model.usage),
         cost(model.usage.cost),
         cache(model.usage)
@@ -90,6 +91,10 @@ defmodule YachTui.StatusLine do
 
   defp item(text, style, priority, align \\ :left),
     do: %{text: text, style: style, align: align, priority: priority}
+
+  defp mode_style(:ask), do: @dim
+  defp mode_style(:auto), do: %Style{fg: :yellow}
+  defp mode_style(:yolo), do: %Style{fg: :red}
 
   defp context(%Usage{context: nil}), do: nil
 

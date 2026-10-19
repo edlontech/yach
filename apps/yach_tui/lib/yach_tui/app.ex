@@ -130,6 +130,7 @@ defmodule YachTui.App do
     do: Yach.MCP.Catalog.servers(Yach.Plugins.scope_keys(model.cwd))
 
   defp execute({:set_model, spec}, model), do: Session.set_model(model.session_id, spec)
+  defp execute({:set_mode, mode}, model), do: Session.set_mode(model.session_id, mode)
   defp execute({:start, opts}, _model), do: Sessions.start(opts)
   defp execute({:resume, id}, _model), do: Sessions.resume(id)
   defp execute({:fork, row_id}, model), do: Sessions.fork(model.session_id, row_id)

@@ -27,6 +27,7 @@ defmodule YachTui.Model do
 
   defstruct session_id: nil,
             model_name: nil,
+            permission_mode: :ask,
             cwd: nil,
             status: :idle,
             turn_started_at: nil,
@@ -60,6 +61,7 @@ defmodule YachTui.Model do
           | {:dequeue, String.t()}
           | {:open_picker, :sessions | :models | :skills | :mcp}
           | {:set_model, String.t()}
+          | {:set_mode, :ask | :auto | :yolo}
           | {:start, keyword()}
           | {:resume, String.t()}
           | {:fork, String.t()}
@@ -97,6 +99,7 @@ defmodule YachTui.Model do
   @type t :: %__MODULE__{
           session_id: String.t(),
           model_name: String.t() | nil,
+          permission_mode: :ask | :auto | :yolo,
           cwd: Path.t() | nil,
           status: :idle | :generating | :running_tools | :compacting,
           turn_started_at: integer() | nil,
@@ -216,6 +219,7 @@ defmodule YachTui.Model do
     do: {%{m | notice: "session recovered"}, [:attach]}
 
   defp event(m, :model_changed, %{model: model}), do: {set_model(m, model), []}
+  defp event(m, :mode_changed, %{mode: mode}), do: {%{m | permission_mode: mode}, []}
 
   defp event(m, :ui_notify, %{text: text}),
     do: {transcript(m, &Transcript.notice(&1, text)), []}
@@ -258,6 +262,7 @@ defmodule YachTui.Model do
     m = %{
       m
       | model_name: info.model,
+        permission_mode: Map.get(info, :permission_mode, :ask),
         cwd: info.cwd,
         status: status,
         queue: queue,
@@ -315,6 +320,11 @@ defmodule YachTui.Model do
     do: {notice(set_model(m, model), "model set to #{model}"), []}
 
   defp result(m, {:set_model, _model}, {:error, error}), do: {notice(m, message(error)), []}
+
+  defp result(m, {:set_mode, mode}, :ok),
+    do: {notice(%{m | permission_mode: mode}, "mode: #{mode}"), []}
+
+  defp result(m, {:set_mode, _mode}, {:error, error}), do: {notice(m, message(error)), []}
 
   defp result(m, {action, _arg}, {:ok, id}) when action in [:start, :resume, :fork],
     do: {m, [{:switch, id}]}
@@ -397,6 +407,9 @@ defmodule YachTui.Model do
 
   defp key(%__MODULE__{dialogs: [request | _]} = m, %Key{} = key),
     do: dialog_key(m, request, key)
+
+  defp key(m, %Key{code: "back_tab"}),
+    do: {m, [{:set_mode, Yach.Permissions.Mode.next(m.permission_mode)}]}
 
   defp key(m, %Key{code: "t", modifiers: ["ctrl"]}), do: {toggle_reasoning(m), []}
 
@@ -578,7 +591,10 @@ defmodule YachTui.Model do
   defp submit(m, "", :text), do: {m, []}
   defp submit(m, text, :text), do: {m, [{:prompt, text}]}
   defp submit(m, _text, {:command, :quit}), do: {:stop, m, []}
-  defp submit(m, _text, {:command, :new}), do: {m, [{:start, model: m.model_name, cwd: m.cwd}]}
+
+  defp submit(m, _text, {:command, :new}),
+    do: {m, [{:start, model: m.model_name, cwd: m.cwd, mode: m.permission_mode}]}
+
   defp submit(m, _text, {:command, :resume}), do: {m, [{:open_picker, :sessions}]}
   defp submit(m, _text, {:command, :models}), do: {m, [{:open_picker, :models}]}
   defp submit(m, _text, {:command, :skills}), do: {m, [{:open_picker, :skills}]}
