@@ -20,6 +20,22 @@ defmodule Yach.Tools.BashTest do
     assert String.ends_with?(out, "2500\n")
   end
 
+  @tag :tmp_dir
+  test "closes stdin so a command that reads it finishes instead of hanging", %{tmp_dir: cwd} do
+    ctx = %{session_id: "s", tool_call_id: "c", cwd: cwd}
+    task = Task.async(fn -> Bash.call(%{"command" => "cat"}, ctx) end)
+    assert Task.await(task, 5_000) == {:ok, ""}
+  end
+
+  @tag :tmp_dir
+  test "keeps stderr, pipelines and the exit status", %{tmp_dir: cwd} do
+    ctx = %{session_id: "s", tool_call_id: "c", cwd: cwd}
+    File.write!(Path.join(cwd, "a.txt"), "needle\n")
+    assert {:ok, "boom\n\n[exit 3]"} = Bash.call(%{"command" => "echo boom >&2; exit 3"}, ctx)
+    assert {:ok, output} = Bash.call(%{"command" => "ls | head -20"}, ctx)
+    assert output =~ "a.txt"
+  end
+
   test "exposes a manual tool with string-keyed schema" do
     spec = Bash.spec()
     assert spec.function == nil

@@ -4,6 +4,9 @@ defmodule Yach.Tools.Bash do
 
   Output is capped at 2000 lines and 50 KB, keeping the tail, where errors
   and summaries usually are. A leading note says how much was dropped.
+
+  Standard input is closed, so a command that reads stdin (`cat`, `wc`,
+  `rg` without a path) sees EOF instead of blocking on the port forever.
   """
   @behaviour Yach.Tool
 
@@ -28,7 +31,9 @@ defmodule Yach.Tools.Bash do
 
   @impl true
   def call(%{"command" => command}, %{cwd: cwd}) when is_binary(command) do
-    {output, code} = System.cmd("sh", ["-c", command], cd: cwd, stderr_to_stdout: true)
+    {output, code} =
+      System.shell(command, cd: cwd, stderr_to_stdout: true, close_stdin: true)
+
     output = truncate(output)
     if code == 0, do: {:ok, output}, else: {:ok, output <> "\n[exit #{code}]"}
   end
