@@ -206,9 +206,9 @@ defmodule Yach.Session.MCPSessionTest do
     {:ok, _client} = Session.attach_client(id)
     :ok = Session.prompt(id, "destroy")
 
-    assert_receive %Yach.Event{type: :ui_request, data: %{kind: :confirm} = request}, 5_000
+    assert_receive %Yach.Event{type: :ui_request, data: %{kind: :select} = request}, 5_000
     assert String.starts_with?(request.prompt, "Run MCP tool?")
-    :ok = Session.ui_reply(id, request.request_id, {:ok, false})
+    :ok = Session.ui_reply(id, request.request_id, {:ok, ["Deny"]})
 
     assert_receive %Yach.Event{
                      type: :tool_call_finished,

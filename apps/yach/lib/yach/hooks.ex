@@ -3,7 +3,7 @@ defmodule Yach.Hooks do
   Runs the ordered blocking hook chain for a tool call, model request or compaction.
 
   Hooks come from a catalog snapshot in effective order; the built-in
-  `Yach.Hooks.Safety` is appended last for `before_tool_call` when the
+  `Yach.Permissions` is appended last for `before_tool_call` when the
   snapshot enables safety. Every hook runs in its own linked task with its
   declared timeout: remote hooks through `Yach.Plugin.Call`, local ones
   through `Task.async`. A `{:continue, payload}` may change only the event's
@@ -24,7 +24,7 @@ defmodule Yach.Hooks do
     event: "before_tool_call",
     timeout: 120_000,
     node: :local,
-    module: Yach.Hooks.Safety
+    module: Yach.Permissions
   }
 
   @type hook_ref :: Yach.Plugins.hook_ref() | %{node: :local, module: module()}

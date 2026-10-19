@@ -38,6 +38,7 @@ defmodule Yach.Session.Server do
       todo_saved: Yach.Todo.new(),
       listeners: [],
       prepared: %{},
+      permissions: %{},
       queue: :queue.new()
     ]
   end
@@ -694,6 +695,14 @@ defmodule Yach.Session.Server do
     end
   end
 
+  defp handle_common(_state, :cast, {:permission, call_id, decision}, data) do
+    if Enum.any?(data.pending, fn {_ref, {call, _pid}} -> call.id == call_id end) do
+      {:keep_state, %{data | permissions: Map.put(data.permissions, call_id, decision)}}
+    else
+      {:keep_state, data}
+    end
+  end
+
   defp handle_common(_state, :cast, {:clear_source, source}, data) do
     data =
       Enum.reduce(data.widgets, data, fn
@@ -919,6 +928,7 @@ defmodule Yach.Session.Server do
   defp finish_tool(data, ref, result, audit) do
     {{call, _pid}, pending} = Map.pop(data.pending, ref)
     {prepared, prepared_rest} = Map.pop(data.prepared, call.id)
+    {permission, permissions} = Map.pop(data.permissions, call.id)
     audit = audit || %{policy: if(prepared, do: "allowed", else: "unavailable"), hook_id: nil}
 
     audit_metadata = %{
@@ -927,11 +937,14 @@ defmodule Yach.Session.Server do
       "hook_id" => audit.hook_id
     }
 
+    audit_metadata =
+      if permission, do: Map.put(audit_metadata, "permission", permission), else: audit_metadata
+
     result = normalize(call, result)
 
     data =
       persist(
-        %{data | prepared: prepared_rest},
+        %{data | prepared: prepared_rest, permissions: permissions},
         tool_result_message(call, result, audit_metadata),
         false
       )

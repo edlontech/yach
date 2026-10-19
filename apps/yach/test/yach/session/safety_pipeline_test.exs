@@ -35,7 +35,7 @@ defmodule Yach.Session.SafetyPipelineTest do
 
     assert_receive %Yach.Event{type: :ui_request, data: %{client_id: ^client} = request}, 2_000
     assert request.prompt =~ "echo approved"
-    :ok = Session.ui_reply(id, request.request_id, {:ok, true})
+    :ok = Session.ui_reply(id, request.request_id, {:ok, ["Allow once"]})
 
     assert_receive %Yach.Event{type: :tool_call_finished, data: %{result: {:ok, "approved\n"}}},
                    2_000
@@ -51,7 +51,7 @@ defmodule Yach.Session.SafetyPipelineTest do
     assert :ok = Session.prompt(id, "run")
 
     assert_receive %Yach.Event{type: :ui_request, data: request}, 2_000
-    :ok = Session.ui_reply(id, request.request_id, {:ok, false})
+    :ok = Session.ui_reply(id, request.request_id, {:ok, ["Deny"]})
 
     assert_receive %Yach.Event{
                      type: :tool_call_finished,
@@ -73,7 +73,7 @@ defmodule Yach.Session.SafetyPipelineTest do
     assert :ok = Session.cancel(id)
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :cancelled}}, 2_000
     assert_receive %Yach.Event{type: :ui_request_closed, data: %{request_id: ^request_id}}, 2_000
-    assert {:error, :unknown_request} = Session.ui_reply(id, request_id, {:ok, true})
+    assert {:error, :unknown_request} = Session.ui_reply(id, request_id, {:ok, ["Allow once"]})
     refute File.exists?(Path.join(cwd, "marker"))
   end
 
