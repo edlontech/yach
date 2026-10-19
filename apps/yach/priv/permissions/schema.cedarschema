@@ -1,0 +1,14 @@
+namespace Yach {
+  entity Session;
+  entity Tool;
+  action "call" appliesTo {
+    principal: [Session],
+    resource: [Tool],
+    context: {
+      project: String, kind: String, arguments: String,
+      command?: String, compound?: Bool,
+      path?: String, inside_project?: Bool, path_error?: String,
+      protected?: Bool, mcp_pass?: Bool
+    }
+  };
+}
