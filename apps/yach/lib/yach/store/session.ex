@@ -7,6 +7,7 @@ defmodule Yach.Store.Session do
   schema "sessions" do
     field :root_session_id, :string
     field :model, :string
+    field :permission_mode, :string
     field :system_prompt, :string
     field :cwd, :string
     field :head_message_id, :string
@@ -17,7 +18,15 @@ defmodule Yach.Store.Session do
 
   def changeset(session, attrs) do
     session
-    |> cast(attrs, [:id, :root_session_id, :model, :system_prompt, :cwd, :head_message_id])
+    |> cast(attrs, [
+      :id,
+      :root_session_id,
+      :model,
+      :permission_mode,
+      :system_prompt,
+      :cwd,
+      :head_message_id
+    ])
     |> validate_required([:id, :root_session_id, :model, :cwd])
   end
 end

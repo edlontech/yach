@@ -63,6 +63,10 @@ defmodule Yach.Session do
           :ok | {:error, SessionNotFound.t() | Ecto.Changeset.t()}
   def set_model(id, model), do: call(id, {:set_model, model})
 
+  @doc "Persists the permission mode, applied from the next tool batch."
+  @spec set_mode(String.t(), Yach.Permissions.Mode.t()) :: :ok | {:error, term()}
+  def set_mode(id, mode), do: call(id, {:set_mode, mode})
+
   @doc """
   Arms `skill` (loaded with `Yach.Skills.load/1`) for the next prompt that
   starts a turn. Arming the same name again replaces it; different names

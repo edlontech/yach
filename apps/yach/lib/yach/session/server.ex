@@ -520,7 +520,11 @@ defmodule Yach.Session.Server do
   end
 
   defp handle_common(_state, {:call, from}, :info, data) do
-    info = Map.take(data.session, [:id, :root_session_id, :model, :cwd])
+    info =
+      data.session
+      |> Map.take([:id, :root_session_id, :model, :cwd])
+      |> Map.put(:permission_mode, mode(data.session))
+
     {:keep_state, data, [{:reply, from, info}]}
   end
 
@@ -533,6 +537,18 @@ defmodule Yach.Session.Server do
         {:keep_state, data, [{:reply, from, :ok}]}
 
       {:error, _changeset} = error ->
+        {:keep_state, data, [{:reply, from, error}]}
+    end
+  end
+
+  defp handle_common(_state, {:call, from}, {:set_mode, mode}, data)
+       when mode in [:ask, :auto, :yolo] do
+    case Store.update_session(data.session, %{permission_mode: Atom.to_string(mode)}) do
+      {:ok, session} ->
+        broadcast(data, :mode_changed, %{mode: mode})
+        {:keep_state, %{data | session: session}, [{:reply, from, :ok}]}
+
+      {:error, _} = error ->
         {:keep_state, data, [{:reply, from, error}]}
     end
   end
@@ -797,6 +813,13 @@ defmodule Yach.Session.Server do
     %Yach.Error.Provider.RequestFailed{cause: %RuntimeError{message: "model request crashed"}}
   end
 
+  defp mode(session) do
+    case Yach.Permissions.Mode.parse(session.permission_mode) do
+      {:ok, mode} -> mode
+      :error -> :ask
+    end
+  end
+
   defp empty_summary do
     %Yach.Error.Provider.RequestFailed{cause: %RuntimeError{message: "empty summary"}}
   end
@@ -817,7 +840,10 @@ defmodule Yach.Session.Server do
       cwd: cwd,
       server: self(),
       source: "core",
-      deadline_ms: System.monotonic_time(:millisecond) + timeout
+      deadline_ms: System.monotonic_time(:millisecond) + timeout,
+      mode: mode(data.session),
+      model: data.session.model,
+      turn_id: data.turn_id
     }
 
     pending =

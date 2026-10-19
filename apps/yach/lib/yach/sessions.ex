@@ -21,6 +21,8 @@ defmodule Yach.Sessions do
              id: id,
              root_session_id: id,
              model: Keyword.fetch!(opts, :model),
+             permission_mode:
+               Atom.to_string(Keyword.get(opts, :mode, Yach.Permissions.Mode.default())),
              cwd: Keyword.get(opts, :cwd) || File.cwd!(),
              system_prompt: Keyword.get(opts, :system_prompt)
            }) do
@@ -48,6 +50,7 @@ defmodule Yach.Sessions do
              id: Ecto.UUID.generate(),
              root_session_id: session.root_session_id,
              model: session.model,
+             permission_mode: session.permission_mode,
              system_prompt: session.system_prompt,
              cwd: session.cwd,
              head_message_id: message_id

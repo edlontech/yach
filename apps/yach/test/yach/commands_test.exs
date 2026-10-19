@@ -8,6 +8,7 @@ defmodule Yach.CommandsTest do
     assert Yach.Commands.builtins() == [
              Yach.Commands.Compact,
              Yach.Commands.MCP,
+             Yach.Commands.Mode,
              Yach.Commands.Plugins,
              Yach.Commands.Skill,
              Yach.Commands.Tools

@@ -54,7 +54,14 @@ defmodule Yach.Session.StatusTest do
   test "info/1 exposes session metadata", %{tmp_dir: cwd} do
     id = start_session(cwd: cwd)
 
-    assert Session.info(id) == %{id: id, root_session_id: id, model: "fake:m", cwd: cwd}
+    assert Session.info(id) == %{
+             id: id,
+             root_session_id: id,
+             model: "fake:m",
+             cwd: cwd,
+             permission_mode: :ask
+           }
+
     assert {:error, %SessionNotFound{}} = Session.info("missing")
   end
 
