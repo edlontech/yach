@@ -121,6 +121,10 @@ defmodule Yach.Toolchain do
   @doc """
   Runs `mix args` in `dir` inside a child VM. Output is collected, or streamed
   to `opts[:into]` when given (then the returned output is empty).
+
+  The child VM reads `/dev/null` on standard input, so a task that waits for
+  input (`mix deps.get` asking for Hex or Git credentials) fails instead of
+  blocking the build.
   """
   @spec mix(Path.t(), [String.t()], keyword()) ::
           {:ok, String.t()} | {:error, {non_neg_integer(), String.t()}}
@@ -136,7 +140,7 @@ defmodule Yach.Toolchain do
 
     case ensure_root(home) do
       {:ok, _root} ->
-        {output, status} = System.cmd(erl(), argv, cmd_opts)
+        {output, status} = spawn_erl(argv, cmd_opts)
         output = if is_binary(output), do: output, else: ""
         if status == 0, do: {:ok, output}, else: {:error, {status, output}}
 
@@ -144,4 +148,10 @@ defmodule Yach.Toolchain do
         {:error, {1, "cannot create toolchain root: #{inspect(reason)}"}}
     end
   end
+
+  # Erlang cannot close a port's standard input, so the child runs under a
+  # shell that replaces itself with it and redirects stdin from /dev/null. The
+  # argv travels as positional parameters, so the shell never re-parses it.
+  defp spawn_erl(argv, cmd_opts),
+    do: System.cmd("sh", ["-c", ~s{exec "$0" "$@" </dev/null}, erl() | argv], cmd_opts)
 end

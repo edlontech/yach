@@ -40,4 +40,27 @@ defmodule Yach.ToolchainTest do
     assert status != 0
     assert output =~ "no.such.task"
   end
+
+  @tag :tmp_dir
+  test "mix/3 closes stdin so a task waiting for input finishes", %{tmp_dir: home} do
+    project = Path.join(home, "scratch")
+    File.mkdir_p!(project)
+
+    File.write!(Path.join(project, "mix.exs"), """
+    defmodule Scratch.MixProject do
+      use Mix.Project
+
+      def project, do: [app: :scratch, version: "0.0.0"]
+      def application, do: []
+    end
+    """)
+
+    task =
+      Task.async(fn ->
+        Toolchain.mix(project, ["run", "-e", ~s{IO.inspect(IO.gets("prompt: "))}], home: home)
+      end)
+
+    assert {:ok, output} = Task.await(task, 30_000)
+    assert output =~ "prompt: :eof"
+  end
 end
