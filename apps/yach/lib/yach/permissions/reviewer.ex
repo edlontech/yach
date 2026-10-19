@@ -1,0 +1,149 @@
+defmodule Yach.Permissions.Reviewer do
+  @moduledoc "A bounded reviewer run with access only to the built-in read tool."
+  alias Yach.Permissions.Transcript
+  @type verdict :: %{outcome: :allow | :deny, risk_level: String.t(), rationale: String.t()}
+
+  @doc "Selects an override, the ChatGPT plan reviewer, or the session model."
+  @spec model(String.t()) :: String.t()
+  def model(session_model) do
+    case System.get_env("YACH_REVIEWER_MODEL") do
+      override when is_binary(override) and override != "" ->
+        override
+
+      _ ->
+        case Yach.Auth.ChatGPT.status() do
+          {:signed_in, %{plan_usage?: true}} -> "chatgpt:codex-auto-review"
+          _ -> session_model
+        end
+    end
+  end
+
+  @doc "Reviews one action, killing the isolated task when its time budget expires."
+  @spec review(map(), map(), timeout()) :: {:ok, verdict()} | {:error, term()}
+  def review(action, %{cwd: cwd, model: model, history: history}, timeout) do
+    task =
+      Task.Supervisor.async_nolink(Yach.Auth.Tasks, fn ->
+        home = Application.get_env(:yach, :plugins_home) || System.user_home!()
+        custom = Path.join([home, ".yach", "auto_review.md"])
+
+        path =
+          if File.exists?(custom),
+            do: custom,
+            else: Application.app_dir(:yach, "priv/permissions/auto_review.md")
+
+        with {:ok, system} <- File.read(path),
+             {:ok, read} <- Yach.Tool.Registry.lookup("read") do
+          loop(
+            model,
+            system,
+            [Sycophant.Message.user(Transcript.compact(history, action))],
+            read,
+            %{cwd: cwd},
+            0
+          )
+        else
+          :error -> {:error, :read_unavailable}
+          {:error, _} = error -> error
+        end
+      end)
+
+    case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} -> result
+      {:exit, reason} -> {:error, {:exit, reason}}
+      nil -> {:error, :timeout}
+    end
+  end
+
+  @doc "Parses whole or prose-wrapped JSON without creating atoms from model output."
+  @spec parse_verdict(String.t()) :: {:ok, verdict()} | {:error, :invalid_verdict}
+  def parse_verdict(text) when is_binary(text) do
+    with {:ok, value} <- decode(text),
+         %{"outcome" => outcome} when outcome in ["allow", "deny"] <- value do
+      {outcome, risk, rationale} = defaults(outcome)
+      risk = Map.get(value, "risk_level", risk)
+
+      rationale =
+        case Map.get(value, "rationale") do
+          text when is_binary(text) and text != "" -> text
+          _ -> rationale
+        end
+
+      if is_binary(risk),
+        do: {:ok, %{outcome: outcome, risk_level: risk, rationale: rationale}},
+        else: {:error, :invalid_verdict}
+    else
+      _ -> {:error, :invalid_verdict}
+    end
+  end
+
+  def parse_verdict(_), do: {:error, :invalid_verdict}
+
+  defp defaults("allow"), do: {:allow, "low", "Auto-review returned a low-risk allow decision."}
+
+  defp defaults("deny"),
+    do: {:deny, "high", "Auto-review returned a deny decision without a rationale."}
+
+  defp decode(text) do
+    case JSON.decode(text) do
+      {:ok, _} = ok ->
+        ok
+
+      _ ->
+        with {first, _} <- :binary.match(text, "{"),
+             matches when matches != [] <- :binary.matches(text, "}"),
+             {last, _} <- List.last(matches),
+             true <- last >= first do
+          JSON.decode(binary_part(text, first, last - first + 1))
+        else
+          _ -> {:error, :invalid_verdict}
+        end
+    end
+  end
+
+  defp text_content(text) when is_binary(text), do: text
+
+  defp text_content(parts) when is_list(parts),
+    do:
+      Enum.map_join(parts, fn
+        %Sycophant.Message.Content.Text{text: text} -> text
+        _ -> ""
+      end)
+
+  defp text_content(_), do: ""
+
+  defp loop(model, system, messages, read, context, round) do
+    case Yach.Provider.request(model, system, messages, fn _ -> :ok end,
+           tools: [read.spec],
+           session: nil
+         ) do
+      {:ok, %{tool_calls: [_ | _]}} when round >= 4 ->
+        {:error, :too_many_rounds}
+
+      {:ok, %{tool_calls: [_ | _] = calls} = message} ->
+        results =
+          Enum.map(calls, fn call ->
+            result =
+              if call.name == "read",
+                do: Yach.Tool.Entry.call(read, call.arguments, context),
+                else: {:error, "only read is available"}
+
+            text =
+              case result do
+                {:ok, text} -> text
+                {:error, reason} when is_binary(reason) -> reason
+                {:error, reason} -> inspect(reason)
+              end
+
+            Sycophant.Message.tool_result(call, text)
+          end)
+
+        loop(model, system, messages ++ [message | results], read, context, round + 1)
+
+      {:ok, message} ->
+        parse_verdict(text_content(message.content))
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+end

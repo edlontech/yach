@@ -2,7 +2,8 @@ defmodule Yach.Models do
   @moduledoc """
   Chat models usable from this machine: tool-capable LLMDB models whose
   provider has credentials (app config or environment variables), followed by
-  eligible ChatGPT plan models in account order.
+  eligible ChatGPT plan models in account order. The internal codex-auto-review
+  model is excluded from the picker.
   """
 
   alias Yach.Auth.ChatGPT
@@ -17,7 +18,8 @@ defmodule Yach.Models do
           configured?(provider.id),
           {_provider, id} <-
             LLMDB.candidates(require: [chat: true, tools: true], scope: provider.id),
-          {:ok, model} <- [LLMDB.model(provider.id, id)] do
+          {:ok, model} <- [LLMDB.model(provider.id, id)],
+          "#{provider.id}:#{id}" != "openai:codex-auto-review" do
         %{spec: "#{provider.id}:#{id}", name: model.name || id}
       end
 

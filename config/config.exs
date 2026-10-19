@@ -1,5 +1,35 @@
 import Config
 
+config :llm_db,
+  custom: %{
+    openai: [
+      models: %{
+        "codex-auto-review" => %{
+          name: "Codex Auto Review",
+          capabilities: %{
+            json: %{schema: true},
+            tools: %{enabled: true},
+            reasoning: %{enabled: true},
+            chat: true,
+            embeddings: false,
+            rerank: false,
+            streaming: %{text: true, tool_calls: false}
+          },
+          extra: %{
+            "constraints" => %{
+              "reasoning_effort" => "supported",
+              "temperature" => "unsupported",
+              "token_limit_key" => "max_completion_tokens"
+            },
+            "created" => 1_763_007_109,
+            "owned_by" => "system",
+            "wire" => %{"protocol" => "openai_responses"}
+          }
+        }
+      }
+    ]
+  }
+
 config :sycophant, :tesla, adapter: {Tesla.Adapter.Quiver, name: Sycophant.Quiver}
 
 # Anubis logs transport details, including resolved MCP headers; secrets must never reach a log.
