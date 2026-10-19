@@ -41,6 +41,48 @@ Process.exit(Yach.Session.Registry.whereis({:server, id}), :kill)
 
 The TUI shows `session recovered` and the next prompt works without restarting. `Yach.Sessions.list/0` returns the most recently updated session first, so this targets the session you are using.
 
+## Permissions
+
+Every effective tool call passes through Cedar permission rules after plugin hooks transform its arguments. Explicit `forbid` rules win over permits, including across files. With no matching rule the call asks for approval. This is a dispatch guard, not an OS sandbox.
+
+- **ask** (default): choose **Allow once**, **Always allow** or **Deny**. Typing a free-text answer denies with that reason. With no attached client, a call requiring a dialog fails.
+- **auto**: calls that would ask go to a read-only reviewer. A denial returns its rationale and an instruction not to work around it. Three consecutive denials, or ten in the last fifty reviews, stop the turn with `review_breaker`; a new prompt resets the counters. Reviewer failure falls back to the dialog within the same 120-second hook budget.
+- **yolo**: bypasses all permission checks, including explicit forbids and protected-file prompts. Use only when you intend unrestricted tool execution.
+
+Set a mode with `mix yach --mode auto`, `YACH_MODE=auto`, `/mode auto`, or cycle with `/mode` or Shift-Tab. Modes persist on resume; `--resume ID --mode ask` overrides the saved mode. `/new` and `/fork` inherit it.
+
+### Rules and trust
+
+Yach loads the shipped baseline, `~/.yach/permissions.cedar`, and `<project>/.yach/permissions.cedar` only after project trust. Files are checked on each call and recompiled when their modification time or size changes. Same-size saves within one filesystem timestamp second may remain cached until another edit changes that stamp. A broken file shows a red `rules broken` segment and its error in the next dialog; every non-denied call then requires a human or reviewer decision rather than silently falling back to the baseline.
+
+The baseline asks for every `bash` call and for `edit`/`write` outside the resolved project root. Unresolvable paths are denied. MCP calls follow server confirmation settings and annotations. Other built-ins and plugin tools are allowed unless a user rule forbids them.
+
+Example `permissions.cedar`:
+
+```cedar
+forbid (principal, action == Yach::Action::"call", resource == Yach::Tool::"bash")
+when { context has command && context.command like "git push --force*" };
+
+permit (principal, action == Yach::Action::"call", resource == Yach::Tool::"bash")
+when { context.project == "/absolute/project" &&
+       context has command && context.command like "mix test*" &&
+       context has compound && !context.compound };
+```
+
+Always guard prefix shell rules with `context has compound && !context.compound` so chained commands, substitutions and redirects do not inherit approval. Compound detection is conservative, including quoted shell punctuation.
+
+The schema is `apps/yach/priv/permissions/schema.cedarschema`: principal `Yach::Session`, action `Yach::Action::"call"`, resource `Yach::Tool`. Context always has `project`, `kind` (`builtin`, `mcp`, `plugin`) and JSON-string `arguments`. Optional attributes are `command`, `compound`, resolved `path`, `inside_project`, `path_error`, `protected` and `mcp_pass`. Use `context has <attribute>` before accessing an optional attribute.
+
+**Always allow** appends a validated exact-match rule to the global file, scoped to the current project: an exact shell command, resolved write path, or MCP tool name. Compound commands and protected writes offer no persistent approval. If saving fails, the call is allowed once and a notice reports the failure. Generated rules never use shell prefixes.
+
+### Protected files and reviewer
+
+Outside yolo, `edit` and `write` targeting Yach control files require a human even if a permit matches: `permissions.cedar`, `plugins.exs`, `mcp.exs`, `auto_review.md`, and `AGENTS.md` under global or project `.yach`, plus `~/.config/mcp/mcp.json` and `<project>/.mcp.json`. Case-only variants are conservatively protected too. This does not detect writes through `bash`; those rely on the rules and reviewer risk policy.
+
+The reviewer receives a compacted untrusted transcript and the pending action, may use only `read`, and has at most four tool rounds and 60 seconds. `YACH_REVIEWER_MODEL` overrides its model; otherwise a signed-in ChatGPT plan uses `chatgpt:codex-auto-review`, falling back to the session model when no plan is available. Replace the shipped risk policy with `~/.yach/auto_review.md`. This replaces the whole prompt: retain the shipped policy's untrusted-transcript instructions and JSON output contract in your override. The reviewer may read any file the main agent can read, and its model provider receives that content. It is not a sandbox and can still be misled by untrusted content.
+
+Decisions are recorded in tool-result `metadata["permission"]` (`outcome`, `by`, `policies`, `rationale`) and the `[:yach, :permissions, :decide]` telemetry span, without tool arguments in telemetry. `safety: false` in `plugins.exs` still removes the core permission hook entirely so a plugin can replace it.
+
 ## MCP servers
 
 Yach reads MCP servers from two files per scope: `~/.yach/mcp.exs` and `~/.config/mcp/mcp.json` for every session, plus `<project>/.yach/mcp.exs` and `<project>/.mcp.json` once the project is trusted (both name commands to run, so trust gates reading them). On an id clash `mcp.exs` wins. `.mcp.json` uses the usual `mcpServers` format with stdio and `type: "http"` entries; a value written exactly as `${NAME}` or `${NAME:-default}` is read from the environment when the server starts.

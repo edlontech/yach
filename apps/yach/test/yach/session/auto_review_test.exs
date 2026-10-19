@@ -1,0 +1,256 @@
+defmodule Yach.Session.AutoReviewTest do
+  use Yach.DataCase
+  alias Yach.Permissions.Reviewer
+  alias Yach.Session
+  alias Yach.Sessions
+
+  @moduletag :tmp_dir
+
+  setup %{tmp_dir: cwd} do
+    Mimic.set_mimic_global()
+    File.mkdir_p!(Path.join(cwd, ".yach"))
+    File.write!(Path.join(cwd, ".yach/plugins.exs"), "%{plugins: []}")
+    :ok = Yach.ProjectTrust.grant(cwd)
+    owner = self()
+
+    Mimic.stub(Yach.Tools.Bash, :call, fn _, _ ->
+      send(owner, :tool_ran)
+      {:ok, "ran"}
+    end)
+
+    %{cwd: cwd}
+  end
+
+  test "reviewer allow runs headlessly and audits the rationale", ctx do
+    Mimic.stub(Reviewer, :review, fn _, _, _ -> {:ok, verdict(:allow)} end)
+    id = start(ctx, 1)
+    :ok = Session.prompt(id, "run")
+    assert_receive %Yach.Event{type: :turn_finished}, 2_000
+    assert_received :tool_ran
+    refute_received %Yach.Event{type: :ui_request}
+    assert [row] = results(id)
+
+    assert row.message.metadata["permission"] == %{
+             "outcome" => "allow",
+             "by" => "reviewer",
+             "policies" => [],
+             "rationale" => "review rationale"
+           }
+  end
+
+  test "reviewer denies with the no-workaround instruction without running the tool", ctx do
+    Mimic.stub(Reviewer, :review, fn _, _, _ -> {:ok, verdict(:deny)} end)
+    id = start(ctx, 1)
+    :ok = Session.prompt(id, "run")
+    assert_receive %Yach.Event{type: :turn_finished}, 2_000
+    assert [row] = results(id)
+    assert row.message.content =~ "auto-review denied (risk: high)"
+    assert row.message.content =~ "review rationale"
+    assert row.message.content =~ "Do not pursue this outcome"
+    refute_received :tool_ran
+  end
+
+  test "three consecutive denials stop further model requests and the next prompt resets counts",
+       ctx do
+    Mimic.stub(Reviewer, :review, fn _, _, _ -> {:ok, verdict(:deny)} end)
+    id = start(ctx, 4)
+    :ok = Session.prompt(id, "run")
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :review_breaker}}, 2_000
+
+    assert_receive %Yach.Event{
+      type: :ui_notify,
+      data: %{text: "auto-review denied repeatedly; turn stopped"}
+    }
+
+    assert length(results(id)) == 3
+    assert Enum.count(drain_requests()) == 3
+    Mimic.stub(Reviewer, :review, fn _, _, _ -> {:ok, verdict(:allow)} end)
+    :ok = Session.prompt(id, "fresh turn")
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 2_000
+    assert length(results(id)) == 7
+  end
+
+  test "ten alternating denials trip the rolling breaker without consecutive denials", ctx do
+    Mimic.stub(Reviewer, :review, fn action, _, _ ->
+      number = String.to_integer(action.arguments["command"])
+      {:ok, verdict(if rem(number, 2) == 0, do: :deny, else: :allow)}
+    end)
+
+    id = start(ctx, 21)
+    :ok = Session.prompt(id, "run")
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :review_breaker}}, 3_000
+    assert length(results(id)) == 19
+    assert Enum.count(drain_requests()) == 19
+  end
+
+  test "reviewer failure falls back to the dialog and fails without a client", ctx do
+    Mimic.stub(Reviewer, :review, fn _, _, _ -> {:error, :timeout} end)
+    id = start(ctx, 1)
+    :ok = Session.prompt(id, "run")
+    assert_receive %Yach.Event{type: :turn_finished}, 2_000
+    assert [row] = results(id)
+    assert row.message.metadata["status"] == "error"
+    assert row.message.content =~ "no_client"
+    refute_received :tool_ran
+    {:ok, _} = Session.attach_client(id)
+    :ok = Session.prompt(id, "retry")
+    assert_receive %Yach.Event{type: :ui_request, data: request}, 2_000
+    :ok = Session.ui_reply(id, request.request_id, {:ok, ["Allow once"]})
+    assert_receive %Yach.Event{type: :turn_finished}, 2_000
+    assert_received :tool_ran
+  end
+
+  test "protected files, forbids and baseline permits bypass the reviewer", ctx do
+    Mimic.reject(Reviewer, :review, 3)
+    File.write!(Path.join(ctx.cwd, "a"), "contents")
+
+    File.write!(
+      Path.join(ctx.cwd, ".yach/permissions.cedar"),
+      ~s|forbid(principal, action, resource == Yach::Tool::"bash"); permit(principal, action, resource == Yach::Tool::"write");|
+    )
+
+    calls = [
+      %Sycophant.ToolCall{
+        id: "w",
+        name: "write",
+        arguments: %{"path" => ".yach/permissions.cedar", "content" => ""}
+      },
+      %Sycophant.ToolCall{id: "b", name: "bash", arguments: %{"command" => "ls"}},
+      %Sycophant.ToolCall{id: "r", name: "read", arguments: %{"path" => "a"}}
+    ]
+
+    id = start(ctx, 3, calls)
+    {:ok, _} = Session.attach_client(id)
+    :ok = Session.prompt(id, "run")
+    assert_receive %Yach.Event{type: :ui_request, data: request}, 2_000
+    assert String.starts_with?(request.prompt, "Edit Yach control file?")
+    assert Enum.map(request.options, & &1.label) == ["Allow once", "Deny"]
+    :ok = Session.ui_reply(id, request.request_id, {:ok, ["Deny"]})
+    assert_receive %Yach.Event{type: :turn_finished}, 2_000
+    assert [_, denied, allowed] = results(id)
+    assert denied.message.content =~ "project#policy0"
+    assert allowed.message.content =~ "contents"
+    refute_received :tool_ran
+    refute_received %Yach.Event{type: :ui_request}
+  end
+
+  test "a pending reviewer failure cannot reopen approval after the breaker trips", ctx do
+    owner = self()
+
+    Mimic.stub(Reviewer, :review, fn action, _, _ ->
+      send(owner, {:review_waiting, action.arguments["command"], self()})
+
+      receive do
+        {:verdict, result} -> result
+      end
+    end)
+
+    id = start(ctx, 1)
+
+    calls =
+      for n <- 0..3,
+          do: %Sycophant.ToolCall{
+            id: "b#{n}",
+            name: "bash",
+            arguments: %{"command" => to_string(n)}
+          }
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, _ ->
+      assistant = %Sycophant.Message{role: :assistant, tool_calls: calls}
+
+      {:ok,
+       %Sycophant.Response{
+         model: model,
+         tool_calls: calls,
+         context: %Sycophant.Context{messages: messages ++ [assistant]}
+       }}
+    end)
+
+    :ok = Session.prompt(id, "run")
+
+    workers =
+      Map.new(
+        for _ <- 0..3 do
+          assert_receive {:review_waiting, command, pid}, 2_000
+          {command, pid}
+        end
+      )
+
+    for n <- 0..2 do
+      send(workers[to_string(n)], {:verdict, {:ok, verdict(:deny)}})
+      call_id = "b#{n}"
+
+      assert_receive %Yach.Event{type: :tool_call_finished, data: %{tool_call: %{id: ^call_id}}},
+                     2_000
+    end
+
+    send(workers["3"], {:verdict, {:error, :timeout}})
+
+    assert_receive %Yach.Event{
+                     type: :tool_call_finished,
+                     data: %{tool_call: %{id: "b3"}, result: {:error, %Yach.Error.Hook.Denied{}}}
+                   },
+                   2_000
+
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :review_breaker}}, 2_000
+    refute_received %Yach.Event{type: :ui_request}
+  end
+
+  defp verdict(outcome),
+    do: %{outcome: outcome, risk_level: "high", rationale: "review rationale"}
+
+  defp results(id), do: Enum.filter(Session.history(id), &(&1.message.role == :tool_result))
+
+  defp drain_requests do
+    receive do
+      :model_request -> [:request | drain_requests()]
+    after
+      0 -> []
+    end
+  end
+
+  defp start(ctx, rounds, calls \\ nil) do
+    owner = self()
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, _ ->
+      send(owner, :model_request)
+
+      index =
+        messages
+        |> Enum.reverse()
+        |> Enum.take_while(&(&1.role != :user))
+        |> Enum.count(&(&1.role == :tool_result))
+
+      tool_calls =
+        if index < rounds do
+          [
+            if(calls,
+              do: Enum.at(calls, index),
+              else: %Sycophant.ToolCall{
+                id: "c#{index}",
+                name: "bash",
+                arguments: %{"command" => to_string(index)}
+              }
+            )
+          ]
+        else
+          []
+        end
+
+      assistant = %Sycophant.Message{role: :assistant, content: "done", tool_calls: tool_calls}
+
+      {:ok,
+       %Sycophant.Response{
+         model: model,
+         text: "done",
+         tool_calls: tool_calls,
+         context: %Sycophant.Context{messages: messages ++ [assistant]}
+       }}
+    end)
+
+    {:ok, id} = Sessions.start(model: "fake:m", cwd: ctx.cwd, mode: :auto)
+    on_exit(fn -> Sessions.stop(id) end)
+    :ok = Session.subscribe(id)
+    id
+  end
+end

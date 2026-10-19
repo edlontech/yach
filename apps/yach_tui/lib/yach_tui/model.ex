@@ -181,9 +181,17 @@ defmodule YachTui.Model do
 
     m =
       case outcome do
-        :cancelled -> transcript(m, &Transcript.notice(&1, "cancelled"))
-        :error -> transcript(m, &Transcript.notice(&1, "turn failed"))
-        _ -> m
+        :cancelled ->
+          transcript(m, &Transcript.notice(&1, "cancelled"))
+
+        :error ->
+          transcript(m, &Transcript.notice(&1, "turn failed"))
+
+        :review_breaker ->
+          transcript(m, &Transcript.notice(&1, "stopped: auto-review denied repeatedly"))
+
+        _ ->
+          m
       end
 
     {%{m | turn_started_at: nil}, stop_timer(m)}

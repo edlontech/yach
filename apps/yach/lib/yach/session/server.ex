@@ -39,6 +39,8 @@ defmodule Yach.Session.Server do
       listeners: [],
       prepared: %{},
       permissions: %{},
+      reviews: %{consecutive: 0, recent: []},
+      halt: nil,
       queue: :queue.new()
     ]
   end
@@ -345,7 +347,16 @@ defmodule Yach.Session.Server do
   defp start_turn(data, text) do
     turn_id = Ecto.UUID.generate()
     armed = data.skills
-    data = %{data | turn_id: turn_id, turn_started_at: System.monotonic_time(), skills: []}
+
+    data = %{
+      data
+      | turn_id: turn_id,
+        turn_started_at: System.monotonic_time(),
+        skills: [],
+        reviews: %{consecutive: 0, recent: []},
+        halt: nil
+    }
+
     data = persist(data, Yach.Prompt.user(text, armed), false)
     broadcast(data, :turn_started, %{turn_id: turn_id})
 
@@ -363,7 +374,14 @@ defmodule Yach.Session.Server do
     data
   end
 
-  defp next_request(data, actions \\ []) do
+  defp next_request(data, actions \\ [])
+
+  defp next_request(%{halt: :review_breaker} = data, actions),
+    do:
+      {:next_state, :idle, data,
+       actions ++ [{:next_event, :internal, {:turn_finished, :review_breaker}}]}
+
+  defp next_request(data, actions) do
     with true <- Compaction.due?(data.history, data.session.model),
          {:ok, data} <- start_compaction(data, :auto, :request, nil) do
       {:next_state, :compacting, data, actions}
@@ -518,6 +536,33 @@ defmodule Yach.Session.Server do
   defp handle_common(_state, {:call, from}, :queue, data) do
     queue = for {id, text} <- :queue.to_list(data.queue), do: %{prompt_id: id, text: text}
     {:keep_state, data, [{:reply, from, queue}]}
+  end
+
+  defp handle_common(_state, {:call, from}, {:review_outcome, outcome}, data)
+       when outcome in [:check, :allow, :deny] do
+    cond do
+      data.halt != nil ->
+        {:keep_state, data, [{:reply, from, :trip}]}
+
+      outcome == :check ->
+        {:keep_state, data, [{:reply, from, :ok}]}
+
+      true ->
+        consecutive = if outcome == :deny, do: data.reviews.consecutive + 1, else: 0
+        recent = Enum.take([outcome == :deny | data.reviews.recent], 50)
+        trip? = consecutive >= 3 or Enum.count(recent, & &1) >= 10
+
+        if trip?,
+          do: broadcast(data, :ui_notify, %{text: "auto-review denied repeatedly; turn stopped"})
+
+        data = %{
+          data
+          | reviews: %{consecutive: consecutive, recent: recent},
+            halt: if(trip?, do: :review_breaker, else: nil)
+        }
+
+        {:keep_state, data, [{:reply, from, if(trip?, do: :trip, else: :ok)}]}
+    end
   end
 
   defp handle_common(_state, {:call, from}, :info, data) do

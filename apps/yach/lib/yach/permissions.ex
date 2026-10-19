@@ -3,6 +3,7 @@ defmodule Yach.Permissions do
   @behaviour Yach.Hook
   alias Yach.Permissions.Policies
   alias Yach.Permissions.Request
+  alias Yach.Permissions.Reviewer
   alias Yach.Permissions.Rule
 
   @impl true
@@ -62,10 +63,48 @@ defmodule Yach.Permissions do
       outcome == :allow and not Request.protected?(request) ->
         {:ok, "rule", ids, nil}
 
+      context[:mode] == :auto and not Request.protected?(request) ->
+        auto(request, args, context, ids, broken)
+
       true ->
         ask_user(request, args, context, ids, broken)
     end
   end
+
+  defp auto(request, args, context, ids, broken) do
+    if GenServer.call(context.server, {:review_outcome, :check}) == :trip do
+      halted(ids)
+    else
+      history = GenServer.call(context.server, :history)
+      review_context = %{cwd: context.cwd, model: Reviewer.model(context.model), history: history}
+      action = %{tool: request.resource.id, arguments: args}
+
+      case Reviewer.review(action, review_context, min(60_000, remaining(context))) do
+        {:ok, %{outcome: :allow} = verdict} ->
+          if GenServer.call(context.server, {:review_outcome, :allow}) == :trip,
+            do: halted(ids),
+            else: {:ok, "reviewer", ids, verdict.rationale}
+
+        {:ok, %{outcome: :deny} = verdict} ->
+          GenServer.call(context.server, {:review_outcome, :deny})
+
+          reason =
+            "auto-review denied (risk: #{verdict.risk_level}): #{verdict.rationale}\n" <>
+              "Do not pursue this outcome through a workaround, indirect execution or policy circumvention.\n" <>
+              "Continue only with a materially safer alternative, or stop and ask the user."
+
+          {{:deny, reason}, "reviewer", ids, verdict.rationale}
+
+        {:error, _} ->
+          if GenServer.call(context.server, {:review_outcome, :check}) == :trip,
+            do: halted(ids),
+            else: ask_user(request, args, context, ids, broken)
+      end
+    end
+  end
+
+  defp halted(ids),
+    do: {{:deny, "auto-review stopped this turn after repeated denials"}, "reviewer", ids, nil}
 
   defp ask_user(request, args, context, ids, broken) do
     rule = Rule.for_request(request)

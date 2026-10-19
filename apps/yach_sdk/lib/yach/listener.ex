@@ -19,8 +19,8 @@ defmodule Yach.Listener do
       resumed or recovered) or when the plugin becomes ready while the
       session runs, including after a restart. Set initial segments here.
     * `turn_finished`: `%{"turn_id", "outcome", "model", "usage",
-      "context_tokens"}`. `"outcome"` is `"completed"`, `"error"` or
-      `"cancelled"`, `"usage"` is the latest assistant usage map (or `%{}`) and
+      "context_tokens"}`. `"outcome"` is `"completed"`, `"error"`,
+      `"cancelled"` or `"review_breaker"` (repeated auto-review denials), `"usage"` is the latest assistant usage map (or `%{}`) and
       `"context_tokens"` an integer or `nil`.
     * `model_changed`: `%{"model" => String.t()}`.
     * `tool_call_finished`: `%{"tool", "call_id", "ok"}`. `"tool"` is the name
