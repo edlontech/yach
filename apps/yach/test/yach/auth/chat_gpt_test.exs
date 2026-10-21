@@ -43,6 +43,11 @@ defmodule Yach.Auth.ChatGPTTest do
     }
   end
 
+  defp reset_models_cache do
+    :sys.replace_state(ChatGPT, &Map.put(&1, :models, nil))
+    on_exit(fn -> :sys.replace_state(ChatGPT, &Map.put(&1, :models, nil)) end)
+  end
+
   defp sign_in(credential) do
     record = %{
       host_id: "urn:uuid:6ef37cc8-06fc-45fd-b311-df3a016e4fad",
@@ -168,6 +173,51 @@ defmodule Yach.Auth.ChatGPTTest do
   test "models lists the account's models only when signed in" do
     models = [%{slug: "gpt-5.5", display_name: "GPT-5.5"}]
     Mimic.expect(OpenAI, :list_models, fn "valid" -> {:ok, models} end)
+    capture_log(fn -> assert ChatGPT.models() == [] end)
+
+    sign_in(credential("valid", 3600))
+    assert ChatGPT.models() == models
+  end
+
+  test "a successful model listing is served from the cache" do
+    reset_models_cache()
+    models = [%{slug: "gpt-5.5", display_name: "GPT-5.5"}]
+    sign_in(credential("valid", 3600))
+
+    Mimic.expect(OpenAI, :list_models, 1, fn "valid" -> {:ok, models} end)
+
+    assert ChatGPT.models() == models
+    assert ChatGPT.models() == models
+  end
+
+  test "an expired listing is served at once and refreshed in the background" do
+    reset_models_cache()
+    models = [%{slug: "gpt-5.5", display_name: "GPT-5.5"}]
+    sign_in(credential("valid", 3600))
+    expired_at = System.monotonic_time(:millisecond) - :timer.hours(1)
+    :sys.replace_state(ChatGPT, &Map.put(&1, :models, {expired_at, models}))
+
+    test_pid = self()
+
+    Mimic.stub(OpenAI, :list_models, fn "valid" ->
+      send(test_pid, :refreshed)
+      {:ok, models}
+    end)
+
+    assert ChatGPT.models() == models
+    assert_receive :refreshed, 1_000
+  end
+
+  test "a failed model listing is not cached" do
+    reset_models_cache()
+    models = [%{slug: "gpt-5.5", display_name: "GPT-5.5"}]
+    sign_in(credential("broken", 3600))
+
+    Mimic.stub(OpenAI, :list_models, fn
+      "broken" -> {:error, ServerError.exception(status: 503)}
+      "valid" -> {:ok, models}
+    end)
+
     capture_log(fn -> assert ChatGPT.models() == [] end)
 
     sign_in(credential("valid", 3600))

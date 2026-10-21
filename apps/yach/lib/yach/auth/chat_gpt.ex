@@ -8,7 +8,13 @@ defmodule Yach.Auth.ChatGPT do
 
   A login races the loopback callback against a pasted redirect URL; the first
   one carrying the pending `state` wins and the exchange runs in a
-  `Yach.Auth.Tasks` child. Only that pending login is held in process state.
+  `Yach.Auth.Tasks` child. Only that pending login and the account's model list
+  are held in process state.
+
+  Listing the account's models is a network call to OpenAI, so a successful
+  listing is cached here for ten minutes; a login or logout drops it. The
+  cache is warmed in the background at start so the model picker opens without
+  waiting on the network.
 
   The host ID in the credential file identifies this installation to OpenAI. A
   Yach home copied to another machine reuses it; delete `~/.yach/auth/` on the
@@ -27,6 +33,7 @@ defmodule Yach.Auth.ChatGPT do
   alias Yach.Error.Provider.ChatGPT, as: ChatGPTError
 
   @name "openai_chatgpt"
+  @models_ttl :timer.minutes(10)
 
   @doc "Starts the token owner registered under this module's name."
   @spec start_link(keyword()) :: GenServer.on_start()
@@ -60,11 +67,36 @@ defmodule Yach.Auth.ChatGPT do
     end
   end
 
-  @doc "Lists the account's models, or `[]` with a warning when they cannot be listed."
+  @doc """
+  Lists the account's models, or `[]` with a warning when they cannot be listed.
+
+  A successful listing is cached in this process for ten minutes, so opening
+  `/models` does not call OpenAI on every keystroke. An expired listing is
+  returned at once and refreshed in the background. Failures are not cached.
+  """
   @spec models() :: [%{slug: String.t(), display_name: String.t()}]
   def models do
+    case GenServer.call(__MODULE__, :cached_models, 60_000) do
+      {:ok, models} ->
+        models
+
+      {:stale, models} ->
+        refresh_models()
+        models
+
+      :miss ->
+        fetch_models()
+    end
+  catch
+    :exit, _reason -> []
+  end
+
+  defp refresh_models, do: Task.Supervisor.start_child(Yach.Auth.Tasks, &fetch_models/0)
+
+  defp fetch_models do
     with {:ok, token} <- access_token(),
          {:ok, models} <- OpenAI.list_models(token) do
+      GenServer.cast(__MODULE__, {:cache_models, models})
       models
     else
       {:error, error} ->
@@ -122,8 +154,23 @@ defmodule Yach.Auth.ChatGPT do
   end
 
   @impl true
-  def init(opts),
-    do: {:ok, %{login_timeout: Keyword.get(opts, :login_timeout, :timer.minutes(10))}}
+  def init(opts) do
+    state = %{
+      login_timeout: Keyword.get(opts, :login_timeout, :timer.minutes(10)),
+      models: nil
+    }
+
+    {:ok, state, {:continue, :prefetch_models}}
+  end
+
+  @impl true
+  def handle_continue(:prefetch_models, state) do
+    if match?({:signed_in, %{plan_usage?: true}}, status()) do
+      Task.Supervisor.start_child(Yach.Auth.Tasks, &models/0)
+    end
+
+    {:noreply, state}
+  end
 
   @impl true
   def handle_call({:start_login, subscriber}, _from, state) do
@@ -168,6 +215,8 @@ defmodule Yach.Auth.ChatGPT do
     {:reply, token(read(), &refresh_under_lease/1), state}
   end
 
+  def handle_call(:cached_models, _from, state), do: {:reply, cached_models(state), state}
+
   def handle_call(:logout, _from, state) do
     reply =
       case read() do
@@ -179,8 +228,12 @@ defmodule Yach.Auth.ChatGPT do
           :ok
       end
 
-    {:reply, reply, state}
+    {:reply, reply, Map.put(state, :models, nil)}
   end
+
+  @impl true
+  def handle_cast({:cache_models, models}, state),
+    do: {:noreply, Map.put(state, :models, {now(), models})}
 
   @impl true
   def handle_info({:callback, params}, %{session: session} = state) do
@@ -212,6 +265,14 @@ defmodule Yach.Auth.ChatGPT do
     do: %{status | state: %{state | session: :redacted}}
 
   def format_status(status), do: status
+
+  defp cached_models(%{models: {fetched_at, models}}) do
+    if now() - fetched_at < @models_ttl, do: {:ok, models}, else: {:stale, models}
+  end
+
+  defp cached_models(_state), do: :miss
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   defp host_id(%{host_id: host_id}), do: host_id
   defp host_id(nil), do: "urn:uuid:" <> Ecto.UUID.generate()
