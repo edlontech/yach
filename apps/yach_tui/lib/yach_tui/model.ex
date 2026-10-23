@@ -12,7 +12,9 @@ defmodule YachTui.Model do
 
   While a dialog request is current (a confirm addressed to this client or
   the local project trust prompt) it takes every key except Ctrl-C; session
-  events keep updating the transcript behind it.
+  events keep updating the transcript behind it. A `:select` request (the
+  ask tool) is drawn inline below the input box by `YachTui.Question`; every
+  other request is a popup.
 
   `dialogs` is left out of `inspect/1` because an API key dialog holds the
   typed secret.
@@ -853,19 +855,31 @@ defmodule YachTui.Model do
   def tick(%__MODULE__{turn_started_at: nil} = model), do: model
   def tick(model), do: %{model | elapsed: div(now() - model.turn_started_at, 1000)}
 
-  @doc "Rows taken by the queue, plugin widgets and the input box; shared with `YachTui.View`."
+  @doc """
+  Rows taken by the queue, plugin widgets, the input box and the inline
+  question panel; shared with `YachTui.View`.
+  """
   @spec rows(t()) :: %{
           queue: non_neg_integer(),
           widgets: non_neg_integer(),
-          input: pos_integer()
+          input: pos_integer(),
+          questions: non_neg_integer()
         }
   def rows(model) do
-    %{
-      queue: min(length(model.queue), 3),
-      widgets: min(length(widget_lines(model)), 5),
-      input: min(ExRatatui.textarea_line_count(model.textarea) + 2, 8)
-    }
+    input = min(ExRatatui.textarea_line_count(model.textarea) + 2, 8)
+    queue = min(length(model.queue), 3)
+    widgets = min(length(widget_lines(model)), 5)
+    budget = max(model.height - 1 - input - queue - widgets - 5, 3)
+
+    %{queue: queue, widgets: widgets, input: input, questions: question_rows(model, budget)}
   end
+
+  # The oldest dialog is the one on screen; only select requests (the ask tool)
+  # are drawn inline, the rest stay popups.
+  defp question_rows(%__MODULE__{dialogs: [%{kind: :select} = request | _]} = model, budget),
+    do: YachTui.Question.height(request, max(model.width, 20), budget)
+
+  defp question_rows(_model, _budget), do: 0
 
   @doc "Every widget line, ordered by source then key."
   @spec widget_lines(t()) :: [String.t()]
@@ -874,7 +888,7 @@ defmodule YachTui.Model do
 
   defp sync(m) do
     rows = rows(m)
-    viewport = max(m.height - 1 - rows.queue - rows.widgets - rows.input, 0)
+    viewport = max(m.height - 1 - rows.queue - rows.widgets - rows.input - rows.questions, 0)
     t = m.transcript
 
     m =

@@ -121,6 +121,70 @@ defmodule YachTui.ViewTest do
     refute draw(m, 19, 5) =~ "question"
   end
 
+  @db_options [
+    %{label: "Postgres", description: "Managed, already in the stack"},
+    %{label: "SQLite", description: "Zero setup, single writer"},
+    %{label: "MySQL", description: nil}
+  ]
+
+  test "a select request renders as a panel between the input and the status line", %{m: m} do
+    screen = m |> select(@db_options) |> draw()
+    rows = String.split(screen, "\n")
+    input = Enum.find_index(rows, &String.starts_with?(&1, "\u250c/tmp"))
+    panel = Enum.find_index(rows, &String.starts_with?(&1, "\u250cask_user_question"))
+
+    assert input < panel
+    assert Enum.at(rows, panel + 1) =~ "Which database?"
+    assert Enum.at(rows, panel + 3) =~ "> Postgres"
+    assert Enum.at(rows, panel + 4) =~ "Managed, already in the stack"
+    assert Enum.at(rows, panel + 8) =~ "Type your own answer"
+    assert List.last(rows) =~ "idle"
+
+    assert screen =~ "question here"
+  end
+
+  test "a multi select marks checked rows and names the toggle key", %{m: m} do
+    screen = m |> select(@db_options, multi: true, checked: [1]) |> draw()
+    assert screen =~ "> [ ] Postgres"
+    assert screen =~ "  [x] SQLite"
+    assert screen =~ "[space] toggle"
+  end
+
+  test "the question panel takes rows from the transcript", %{m: m} do
+    panel = m |> select(@db_options) |> Model.resize(100, 30)
+    assert Model.rows(m).questions == 0
+    assert Model.rows(panel).questions > 0
+    assert panel.transcript.viewport < m.transcript.viewport
+  end
+
+  test "a short terminal scrolls the panel to keep the highlighted row visible", %{m: m} do
+    screen = m |> select(@db_options, selected: 3) |> draw(100, 12)
+    assert screen =~ "Type your own answer"
+    refute screen =~ "Which database?"
+  end
+
+  test "typing a free answer shows it in the panel", %{m: m} do
+    screen = m |> select(@db_options, input: "zig") |> draw()
+    assert screen =~ "> zig"
+    refute screen =~ "Type your own answer"
+  end
+
+  defp select(m, options, opts \\ []) do
+    request = %{
+      request_id: make_ref(),
+      kind: :select,
+      prompt: "Which database?",
+      source: "ask_user_question",
+      options: options,
+      multi: Keyword.get(opts, :multi, false),
+      selected: Keyword.get(opts, :selected, 0),
+      checked: MapSet.new(Keyword.get(opts, :checked, []))
+    }
+
+    request = if opts[:input], do: Map.put(request, :input, opts[:input]), else: request
+    %{m | dialogs: [request]}
+  end
+
   defp queue(m, n) do
     Enum.reduce(1..n, m, fn i, m ->
       {m, []} = Model.effect_result(m, {:prompt, "prompt #{i}"}, {:queued, "q#{i}"})

@@ -1,8 +1,8 @@
 defmodule YachTui.View do
   @moduledoc """
   Turns a `YachTui.Model` into the full frame: transcript, queued prompts,
-  plugin widgets, input box and status line, with the picker and then the
-  current dialog as popups on top.
+  plugin widgets, input box, the inline question panel and status line, with
+  the picker and other dialogs as popups on top.
 
   Pure: it reads the model and returns `{widget, rect}` pairs without I/O.
   """
@@ -20,6 +20,7 @@ defmodule YachTui.View do
   alias ExRatatui.Widgets.WidgetList
   alias YachTui.Completion
   alias YachTui.Model
+  alias YachTui.Question
   alias YachTui.StatusLine
   alias YachTui.Transcript
 
@@ -35,12 +36,13 @@ defmodule YachTui.View do
     else
       rows = Model.rows(model)
 
-      [transcript, queue, widgets, input, status] =
+      [transcript, queue, widgets, input, questions, status] =
         Layout.split(area, :vertical, [
           {:fill, 1},
           {:length, rows.queue},
           {:length, rows.widgets},
           {:length, rows.input},
+          {:length, rows.questions},
           {:length, 1}
         ])
 
@@ -60,7 +62,8 @@ defmodule YachTui.View do
         StatusLine.widgets(StatusLine.fit(StatusLine.items(model), status.width), status) ++
         queue_rows(model, queue) ++
         widget_rows(model, widgets) ++
-        completion(model, input) ++ picker(model, area) ++ dialog(model, area)
+        completion(model, input) ++
+        question_rows(model, questions) ++ picker(model, area) ++ dialog(model, area)
     end
   end
 
@@ -117,6 +120,17 @@ defmodule YachTui.View do
   defp widget_rows(model, area),
     do: [{%Paragraph{text: model |> Model.widget_lines() |> Enum.join("\n")}, area}]
 
+  defp question_rows(%Model{dialogs: [%{kind: :select} = request | _]}, area) do
+    case Question.widget(request, area.width, area.height) do
+      nil -> []
+      widget -> [{widget, area}]
+    end
+  end
+
+  defp question_rows(_model, _area), do: []
+
+  defp dialog(%Model{dialogs: [%{kind: :select} | _]}, _area), do: []
+
   defp dialog(%Model{dialogs: [request | _]}, area) do
     text =
       case request do
@@ -127,9 +141,6 @@ defmodule YachTui.View do
         %{input: input} ->
           request.prompt <> "\n\n> " <> input <> "\n\n[enter] submit  [esc] cancel"
 
-        %{kind: :select} ->
-          request.prompt <> "\n\n" <> select_rows(request) <> "\n\n" <> select_hint(request)
-
         _confirm ->
           request.prompt <> "\n\n[y] yes  [n] no  [esc] cancel"
       end
@@ -139,31 +150,6 @@ defmodule YachTui.View do
   end
 
   defp dialog(_model, _area), do: []
-
-  defp select_rows(%{options: options, selected: selected, multi: multi, checked: checked}) do
-    rows =
-      options
-      |> Enum.with_index()
-      |> Enum.map(fn {option, index} ->
-        marker =
-          cond do
-            not multi -> ""
-            MapSet.member?(checked, index) -> "[x] "
-            true -> "[ ] "
-          end
-
-        row = cursor(index == selected) <> marker <> option.label
-        if option.description, do: row <> "\n      " <> option.description, else: row
-      end)
-
-    Enum.join(rows ++ [cursor(selected == length(options)) <> "Type your own answer"], "\n")
-  end
-
-  defp cursor(true), do: "> "
-  defp cursor(false), do: "  "
-
-  defp select_hint(%{multi: true}), do: "[enter] submit  [space] toggle  [esc] cancel"
-  defp select_hint(_request), do: "[enter] submit  [esc] cancel"
 
   defp picker(%Model{picker: nil}, _area), do: []
 
