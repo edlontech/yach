@@ -19,13 +19,17 @@ defmodule Mix.Tasks.Yach do
     * `--cwd` - working directory for a new session; defaults to the
       current directory.
 
-  To use a ChatGPT subscription instead of an API key, sign in first with
-  `mix yach.auth login`.
+  Sign in to ChatGPT or store a provider API key with `/login`. When no
+  provider has credentials yet, the TUI opens the `/login` picker on launch
+  and a new session starts on a placeholder model, replaced by the first
+  model of the provider you sign in to.
 
   Run it from the umbrella root. Logs go to `~/.yach/logs/tui.log` while the
   TUI runs. `/quit` or Ctrl-C restores the terminal and stops the VM.
   """
   use Mix.Task
+
+  @placeholder_model "openai:gpt-5"
 
   @impl true
   def run(args) do
@@ -45,7 +49,7 @@ defmodule Mix.Tasks.Yach do
 
     YachTui.Logging.redirect_to_file!()
 
-    {:ok, pid} = YachTui.App.start_link(session_id: id)
+    {:ok, pid} = YachTui.App.start_link(session_id: id, login: Yach.Models.available() == [])
     ref = Process.monitor(pid)
 
     receive do
@@ -59,16 +63,10 @@ defmodule Mix.Tasks.Yach do
   defp model(resume, _model) when is_binary(resume), do: {:ok, nil}
   defp model(nil, model) when is_binary(model), do: {:ok, model}
 
-  defp model(nil, nil) do
-    case last_used() || System.get_env("YACH_MODEL") || first_available() do
-      nil ->
-        {:error,
-         "no model: pass --model, configure a provider API key, or run mix yach.auth login"}
-
-      model ->
-        {:ok, model}
-    end
-  end
+  defp model(nil, nil),
+    do:
+      {:ok,
+       last_used() || System.get_env("YACH_MODEL") || first_available() || @placeholder_model}
 
   defp last_used, do: Yach.Sessions.list() |> List.first() |> then(&(&1 && &1.model))
   defp first_available, do: Yach.Models.available() |> List.first() |> then(&(&1 && &1.spec))

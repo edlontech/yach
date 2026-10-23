@@ -3,7 +3,8 @@ defmodule YachTui.Picker do
   A modal list of `{label, value}` items: sessions for `/resume`, persisted
   messages for `/fork`, models for `/models`, skills for `/skills`, MCP
   server status for `/mcp` and, one level down, the tools of one server
-  (`server`) with their enabled state.
+  (`server`) with their enabled state, and auth providers for `/login` and
+  `/logout`.
 
   A label is a plain string or a styled `ExRatatui.Text`. Typing narrows
   `items` to labels whose text contains `query` (case-insensitive); `all`
@@ -26,7 +27,7 @@ defmodule YachTui.Picker do
           query: String.t(),
           selected: non_neg_integer(),
           server: String.t() | nil,
-          kind: :sessions | :messages | :models | :skills | :mcp | :mcp_tools
+          kind: :sessions | :messages | :models | :skills | :mcp | :mcp_tools | :login | :logout
         }
 
   @dim %Style{modifiers: [:dim]}
@@ -78,6 +79,21 @@ defmodule YachTui.Picker do
       |> Enum.map(&{"#{&1.name}: #{&1.description}", &1.name})
 
     %__MODULE__{items: items, all: items, kind: :skills}
+  end
+
+  @doc """
+  Builds the `/login` or `/logout` list from `Yach.Auth.ApiKey.providers/0`
+  entries (plus ChatGPT), keeping their order; each value is the entry.
+  """
+  @spec providers(:login | :logout, [map()]) :: t()
+  def providers(kind, providers) do
+    items =
+      for p <- providers do
+        status = p.source && "(#{p.source |> to_string() |> String.replace("_", " ")})"
+        {[p.name, p.env, status] |> Enum.reject(&is_nil/1) |> Enum.join("  "), p}
+      end
+
+    %__MODULE__{items: items, all: items, kind: kind}
   end
 
   @doc "Builds an MCP server list with a status icon, tool counts and warnings; each value is the server row."

@@ -1,7 +1,8 @@
 defmodule Yach.Models do
   @moduledoc """
   Chat models usable from this machine: tool-capable LLMDB models whose
-  provider has credentials (app config or environment variables), followed by
+  provider has credentials (OS keychain via `Yach.Auth.ApiKey`, app config or
+  environment variables), followed by
   eligible ChatGPT plan models in account order. The internal codex-auto-review
   model is excluded from the picker.
   """

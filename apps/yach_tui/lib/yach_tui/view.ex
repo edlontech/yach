@@ -120,6 +120,10 @@ defmodule YachTui.View do
   defp dialog(%Model{dialogs: [request | _]}, area) do
     text =
       case request do
+        %{kind: :api_key, input: input} ->
+          masked = String.duplicate("•", String.length(input))
+          request.prompt <> "\n\n> " <> masked <> "\n\n[enter] save  [esc] cancel"
+
         %{input: input} ->
           request.prompt <> "\n\n> " <> input <> "\n\n[enter] submit  [esc] cancel"
 
@@ -200,6 +204,8 @@ defmodule YachTui.View do
   defp title(%{kind: :models}), do: "select model"
   defp title(%{kind: :skills}), do: "select skill"
   defp title(%{kind: :mcp}), do: "MCP servers"
+  defp title(%{kind: :login}), do: "sign in to"
+  defp title(%{kind: :logout}), do: "sign out of"
 
   defp title(%{kind: :mcp_tools, server: server, all: items}),
     do: "#{server} tools (#{Enum.count(items, &elem(&1, 1).enabled)}/#{length(items)} on)"
@@ -207,7 +213,9 @@ defmodule YachTui.View do
   defp empty_label(%{query: query}) when query != "", do: "no matches"
   defp empty_label(%{kind: :sessions}), do: "no sessions"
   defp empty_label(%{kind: :messages}), do: "no messages"
-  defp empty_label(%{kind: :models}), do: "no models: configure a provider API key"
+  defp empty_label(%{kind: :models}), do: "no models: run /login to add a provider"
+  defp empty_label(%{kind: :login}), do: "no providers"
+  defp empty_label(%{kind: :logout}), do: "not signed in to any provider"
   defp empty_label(%{kind: :skills}), do: "no skills found"
   defp empty_label(%{kind: :mcp}), do: "no MCP servers declared"
   defp empty_label(%{kind: :mcp_tools}), do: "no tools cached yet: reconnect the server"

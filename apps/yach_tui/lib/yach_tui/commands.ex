@@ -15,8 +15,8 @@ defmodule YachTui.Commands do
     {"/models", :models, "switch the model"},
     {"/skills", :skills, "pick a skill for the next prompt"},
     {"/thinking", :thinking, "show or hide reasoning (Ctrl-T)"},
-    {"/login", :login, "sign in to ChatGPT (or /login <redirect url>)"},
-    {"/logout", :logout, "sign out of ChatGPT"},
+    {"/login", :login, "sign in to a provider (or /login <ChatGPT redirect url>)"},
+    {"/logout", :logout, "sign out of a provider"},
     {"/quit", :quit, "exit"},
     {"/help", :help, "list commands"}
   ]

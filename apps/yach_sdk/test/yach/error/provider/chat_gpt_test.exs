@@ -7,7 +7,7 @@ defmodule Yach.Error.Provider.ChatGPTTest do
     error = struct!(ChatGPT, reason: :signed_out)
 
     assert Exception.message(error) ==
-             "not signed in to ChatGPT, run /login or mix yach.auth login"
+             "not signed in to ChatGPT, run /login"
   end
 
   test "relogin message" do

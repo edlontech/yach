@@ -7,6 +7,8 @@ defmodule YachTui.AuthCommandsTest do
   alias YachTui.Model
 
   @redirect "http://127.0.0.1:1455/auth/callback?code=c&state=s"
+  @chat_gpt %{id: :chatgpt, name: "ChatGPT (subscription)", env: nil, source: nil}
+  @openai %{id: :openai, name: "OpenAI", env: "OPENAI_API_KEY", source: nil}
 
   setup do
     {m, [:attach]} =
@@ -22,14 +24,95 @@ defmodule YachTui.AuthCommandsTest do
   end
 
   test "/help lists /login and /logout" do
-    assert {"/login", "sign in to ChatGPT (or /login <redirect url>)"} in Commands.list()
-    assert {"/logout", "sign out of ChatGPT"} in Commands.list()
+    assert {"/login", "sign in to a provider (or /login <ChatGPT redirect url>)"} in Commands.list()
+    assert {"/logout", "sign out of a provider"} in Commands.list()
   end
 
   test "submitting /login, /login <url> and /logout emits the auth effects", %{m: m} do
-    assert {:noreply, _m, [{:login, :start}]} = submit(m, "/login")
+    assert {:noreply, _m, [{:open_picker, :login}]} = submit(m, "/login")
     assert {:noreply, _m, [{:login, {:complete, @redirect}}]} = submit(m, "/login #{@redirect}")
-    assert {:noreply, _m, [:logout]} = submit(m, "/logout")
+    assert {:noreply, _m, [{:open_picker, :logout}]} = submit(m, "/logout")
+  end
+
+  test "login: true opens the /login picker after attaching" do
+    assert {_m, [:attach, {:open_picker, :login}]} =
+             Model.new("s", textarea: ExRatatui.textarea_new(), login: true)
+  end
+
+  test "a ChatGPT sign-in with plan usage adopts a ChatGPT model", %{m: m} do
+    assert {_m, [{:adopt_model, :chatgpt}]} =
+             Model.auth_outcome(m, {:signed_in, %{email: nil, plan_usage?: true}})
+
+    assert {_m, []} = Model.auth_outcome(m, {:signed_in, %{email: nil, plan_usage?: false}})
+  end
+
+  test "adopting a model switches only away from an unusable model", %{m: m} do
+    models = [%{spec: "anthropic:claude", name: "C"}, %{spec: "openai:gpt-5", name: "G"}]
+    placeholder = %{m | model_name: "openai:gpt-5"}
+    unusable = %{m | model_name: "xai:grok"}
+
+    assert {_m, []} = Model.effect_result(placeholder, {:adopt_model, :anthropic}, models)
+
+    assert {_m, [{:set_model, "anthropic:claude"}]} =
+             Model.effect_result(unusable, {:adopt_model, :anthropic}, models)
+
+    assert {_m, []} = Model.effect_result(unusable, {:adopt_model, :mistral}, models)
+  end
+
+  test "picking ChatGPT in the /login and /logout pickers runs the ChatGPT flow", %{m: m} do
+    m = Model.open_picker(m, :login, [@chat_gpt, @openai])
+    assert {:noreply, %{picker: nil}, [{:login, :start}]} = press(m, "enter")
+
+    m = Model.open_picker(m, :logout, [@chat_gpt])
+    assert {:noreply, %{picker: nil}, [:logout]} = press(m, "enter")
+  end
+
+  test "picking an API key provider asks for the key and saves it trimmed", %{m: m} do
+    m = Model.open_picker(m, :login, [@chat_gpt, @openai])
+    {:noreply, m, []} = press(m, "down")
+    {:noreply, m, []} = press(m, "enter")
+
+    assert %{picker: nil, dialogs: [%{kind: :api_key, provider: @openai}]} = m
+
+    {m, []} = Model.paste(m, " sk-secret\n")
+    screen = render(m)
+    assert screen =~ "Paste your OpenAI API key"
+    refute screen =~ "sk-secret"
+    refute inspect(m) =~ "sk-secret"
+
+    assert {:noreply, %{dialogs: []}, [{:save_api_key, @openai, "sk-secret"}]} =
+             press(m, "enter")
+  end
+
+  test "an empty or cancelled API key saves nothing", %{m: m} do
+    m = Model.open_picker(m, :login, [@openai])
+    {:noreply, m, []} = press(m, "enter")
+    assert {:noreply, %{dialogs: []}, []} = press(m, "enter")
+
+    {:noreply, m, []} = m |> Model.open_picker(:login, [@openai]) |> press("enter")
+    {m, []} = Model.paste(m, "sk-secret")
+    assert {:noreply, %{dialogs: []}, []} = press(m, "esc")
+  end
+
+  test "picking an API key provider in /logout deletes its key", %{m: m} do
+    m = Model.open_picker(m, :logout, [%{@openai | source: :keychain}])
+    assert screen_of_picker(m) =~ "OpenAI  OPENAI_API_KEY  (keychain)"
+
+    assert {:noreply, %{picker: nil}, [{:delete_api_key, %{id: :openai}}]} = press(m, "enter")
+  end
+
+  test "API key results are shown", %{m: m} do
+    {m, [{:adopt_model, :openai}]} = Model.effect_result(m, {:save_api_key, @openai, "k"}, :ok)
+    assert last_notice(m) == "OpenAI API key saved to the OS keychain"
+
+    {m, []} = Model.effect_result(m, {:save_api_key, @openai, "k"}, {:error, "denied"})
+    assert last_notice(m) == "denied"
+
+    {m, []} = Model.effect_result(m, {:delete_api_key, @openai}, :ok)
+    assert last_notice(m) == "OpenAI API key removed from the OS keychain"
+
+    {m, []} = Model.effect_result(m, {:delete_api_key, @openai}, {:error, "locked"})
+    assert last_notice(m) == "locked"
   end
 
   test "a started login shows the URL with the paste hint and opens the browser", %{m: m} do
@@ -87,7 +170,7 @@ defmodule YachTui.AuthCommandsTest do
     ]
 
     for {outcome, text} <- outcomes do
-      assert {shown, []} = Model.auth_outcome(m, outcome)
+      assert {shown, _effects} = Model.auth_outcome(m, outcome)
       assert last_notice(shown) == text
     end
   end
@@ -100,6 +183,19 @@ defmodule YachTui.AuthCommandsTest do
   defp submit(m, text) do
     ExRatatui.textarea_set_value(m.textarea, text)
     Model.handle_key(m, %Key{code: "enter", kind: "press", modifiers: []})
+  end
+
+  defp press(m, code), do: Model.handle_key(m, %Key{code: code, kind: "press", modifiers: []})
+
+  defp screen_of_picker(m), do: Enum.map_join(m.picker.items, "\n", &elem(&1, 0))
+
+  defp render(m) do
+    terminal = ExRatatui.init_test_terminal(100, 30)
+
+    :ok =
+      ExRatatui.draw(terminal, YachTui.View.render(m, %ExRatatui.Frame{width: 100, height: 30}))
+
+    ExRatatui.get_buffer_content(terminal)
   end
 end
 
@@ -128,6 +224,9 @@ defmodule YachTui.AuthCommandsAppTest do
 
     for code <- String.graphemes("/login") ++ ["enter"],
         do: :ok = Runtime.inject_event(pid, %Key{code: code, kind: "press"})
+
+    assert eventually(fn -> :sys.get_state(pid).user_state.picker != nil end)
+    :ok = Runtime.inject_event(pid, %Key{code: "enter", kind: "press"})
 
     assert_receive {:started, ^pid}, 1_000
     assert_receive {:opened, ^url}, 1_000

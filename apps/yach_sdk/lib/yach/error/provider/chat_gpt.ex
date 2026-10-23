@@ -19,7 +19,7 @@ defmodule Yach.Error.Provider.ChatGPT do
         }
 
   def message(%{reason: :signed_out}) do
-    "not signed in to ChatGPT, run /login or mix yach.auth login"
+    "not signed in to ChatGPT, run /login"
   end
 
   def message(%{reason: :relogin}) do

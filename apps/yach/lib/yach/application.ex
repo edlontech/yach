@@ -1,5 +1,8 @@
 defmodule Yach.Application do
-  @moduledoc "Starts the persistent headless runtime after applying migrations."
+  @moduledoc """
+  Starts the persistent headless runtime after applying migrations and loading
+  API keys stored in the OS keychain (`Yach.Auth.ApiKey.load/0`).
+  """
   use Application
 
   @impl true
@@ -11,6 +14,8 @@ defmodule Yach.Application do
       Ecto.Migrator.with_repo(Yach.Repo, fn repo ->
         Ecto.Migrator.run(repo, :up, all: true)
       end)
+
+    if Application.get_env(:yach, :load_api_keys, true), do: Yach.Auth.ApiKey.load()
 
     Supervisor.start_link(
       [

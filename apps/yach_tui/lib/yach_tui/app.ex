@@ -4,17 +4,19 @@ defmodule YachTui.App do
   `YachTui.Model` and `YachTui.View`.
 
   It routes terminal input and session events into the Model, runs the
-  effects the Model returns against `Yach.Session`, `Yach.Sessions` and
-  `Yach.Auth.ChatGPT`, and
+  effects the Model returns against `Yach.Session`, `Yach.Sessions`,
+  `Yach.Auth.ChatGPT` and `Yach.Auth.ApiKey`, and
   feeds each outcome back with `YachTui.Model.effect_result/3`. These are the
   only side effects in the client besides headless measurement.
 
-  Options: `session_id` (required), plus `test_mode` and `name`, which pass
-  through to the ex_ratatui runtime.
+  Options: `session_id` (required), `login` (open the `/login` picker on
+  launch), plus `test_mode` and `name`, which pass through to the ex_ratatui
+  runtime.
   """
   use ExRatatui.App
 
   alias ExRatatui.Event
+  alias Yach.Auth.ApiKey
   alias Yach.Auth.ChatGPT
   alias Yach.Session
   alias Yach.Sessions
@@ -31,7 +33,8 @@ defmodule YachTui.App do
       Model.new(Keyword.fetch!(opts, :session_id),
         textarea: ExRatatui.textarea_new(),
         width: width,
-        height: height
+        height: height,
+        login: Keyword.get(opts, :login, false)
       )
 
     {:ok, run(model, effects)}
@@ -152,9 +155,22 @@ defmodule YachTui.App do
   defp execute({:login, :start}, _model), do: ChatGPT.start_login(self())
   defp execute({:login, {:complete, url}}, _model), do: ChatGPT.complete_login(url)
   defp execute(:logout, _model), do: ChatGPT.logout()
+  defp execute({:open_picker, :login}, _model), do: [chat_gpt() | ApiKey.providers()]
+
+  defp execute({:open_picker, :logout}, _model),
+    do: Enum.filter([chat_gpt() | ApiKey.providers()], &(&1.source in [:signed_in, :keychain]))
+
+  defp execute({:save_api_key, provider, key}, _model), do: ApiKey.put(provider.id, key)
+  defp execute({:delete_api_key, provider}, _model), do: ApiKey.delete(provider.id)
+  defp execute({:adopt_model, _provider}, _model), do: Yach.Models.available()
   defp execute({:open_browser, url}, _model), do: Browser.open(url)
   defp execute({:timer, :start}, _model), do: :timer.send_interval(1_000, :tick)
   defp execute({:timer, :stop}, model), do: :timer.cancel(model.timer)
+
+  defp chat_gpt do
+    source = if match?({:signed_in, _}, ChatGPT.status()), do: :signed_in
+    %{id: :chatgpt, name: "ChatGPT (subscription)", env: nil, source: source}
+  end
 
   defp command_list(model) do
     commands =

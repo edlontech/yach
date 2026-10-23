@@ -13,6 +13,9 @@ defmodule YachTui.Model do
   While a dialog request is current (a confirm addressed to this client or
   the local project trust prompt) it takes every key except Ctrl-C; session
   events keep updating the transcript behind it.
+
+  `dialogs` is left out of `inspect/1` because an API key dialog holds the
+  typed secret.
   """
 
   alias ExRatatui.Event.Key
@@ -25,6 +28,7 @@ defmodule YachTui.Model do
   alias YachTui.Transcript
   alias YachTui.Usage
 
+  @derive {Inspect, except: [:dialogs]}
   defstruct session_id: nil,
             model_name: nil,
             permission_mode: :ask,
@@ -60,7 +64,8 @@ defmodule YachTui.Model do
           | {:prompt, String.t()}
           | :cancel
           | {:dequeue, String.t()}
-          | {:open_picker, :sessions | :models | :skills | :mcp | {:mcp_tools, String.t()}}
+          | {:open_picker,
+             :sessions | :models | :skills | :mcp | {:mcp_tools, String.t()} | :login | :logout}
           | {:mcp_server, String.t(), boolean()}
           | {:mcp_tool, String.t(), String.t(), boolean()}
           | {:set_model, String.t()}
@@ -78,6 +83,9 @@ defmodule YachTui.Model do
           | {:check_trust, Path.t()}
           | {:login, :start | {:complete, String.t()}}
           | :logout
+          | {:save_api_key, map(), String.t()}
+          | {:adopt_model, atom()}
+          | {:delete_api_key, map()}
           | {:open_browser, String.t()}
   @typedoc """
   A modal request waiting for an answer. Confirm, input and select requests
@@ -86,18 +94,21 @@ defmodule YachTui.Model do
   in `selected` (index `length(options)` is the free-text row) and the toggled
   rows in `checked`; once the user picks the free-text row it gains `input`
   and behaves as an input request. The trust prompt is a local request with
-  id `:trust`. `dialogs` is first in, first out and only its head is shown.
+  id `:trust`; the API key prompt opened from `/login` is a local input
+  request with id `:api_key` that keeps the chosen `provider`. `dialogs` is
+  first in, first out and only its head is shown.
   """
   @type request :: %{
-          required(:request_id) => reference() | :trust,
-          required(:kind) => :confirm | :trust | :input | :select,
+          required(:request_id) => reference() | :trust | :api_key,
+          required(:kind) => :confirm | :trust | :input | :select | :api_key,
           required(:prompt) => String.t(),
           required(:source) => String.t(),
           optional(:input) => String.t(),
           optional(:options) => [%{label: String.t(), description: String.t() | nil}],
           optional(:multi) => boolean(),
           optional(:selected) => non_neg_integer(),
-          optional(:checked) => MapSet.t(non_neg_integer())
+          optional(:checked) => MapSet.t(non_neg_integer()),
+          optional(:provider) => map()
         }
   @type t :: %__MODULE__{
           session_id: String.t(),
@@ -127,11 +138,15 @@ defmodule YachTui.Model do
           height: non_neg_integer()
         }
 
-  @doc "Builds the initial model; `opts` requires `:textarea` and accepts `:width` and `:height`."
+  @doc """
+  Builds the initial model; `opts` requires `:textarea` and accepts `:width`,
+  `:height` and `:login`, which opens the `/login` picker right away.
+  """
   @spec new(String.t(), keyword()) :: {t(), [effect()]}
   def new(session_id, opts) do
     model = %__MODULE__{session_id: session_id, textarea: Keyword.fetch!(opts, :textarea)}
-    {resize(model, Keyword.get(opts, :width, 0), Keyword.get(opts, :height, 0)), [:attach]}
+    effects = if opts[:login], do: [:attach, {:open_picker, :login}], else: [:attach]
+    {resize(model, Keyword.get(opts, :width, 0), Keyword.get(opts, :height, 0)), effects}
   end
 
   @doc """
@@ -385,15 +400,43 @@ defmodule YachTui.Model do
   defp result(m, :logout, {:error, :sign_out_failed}),
     do: {say(m, "could not sign out of ChatGPT, try again"), []}
 
+  defp result(m, {:save_api_key, provider, _key}, :ok),
+    do:
+      {say(m, "#{provider.name} API key saved to the OS keychain"), [{:adopt_model, provider.id}]}
+
+  # After a sign-in, a session whose model has no credentials moves to the
+  # first model of the provider just signed in to.
+  defp result(m, {:adopt_model, provider}, models) when is_list(models) do
+    usable? = Enum.any?(models, &(&1.spec == m.model_name))
+
+    case Enum.find(models, &String.starts_with?(&1.spec, "#{provider}:")) do
+      %{spec: spec} when not usable? -> {m, [{:set_model, spec}]}
+      _keep -> {m, []}
+    end
+  end
+
+  defp result(m, {:delete_api_key, provider}, :ok),
+    do: {say(m, "#{provider.name} API key removed from the OS keychain"), []}
+
+  defp result(m, {:save_api_key, _provider, _key}, {:error, text}), do: {say(m, text), []}
+
+  defp result(m, {:delete_api_key, _provider}, {:error, text}), do: {say(m, text), []}
+
   defp result(m, _effect, _result), do: {m, []}
 
   @doc """
   Shows the outcome of a ChatGPT sign-in started with `{:login, :start}`, as
-  sent by `Yach.Auth.ChatGPT` to the process that started it.
+  sent by `Yach.Auth.ChatGPT` to the process that started it. A sign-in with
+  plan usage also adopts a ChatGPT model when the current one is unusable.
   """
   @spec auth_outcome(t(), term()) :: {t(), [effect()]}
   def auth_outcome(model, outcome) do
-    {model |> say(outcome_text(outcome)) |> sync(), []}
+    effects =
+      if match?({:signed_in, %{plan_usage?: true}}, outcome),
+        do: [{:adopt_model, :chatgpt}],
+        else: []
+
+    {model |> say(outcome_text(outcome)) |> sync(), effects}
   end
 
   defp outcome_text({:signed_in, %{email: email, plan_usage?: true}}), do: signed_in(email)
@@ -536,6 +579,10 @@ defmodule YachTui.Model do
       {:models, spec} -> {closed, [{:set_model, spec}]}
       {:skills, name} -> {closed, [{:command, "skill", name}]}
       {:mcp, server} -> {m, [{:open_picker, {:mcp_tools, server.id}}]}
+      {:login, %{id: :chatgpt}} -> {closed, [{:login, :start}]}
+      {:login, provider} -> {ask_api_key(closed, provider), []}
+      {:logout, %{id: :chatgpt}} -> {closed, [:logout]}
+      {:logout, provider} -> {closed, [{:delete_api_key, provider}]}
     end
   end
 
@@ -621,6 +668,8 @@ defmodule YachTui.Model do
     case {request.kind, reply} do
       {:trust, {:ok, true}} -> {m, [{:trust, m.cwd}]}
       {:trust, _declined} -> {m, []}
+      {:api_key, {:ok, key}} -> {m, save_api_key(request.provider, String.trim(key))}
+      {:api_key, _cancelled} -> {m, []}
       {:select, {:ok, text}} when is_binary(text) -> {m, [{:ui_reply, id, {:ok, [text]}}]}
       {_kind, reply} -> {m, [{:ui_reply, id, reply}]}
     end
@@ -630,6 +679,23 @@ defmodule YachTui.Model do
     for {%{label: label}, index} <- Enum.with_index(request.options),
         index in indexes,
         do: label
+  end
+
+  defp save_api_key(_provider, ""), do: []
+  defp save_api_key(provider, key), do: [{:save_api_key, provider, key}]
+
+  defp ask_api_key(m, provider) do
+    request = %{
+      request_id: :api_key,
+      kind: :api_key,
+      prompt: "Paste your #{provider.name} API key. It is saved to the OS keychain.",
+      source: "login",
+      input: "",
+      provider: provider
+    }
+
+    m = close_dialog(m, :api_key)
+    %{m | dialogs: m.dialogs ++ [request]}
   end
 
   defp dialog_request(%{kind: :input} = request),
@@ -661,9 +727,9 @@ defmodule YachTui.Model do
   defp submit(m, _text, {:command, :models}), do: {m, [{:open_picker, :models}]}
   defp submit(m, _text, {:command, :skills}), do: {m, [{:open_picker, :skills}]}
   defp submit(m, _text, {:command, :thinking}), do: {toggle_reasoning(m), []}
-  defp submit(m, _text, {:command, {:login, ""}}), do: {m, [{:login, :start}]}
+  defp submit(m, _text, {:command, {:login, ""}}), do: {m, [{:open_picker, :login}]}
   defp submit(m, _text, {:command, {:login, url}}), do: {m, [{:login, {:complete, url}}]}
-  defp submit(m, _text, {:command, :logout}), do: {m, [:logout]}
+  defp submit(m, _text, {:command, :logout}), do: {m, [{:open_picker, :logout}]}
   defp submit(m, _text, {:runtime, "skill", ""}), do: {m, [{:open_picker, :skills}]}
   defp submit(m, _text, {:runtime, "mcp", ""}), do: {m, [{:open_picker, :mcp}]}
 
@@ -734,13 +800,21 @@ defmodule YachTui.Model do
   @doc """
   Opens a picker over sessions (from `Yach.Sessions.list/0`), fork candidates,
   models (from `Yach.Models.available/0`), skills (from `Yach.Skills.list/2`)
-  MCP servers (from `Yach.MCP.Catalog.servers/1`) or the tools of one server
-  (from `Yach.MCP.Catalog.tools/2`). Reopening the server list over itself
-  keeps the cursor and filter.
+  MCP servers (from `Yach.MCP.Catalog.servers/1`), the tools of one server
+  (from `Yach.MCP.Catalog.tools/2`) or auth providers for `/login` and
+  `/logout`. Reopening the server list over itself keeps the cursor and
+  filter.
   """
   @spec open_picker(
           t(),
-          :sessions | :messages | :models | :skills | :mcp | {:mcp_tools, String.t()},
+          :sessions
+          | :messages
+          | :models
+          | :skills
+          | :mcp
+          | {:mcp_tools, String.t()}
+          | :login
+          | :logout,
           [term()]
         ) :: t()
   def open_picker(model, :sessions, items),
@@ -766,6 +840,9 @@ defmodule YachTui.Model do
 
   def open_picker(model, {:mcp_tools, server}, items),
     do: %{model | picker: Picker.mcp_tools(server, items), focus: :picker}
+
+  def open_picker(model, kind, items) when kind in [:login, :logout],
+    do: %{model | picker: Picker.providers(kind, items), focus: :picker}
 
   @doc "Applies a new terminal size."
   @spec resize(t(), non_neg_integer(), non_neg_integer()) :: t()

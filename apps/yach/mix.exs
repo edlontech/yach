@@ -27,6 +27,7 @@ defmodule Yach.MixProject do
       {:recode, "~> 0.8", only: [:dev, :test], runtime: false},
       {:yach_sdk, in_umbrella: true},
       {:sycophant, "~> 0.8"},
+      {:hush_os_keychain, "~> 0.1"},
       {:ex_json_schema, "~> 0.11"},
       {:ex_cedar, "~> 0.1"},
       {:tidewave, "~> 0.5", only: :dev, runtime: false},
