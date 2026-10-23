@@ -187,9 +187,6 @@ defmodule YachTui.Model do
         :error ->
           transcript(m, &Transcript.notice(&1, "turn failed"))
 
-        :review_breaker ->
-          transcript(m, &Transcript.notice(&1, "stopped: auto-review denied repeatedly"))
-
         _ ->
           m
       end

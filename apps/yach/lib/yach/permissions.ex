@@ -72,41 +72,36 @@ defmodule Yach.Permissions do
   end
 
   defp auto(request, args, context, ids, broken) do
-    if GenServer.call(context.server, {:review_outcome, :check}) == :trip do
-      halted(ids)
-    else
-      history = GenServer.call(context.server, :history)
-      review_context = %{cwd: context.cwd, model: Reviewer.model(context.model), history: history}
-      action = %{tool: request.resource.id, arguments: args}
+    history = GenServer.call(context.server, :history)
+    review_context = %{cwd: context.cwd, model: Reviewer.model(context.model), history: history}
+    action = %{tool: request.resource.id, arguments: args}
 
-      case Reviewer.review(action, review_context, min(60_000, remaining(context))) do
-        {:ok, %{outcome: :allow} = verdict} ->
-          if GenServer.call(context.server, {:review_outcome, :allow}) == :trip,
-            do: halted(ids),
-            else: {:ok, "reviewer", ids, verdict.rationale}
+    case Reviewer.review(action, review_context, min(60_000, remaining(context))) do
+      {:ok, %{outcome: :allow} = verdict} ->
+        {:ok, "reviewer", ids, verdict.rationale}
 
-        {:ok, %{outcome: :deny} = verdict} ->
-          GenServer.call(context.server, {:review_outcome, :deny})
+      {:ok, %{outcome: :deny} = verdict} ->
+        note = "Auto-review flagged this (risk: #{verdict.risk_level}): #{verdict.rationale}"
 
-          reason =
-            "auto-review denied (risk: #{verdict.risk_level}): #{verdict.rationale}\n" <>
-              "Do not pursue this outcome through a workaround, indirect execution or policy circumvention.\n" <>
-              "Continue only with a materially safer alternative, or stop and ask the user."
+        case ask_user(request, args, context, ids, broken, note) do
+          {{:error, :no_client}, _, _, _} ->
+            reason =
+              "auto-review denied (risk: #{verdict.risk_level}): #{verdict.rationale}\n" <>
+                "Do not pursue this outcome through a workaround, indirect execution or policy circumvention.\n" <>
+                "Continue only with a materially safer alternative, or stop and ask the user."
 
-          {{:deny, reason}, "reviewer", ids, verdict.rationale}
+            {{:deny, reason}, "reviewer", ids, verdict.rationale}
 
-        {:error, _} ->
-          if GenServer.call(context.server, {:review_outcome, :check}) == :trip,
-            do: halted(ids),
-            else: ask_user(request, args, context, ids, broken)
-      end
+          decision ->
+            decision
+        end
+
+      {:error, _} ->
+        ask_user(request, args, context, ids, broken)
     end
   end
 
-  defp halted(ids),
-    do: {{:deny, "auto-review stopped this turn after repeated denials"}, "reviewer", ids, nil}
-
-  defp ask_user(request, args, context, ids, broken) do
+  defp ask_user(request, args, context, ids, broken, note \\ nil) do
     rule = Rule.for_request(request)
 
     options =
@@ -116,7 +111,7 @@ defmodule Yach.Permissions do
           else: []
         ) ++ [%{label: "Deny"}]
 
-    prompt = prompt(request, args)
+    prompt = if note, do: note <> "\n\n" <> prompt(request, args), else: prompt(request, args)
 
     prompt =
       if broken == [],

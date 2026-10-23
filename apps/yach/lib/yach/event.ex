@@ -3,7 +3,7 @@ defmodule Yach.Event do
   Plain-data event delivered to clients of a session.
 
   `:turn_started` has `%{turn_id: String.t()}`; `:turn_finished` adds
-  `outcome: :completed | :error | :cancelled | :review_breaker`. `:text_delta` and
+  `outcome: :completed | :error | :cancelled`. `:text_delta` and
   `:reasoning_delta` have `%{text: String.t()}`. `:message` has
   `%{message: Yach.Store.Message.t()}` (the persisted row).
   `:tool_call_started` has `%{tool_call: Sycophant.ToolCall.t()}` and

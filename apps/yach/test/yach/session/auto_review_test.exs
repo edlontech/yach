@@ -50,37 +50,36 @@ defmodule Yach.Session.AutoReviewTest do
     refute_received :tool_ran
   end
 
-  test "three consecutive denials stop further model requests and the next prompt resets counts",
-       ctx do
+  test "reviewer deny asks the attached user with the rationale and runs on approval", ctx do
     Mimic.stub(Reviewer, :review, fn _, _, _ -> {:ok, verdict(:deny)} end)
-    id = start(ctx, 4)
+    id = start(ctx, 1)
+    {:ok, _} = Session.attach_client(id)
     :ok = Session.prompt(id, "run")
-    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :review_breaker}}, 2_000
-
-    assert_receive %Yach.Event{
-      type: :ui_notify,
-      data: %{text: "auto-review denied repeatedly; turn stopped"}
-    }
-
-    assert length(results(id)) == 3
-    assert Enum.count(drain_requests()) == 3
-    Mimic.stub(Reviewer, :review, fn _, _, _ -> {:ok, verdict(:allow)} end)
-    :ok = Session.prompt(id, "fresh turn")
+    assert_receive %Yach.Event{type: :ui_request, data: request}, 2_000
+    assert request.prompt =~ "Auto-review flagged this (risk: high): review rationale"
+    assert request.prompt =~ "Run command?"
+    :ok = Session.ui_reply(id, request.request_id, {:ok, ["Allow once"]})
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 2_000
-    assert length(results(id)) == 7
+    assert_received :tool_ran
+    assert [row] = results(id)
+    assert row.message.metadata["permission"]["by"] == "user"
   end
 
-  test "ten alternating denials trip the rolling breaker without consecutive denials", ctx do
-    Mimic.stub(Reviewer, :review, fn action, _, _ ->
-      number = String.to_integer(action.arguments["command"])
-      {:ok, verdict(if rem(number, 2) == 0, do: :deny, else: :allow)}
-    end)
-
-    id = start(ctx, 21)
+  test "repeated reviewer denials keep asking the user instead of stopping the turn", ctx do
+    Mimic.stub(Reviewer, :review, fn _, _, _ -> {:ok, verdict(:deny)} end)
+    id = start(ctx, 4)
+    {:ok, _} = Session.attach_client(id)
     :ok = Session.prompt(id, "run")
-    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :review_breaker}}, 3_000
-    assert length(results(id)) == 19
-    assert Enum.count(drain_requests()) == 19
+
+    for _ <- 1..4 do
+      assert_receive %Yach.Event{type: :ui_request, data: request}, 2_000
+      :ok = Session.ui_reply(id, request.request_id, {:ok, ["Deny"]})
+    end
+
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 2_000
+    assert length(results(id)) == 4
+    assert Enum.all?(results(id), &(&1.message.content =~ "user declined"))
+    refute_received :tool_ran
   end
 
   test "reviewer failure falls back to the dialog and fails without a client", ctx do
@@ -134,80 +133,10 @@ defmodule Yach.Session.AutoReviewTest do
     refute_received %Yach.Event{type: :ui_request}
   end
 
-  test "a pending reviewer failure cannot reopen approval after the breaker trips", ctx do
-    owner = self()
-
-    Mimic.stub(Reviewer, :review, fn action, _, _ ->
-      send(owner, {:review_waiting, action.arguments["command"], self()})
-
-      receive do
-        {:verdict, result} -> result
-      end
-    end)
-
-    id = start(ctx, 1)
-
-    calls =
-      for n <- 0..3,
-          do: %Sycophant.ToolCall{
-            id: "b#{n}",
-            name: "bash",
-            arguments: %{"command" => to_string(n)}
-          }
-
-    Mimic.stub(Sycophant, :generate_text, fn model, messages, _ ->
-      assistant = %Sycophant.Message{role: :assistant, tool_calls: calls}
-
-      {:ok,
-       %Sycophant.Response{
-         model: model,
-         tool_calls: calls,
-         context: %Sycophant.Context{messages: messages ++ [assistant]}
-       }}
-    end)
-
-    :ok = Session.prompt(id, "run")
-
-    workers =
-      Map.new(
-        for _ <- 0..3 do
-          assert_receive {:review_waiting, command, pid}, 2_000
-          {command, pid}
-        end
-      )
-
-    for n <- 0..2 do
-      send(workers[to_string(n)], {:verdict, {:ok, verdict(:deny)}})
-      call_id = "b#{n}"
-
-      assert_receive %Yach.Event{type: :tool_call_finished, data: %{tool_call: %{id: ^call_id}}},
-                     2_000
-    end
-
-    send(workers["3"], {:verdict, {:error, :timeout}})
-
-    assert_receive %Yach.Event{
-                     type: :tool_call_finished,
-                     data: %{tool_call: %{id: "b3"}, result: {:error, %Yach.Error.Hook.Denied{}}}
-                   },
-                   2_000
-
-    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :review_breaker}}, 2_000
-    refute_received %Yach.Event{type: :ui_request}
-  end
-
   defp verdict(outcome),
     do: %{outcome: outcome, risk_level: "high", rationale: "review rationale"}
 
   defp results(id), do: Enum.filter(Session.history(id), &(&1.message.role == :tool_result))
-
-  defp drain_requests do
-    receive do
-      :model_request -> [:request | drain_requests()]
-    after
-      0 -> []
-    end
-  end
 
   defp start(ctx, rounds, calls \\ nil) do
     owner = self()
