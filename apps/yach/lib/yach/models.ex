@@ -66,6 +66,15 @@ defmodule Yach.Models do
     end)
   end
 
-  defp configured?(provider),
-    do: match?({:ok, creds} when map_size(creds) > 0, Sycophant.Credentials.resolve(provider))
+  defp configured?(provider) do
+    case Sycophant.Credentials.resolve(provider) do
+      {:ok, creds} when is_map(creds) -> Enum.any?(Map.values(creds), &present?/1)
+      _ -> false
+    end
+  end
+
+  # An exported but empty variable is not a credential.
+  defp present?(value) when is_binary(value), do: String.trim(value) != ""
+  defp present?(nil), do: false
+  defp present?(_value), do: true
 end

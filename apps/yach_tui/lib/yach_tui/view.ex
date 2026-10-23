@@ -191,7 +191,13 @@ defmodule YachTui.View do
       borders: [:all]
     }
 
-    width = if picker.kind in [:mcp, :mcp_tools], do: 85, else: 60
+    width =
+      cond do
+        picker.kind in [:mcp, :mcp_tools] -> 85
+        picker.kind == :models -> 70
+        true -> 60
+      end
+
     [{%Popup{content: content, block: block, percent_width: width}, area}]
   end
 

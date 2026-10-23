@@ -8,7 +8,9 @@ defmodule YachTui.Picker do
 
   A label is a plain string or a styled `ExRatatui.Text`. Typing narrows
   `items` to labels whose text contains `query` (case-insensitive); `all`
-  keeps the unfiltered list.
+  keeps the unfiltered list. The model list groups each provider's models
+  under a coloured, non-selectable header row (`:header` value) that movement
+  skips; providers are ordered by name, models by name within each provider.
   """
 
   alias ExRatatui.Style
@@ -38,6 +40,19 @@ defmodule YachTui.Picker do
     failed: {"✖", %Style{fg: :red}}
   }
 
+  # Provider brand colours; providers not listed here cycle through @fallback_colors.
+  @provider_colors %{
+    "anthropic" => {:rgb, 215, 119, 87},
+    "openai" => {:rgb, 116, 170, 156},
+    "chatgpt" => {:rgb, 116, 170, 156},
+    "google" => :light_blue,
+    "xai" => :white,
+    "mistral" => :light_red,
+    "deepseek" => :light_blue,
+    "meta" => :light_cyan
+  }
+  @fallback_colors [:cyan, :magenta, :light_green, :light_yellow, :light_blue, :light_red]
+
   @doc "Builds a session picker from `Yach.Sessions.list/0`, keeping its order."
   @spec sessions([map()]) :: t()
   def sessions(sessions) do
@@ -61,13 +76,66 @@ defmodule YachTui.Picker do
     }
   end
 
-  @doc "Builds a model picker from `Yach.Models.available/0`, selecting `current` when listed."
+  @doc """
+  Builds a model picker from `Yach.Models.available/0`, which already drops
+  providers without credentials: models are grouped under a coloured,
+  non-selectable provider header, the providers ordered by name, and `current`
+  is selected when listed.
+  """
   @spec models([%{spec: String.t(), name: String.t()}], String.t() | nil) :: t()
   def models(models, current) do
-    items = for m <- models, do: {"#{m.spec}  #{m.name}", m.spec}
-    selected = Enum.find_index(items, fn {_label, spec} -> spec == current end) || 0
+    items = models |> Enum.map(&model_row/1) |> with_headers()
+    selected = Enum.find_index(items, fn {_label, value} -> value == current end)
 
-    %__MODULE__{items: items, all: items, selected: selected, kind: :models}
+    %__MODULE__{
+      items: items,
+      all: items,
+      selected: selected || first_selectable(items),
+      kind: :models
+    }
+  end
+
+  defp model_row(%{spec: spec, name: name}) do
+    window = Yach.Models.context_window(spec)
+    spans = [Span.new("  " <> name)] ++ window_span(window)
+    {Text.new([Line.new(spans)]), spec}
+  end
+
+  defp window_span(nil), do: []
+  defp window_span(tokens), do: [Span.new("  " <> human_tokens(tokens), style: @dim)]
+
+  defp human_tokens(tokens) when tokens >= 1_000_000, do: "#{div(tokens, 1_000_000)}M"
+  defp human_tokens(tokens), do: "#{div(tokens, 1_000)}k"
+
+  defp with_headers(rows) do
+    rows
+    |> Enum.group_by(fn {_label, spec} -> provider_id(spec) end)
+    |> Enum.sort_by(fn {id, _group} -> {provider_name(id), id} end)
+    |> Enum.flat_map(fn {id, group} ->
+      [header(id) | Enum.sort_by(group, fn {label, _spec} -> String.downcase(plain(label)) end)]
+    end)
+  end
+
+  defp provider_id(spec), do: spec |> String.split(":", parts: 2) |> hd()
+
+  defp header(id) do
+    span = Span.new(provider_name(id), style: %Style{fg: provider_color(id), modifiers: [:bold]})
+    {Text.new([Line.new([span])]), :header}
+  end
+
+  defp provider_name("chatgpt"), do: "ChatGPT"
+
+  defp provider_name(id) do
+    case Enum.find(LLMDB.providers(), &(Atom.to_string(&1.id) == id)) do
+      %{name: name} when is_binary(name) -> name
+      _ -> String.capitalize(id)
+    end
+  end
+
+  defp provider_color(id) do
+    Map.get_lazy(@provider_colors, id, fn ->
+      Enum.at(@fallback_colors, :erlang.phash2(id, length(@fallback_colors)))
+    end)
   end
 
   @doc "Builds a skill picker sorted by name."
@@ -187,11 +255,24 @@ defmodule YachTui.Picker do
     do: Enum.map_join(lines, "\n", fn line -> Enum.map_join(line.spans, & &1.content) end)
 
   @spec move(t(), :up | :down) :: t()
-  def move(picker, :up), do: %{picker | selected: max(picker.selected - 1, 0)}
+  def move(picker, :up), do: %{picker | selected: step(picker, -1) || picker.selected}
+  def move(picker, :down), do: %{picker | selected: step(picker, 1) || picker.selected}
 
-  def move(picker, :down),
-    do: %{picker | selected: min(picker.selected + 1, max(length(picker.items) - 1, 0))}
+  # Skips non-selectable rows (provider headers), keeping the selection at the ends.
+  defp step(picker, delta) do
+    index = picker.selected + delta
 
+    cond do
+      index < 0 or index >= length(picker.items) -> nil
+      selectable?(Enum.at(picker.items, index)) -> index
+      true -> step(%{picker | selected: index}, delta)
+    end
+  end
+
+  defp selectable?({_label, :header}), do: false
+  defp selectable?(_item), do: true
+
+  defp first_selectable(items), do: Enum.find_index(items, &selectable?/1) || 0
   @doc "Appends `text` to the filter; `:backspace` drops the last character."
   @spec filter(t(), String.t() | :backspace) :: t()
   def filter(picker, :backspace),
@@ -199,7 +280,22 @@ defmodule YachTui.Picker do
 
   def filter(picker, text), do: refilter(%{picker | query: picker.query <> text})
 
-  defp refilter(%__MODULE__{query: ""} = picker), do: %{picker | items: picker.all, selected: 0}
+  defp refilter(%__MODULE__{query: ""} = picker),
+    do: %{picker | items: picker.all, selected: first_selectable(picker.all)}
+
+  # Models also match on their spec, so a provider name still finds its models;
+  # headers are rebuilt so a provider whose models all filtered out loses its own.
+  defp refilter(%__MODULE__{kind: :models} = picker) do
+    query = String.downcase(picker.query)
+
+    items =
+      picker.all
+      |> Enum.filter(&selectable?/1)
+      |> Enum.filter(fn {label, spec} -> String.downcase(plain(label) <> spec) =~ query end)
+      |> with_headers()
+
+    %{picker | items: items, selected: first_selectable(items)}
+  end
 
   defp refilter(picker) do
     query = String.downcase(picker.query)

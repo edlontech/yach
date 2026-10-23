@@ -1,7 +1,13 @@
 defmodule YachTui.PickerTest do
   use ExUnit.Case, async: true
 
+  alias ExRatatui.Style
+  alias ExRatatui.Text
+  alias ExRatatui.Text.Line
+  alias ExRatatui.Text.Span
   alias YachTui.Picker
+
+  defp labels(picker), do: Enum.map(picker.items, &Picker.plain(elem(&1, 0)))
 
   test "sessions are labelled by short id, model and update time in input order" do
     sessions = [
@@ -39,30 +45,116 @@ defmodule YachTui.PickerTest do
     assert Picker.selected_value(top) == "1"
   end
 
-  test "models select the current model and show spec with name" do
-    models = [%{spec: "openai:a", name: "A"}, %{spec: "anthropic:b", name: "B"}]
-    picker = Picker.models(models, "anthropic:b")
+  test "models group under a provider header and select the current model" do
+    models = [
+      %{spec: "openai:a", name: "A"},
+      %{spec: "anthropic:b", name: "B"},
+      %{spec: "anthropic:c", name: "C"}
+    ]
+
+    picker = Picker.models(models, "anthropic:c")
     assert picker.kind == :models
-    assert picker.items == [{"openai:a  A", "openai:a"}, {"anthropic:b  B", "anthropic:b"}]
+
+    assert labels(picker) == ["Anthropic", "  B", "  C", "OpenAI", "  A"]
+    assert Picker.selected_value(picker) == "anthropic:c"
+    assert Picker.selected_value(Picker.models(models, "gone:x")) == "anthropic:b"
+  end
+
+  test "provider headers are coloured by provider, model rows are not" do
+    picker = Picker.models([%{spec: "anthropic:b", name: "B"}], nil)
+
+    assert [
+             {%Text{lines: [%Line{spans: [header]}]}, :header},
+             {%Text{lines: [%Line{spans: [row]}]}, "anthropic:b"}
+           ] =
+             picker.items
+
+    assert %Span{style: %Style{fg: {:rgb, 215, 119, 87}, modifiers: [:bold]}} = header
+    assert %Span{style: %Style{}} = row
+  end
+
+  test "models are sorted by name inside their provider" do
+    models = [
+      %{spec: "anthropic:z", name: "Zulu"},
+      %{spec: "anthropic:a", name: "alpha"},
+      %{spec: "anthropic:m", name: "Mike"}
+    ]
+
+    assert labels(Picker.models(models, nil)) == ["Anthropic", "  alpha", "  Mike", "  Zulu"]
+  end
+
+  test "moving in a model picker never lands on a header" do
+    models = [%{spec: "openai:a", name: "A"}, %{spec: "anthropic:b", name: "B"}]
+    picker = Picker.models(models, nil)
     assert Picker.selected_value(picker) == "anthropic:b"
-    assert Picker.selected_value(Picker.models(models, "gone:x")) == "openai:a"
+
+    down = Picker.move(picker, :down)
+    assert Picker.selected_value(down) == "openai:a"
+    assert Picker.selected_value(Picker.move(down, :down)) == "openai:a"
+
+    up = Picker.move(down, :up)
+    assert Picker.selected_value(up) == "anthropic:b"
+    assert Picker.selected_value(Picker.move(up, :up)) == "anthropic:b"
+  end
+
+  test "model rows show the context window only when LLMDB knows the model" do
+    known = Picker.models([%{spec: "anthropic:claude-haiku-4-5-20251001", name: "Haiku"}], nil)
+    assert labels(known) == ["Anthropic", "  Haiku  200k"]
+
+    unknown = Picker.models([%{spec: "openai:not-a-model", name: "Mystery"}], nil)
+    assert labels(unknown) == ["OpenAI", "  Mystery"]
+  end
+
+  test "filtering models keeps only the headers of matching providers" do
+    models = [%{spec: "openai:gpt", name: "GPT"}, %{spec: "anthropic:claude", name: "Claude"}]
+    picker = Picker.models(models, nil)
+
+    filtered = Picker.filter(picker, "cla")
+    assert labels(filtered) == ["Anthropic", "  Claude"]
+    assert Picker.selected_value(filtered) == "anthropic:claude"
+
+    assert Picker.filter(picker, "openai") |> Picker.selected_value() == "openai:gpt"
+    assert Picker.filter(picker, "zz") |> Picker.selected_value() == nil
+
+    widened =
+      picker
+      |> Picker.filter("cla")
+      |> Picker.filter(:backspace)
+      |> Picker.filter(:backspace)
+      |> Picker.filter(:backspace)
+
+    assert labels(widened) == ["Anthropic", "  Claude", "OpenAI", "  GPT"]
+    assert Picker.selected_value(widened) == "anthropic:claude"
   end
 
   test "typing filters labels case-insensitively and backspace widens again" do
-    models = [%{spec: "openai:gpt", name: "GPT"}, %{spec: "anthropic:claude", name: "Claude"}]
-    picker = Picker.models(models, "anthropic:claude")
+    sessions = [
+      %{
+        id: "aaaaaaaa",
+        root_session_id: "r",
+        model: "openai:gpt",
+        updated_at: ~U[2026-10-06 18:05:00Z]
+      },
+      %{
+        id: "bbbbbbbb",
+        root_session_id: "r",
+        model: "anthropic:claude",
+        updated_at: ~U[2026-10-05 09:00:00Z]
+      }
+    ]
 
-    filtered = picker |> Picker.filter("G") |> Picker.filter("p")
-    assert filtered.query == "Gp"
-    assert filtered.items == [{"openai:gpt  GPT", "openai:gpt"}]
-    assert Picker.selected_value(filtered) == "openai:gpt"
+    picker = Picker.sessions(sessions)
+
+    filtered = Picker.filter(picker, "g")
+    assert filtered.query == "g"
+    assert labels(filtered) == ["aaaaaaaa  openai:gpt  2026-10-06 18:05"]
+    assert Picker.selected_value(filtered) == "aaaaaaaa"
 
     none = Picker.filter(filtered, "z")
     assert none.items == []
     assert Picker.selected_value(none) == nil
 
-    widened =
-      none |> Picker.filter(:backspace) |> Picker.filter(:backspace) |> Picker.filter(:backspace)
+    widened = none |> Picker.filter(:backspace) |> Picker.filter(:backspace)
 
     assert widened.query == ""
     assert widened.items == picker.items

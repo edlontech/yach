@@ -11,6 +11,11 @@ defmodule Yach.ModelsTest do
     :ok
   end
 
+  test "ignores a provider whose credential variable is exported but empty" do
+    System.put_env(@key, "")
+    refute Enum.any?(Models.available(), &String.starts_with?(&1.spec, "anthropic:"))
+  end
+
   test "lists tool-capable chat models only for providers with credentials" do
     System.delete_env(@key)
     refute Enum.any?(Models.available(), &String.starts_with?(&1.spec, "anthropic:"))
