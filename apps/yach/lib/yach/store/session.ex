@@ -8,6 +8,7 @@ defmodule Yach.Store.Session do
     field :root_session_id, :string
     field :model, :string
     field :permission_mode, :string
+    field :reasoning_effort, :string
     field :system_prompt, :string
     field :cwd, :string
     field :head_message_id, :string
@@ -23,6 +24,7 @@ defmodule Yach.Store.Session do
       :root_session_id,
       :model,
       :permission_mode,
+      :reasoning_effort,
       :system_prompt,
       :cwd,
       :head_message_id

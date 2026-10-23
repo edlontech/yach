@@ -26,6 +26,8 @@ defmodule Yach.Event do
   `:prompt_dequeued` has `%{prompt_id: String.t(), reason: :started | :removed}`.
   `:model_changed` has `%{model: String.t()}` after `Yach.Session.set_model/2`.
   `:mode_changed` has `%{mode: :ask | :auto | :yolo}` after `Yach.Session.set_mode/2`.
+  `:effort_changed` has `%{effort: Yach.Session.reasoning_effort() | nil}` after
+  `Yach.Session.set_effort/2`.
 
   `:command_finished` has `%{name: String.t(), result: :ok | {:error, Exception.t()}}`
   once a command started by `Yach.Session.command/3` ends, times out or crashes.
@@ -73,6 +75,7 @@ defmodule Yach.Event do
           | :prompt_dequeued
           | :model_changed
           | :mode_changed
+          | :effort_changed
           | :command_finished
           | :ui_notify
           | :ui_request

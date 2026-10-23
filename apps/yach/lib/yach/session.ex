@@ -7,6 +7,15 @@ defmodule Yach.Session do
   alias Yach.Session.PubSub
   alias Yach.Session.Registry
 
+  @efforts [:none, :minimal, :low, :medium, :high, :xhigh]
+
+  @typedoc "Reasoning effort sent with turn requests; `nil` leaves the provider default."
+  @type reasoning_effort :: :none | :minimal | :low | :medium | :high | :xhigh
+
+  @doc "The reasoning effort levels, lowest first."
+  @spec reasoning_efforts() :: [reasoning_effort()]
+  def reasoning_efforts, do: @efforts
+
   @spec subscribe(String.t()) :: :ok
   def subscribe(id), do: PubSub.subscribe(id)
 
@@ -66,6 +75,14 @@ defmodule Yach.Session do
   @doc "Persists the permission mode, applied from the next tool batch."
   @spec set_mode(String.t(), Yach.Permissions.Mode.t()) :: :ok | {:error, term()}
   def set_mode(id, mode), do: call(id, {:set_mode, mode})
+
+  @doc """
+  Persists the reasoning effort, or clears it with `nil`. Takes effect on the
+  next model request; non-reasoning models ignore it.
+  """
+  @spec set_effort(String.t(), reasoning_effort() | nil) :: :ok | {:error, term()}
+  def set_effort(id, effort) when effort in [nil | @efforts], do: call(id, {:set_effort, effort})
+  def set_effort(_id, effort), do: {:error, {:invalid_effort, effort}}
 
   @doc """
   Arms `skill` (loaded with `Yach.Skills.load/1`) for the next prompt that

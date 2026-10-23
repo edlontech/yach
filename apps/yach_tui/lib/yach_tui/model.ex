@@ -28,6 +28,7 @@ defmodule YachTui.Model do
   defstruct session_id: nil,
             model_name: nil,
             permission_mode: :ask,
+            reasoning_effort: nil,
             cwd: nil,
             status: :idle,
             turn_started_at: nil,
@@ -100,6 +101,7 @@ defmodule YachTui.Model do
           session_id: String.t(),
           model_name: String.t() | nil,
           permission_mode: :ask | :auto | :yolo,
+          reasoning_effort: Yach.Session.reasoning_effort() | nil,
           cwd: Path.t() | nil,
           status: :idle | :generating | :running_tools | :compacting,
           turn_started_at: integer() | nil,
@@ -226,6 +228,9 @@ defmodule YachTui.Model do
   defp event(m, :model_changed, %{model: model}), do: {set_model(m, model), []}
   defp event(m, :mode_changed, %{mode: mode}), do: {%{m | permission_mode: mode}, []}
 
+  defp event(m, :effort_changed, %{effort: effort}),
+    do: {%{m | reasoning_effort: effort}, []}
+
   defp event(m, :ui_notify, %{text: text}),
     do: {transcript(m, &Transcript.notice(&1, text)), []}
 
@@ -268,6 +273,7 @@ defmodule YachTui.Model do
       m
       | model_name: info.model,
         permission_mode: Map.get(info, :permission_mode, :ask),
+        reasoning_effort: Map.get(info, :reasoning_effort),
         cwd: info.cwd,
         status: status,
         queue: queue,
@@ -598,7 +604,12 @@ defmodule YachTui.Model do
   defp submit(m, _text, {:command, :quit}), do: {:stop, m, []}
 
   defp submit(m, _text, {:command, :new}),
-    do: {m, [{:start, model: m.model_name, cwd: m.cwd, mode: m.permission_mode}]}
+    do:
+      {m,
+       [
+         {:start,
+          model: m.model_name, cwd: m.cwd, mode: m.permission_mode, effort: m.reasoning_effort}
+       ]}
 
   defp submit(m, _text, {:command, :resume}), do: {m, [{:open_picker, :sessions}]}
   defp submit(m, _text, {:command, :models}), do: {m, [{:open_picker, :models}]}

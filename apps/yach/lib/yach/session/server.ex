@@ -439,7 +439,7 @@ defmodule Yach.Session.Server do
            Yach.Hooks.before_compact(snapshot, payload, context),
          {rows, instruction} = Compaction.request(view, reason, instructions),
          {:ok, %Sycophant.Message{content: text}} when is_binary(text) and text != "" <-
-           prepare_request(base, rows, context.model, fn _chunk -> :ok end, context, [
+           prepare_request(base, rows, context.model, fn _chunk -> :ok end, context, nil, [
              instruction
            ]) do
       {:ok, text}
@@ -532,6 +532,7 @@ defmodule Yach.Session.Server do
       data.session
       |> Map.take([:id, :root_session_id, :model, :cwd])
       |> Map.put(:permission_mode, mode(data.session))
+      |> Map.put(:reasoning_effort, effort(data.session))
 
     {:keep_state, data, [{:reply, from, info}]}
   end
@@ -554,6 +555,17 @@ defmodule Yach.Session.Server do
     case Store.update_session(data.session, %{permission_mode: Atom.to_string(mode)}) do
       {:ok, session} ->
         broadcast(data, :mode_changed, %{mode: mode})
+        {:keep_state, %{data | session: session}, [{:reply, from, :ok}]}
+
+      {:error, _} = error ->
+        {:keep_state, data, [{:reply, from, error}]}
+    end
+  end
+
+  defp handle_common(_state, {:call, from}, {:set_effort, effort}, data) do
+    case Store.update_session(data.session, %{reasoning_effort: effort && Atom.to_string(effort)}) do
+      {:ok, session} ->
+        broadcast(data, :effort_changed, %{effort: effort})
         {:keep_state, %{data | session: session}, [{:reply, from, :ok}]}
 
       {:error, _} = error ->
@@ -777,18 +789,19 @@ defmodule Yach.Session.Server do
     %{id: session_id, model: model, system_prompt: base, cwd: cwd} = data.session
     metadata = %{session_id: session_id, model: model}
     context = %{session_id: session_id, cwd: cwd, model: model, server: server, source: "core"}
+    effort = effort(data.session)
 
     task =
       Task.Supervisor.async_nolink(data.tasks, fn ->
         :telemetry.span([:yach, :model_request], metadata, fn ->
-          {prepare_request(base, rows, model, stream, context), metadata}
+          {prepare_request(base, rows, model, stream, context, effort), metadata}
         end)
       end)
 
     %{data | request_ref: task.ref, request_pid: task.pid, stream_ref: stream_ref}
   end
 
-  defp prepare_request(base, rows, model, stream, context, extra \\ []) do
+  defp prepare_request(base, rows, model, stream, context, effort, extra \\ []) do
     system_prompt =
       Yach.Prompt.system(
         base,
@@ -803,7 +816,7 @@ defmodule Yach.Session.Server do
          {:ok, %{system_prompt: prompt, context: blocks}} <-
            Yach.Hooks.before_model(snapshot, payload, context) do
       history = Enum.map(rows, & &1.message) ++ extra
-      safe_request(model, join_prompt([prompt | blocks]), history, stream, specs, context)
+      safe_request(model, join_prompt([prompt | blocks]), history, stream, specs, context, effort)
     end
   end
 
@@ -816,10 +829,11 @@ defmodule Yach.Session.Server do
 
   # Re-raises any provider crash as a generic error so the original reason,
   # which may carry request contents, never reaches the crash log.
-  defp safe_request(model, system_prompt, history, stream, specs, context) do
+  defp safe_request(model, system_prompt, history, stream, specs, context, effort) do
     Yach.Provider.request(model, system_prompt, history, stream,
       tools: specs,
-      session: context.session_id
+      session: context.session_id,
+      reasoning_effort: effort
     )
   catch
     _, _ -> raise request_failed()
@@ -835,6 +849,13 @@ defmodule Yach.Session.Server do
       :error -> :ask
     end
   end
+
+  defp effort(session),
+    do:
+      Enum.find(
+        Yach.Session.reasoning_efforts(),
+        &(Atom.to_string(&1) == session.reasoning_effort)
+      )
 
   defp empty_summary do
     %Yach.Error.Provider.RequestFailed{cause: %RuntimeError{message: "empty summary"}}

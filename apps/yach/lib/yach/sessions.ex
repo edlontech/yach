@@ -23,6 +23,7 @@ defmodule Yach.Sessions do
              model: Keyword.fetch!(opts, :model),
              permission_mode:
                Atom.to_string(Keyword.get(opts, :mode, Yach.Permissions.Mode.default())),
+             reasoning_effort: opts[:effort] && Atom.to_string(opts[:effort]),
              cwd: Keyword.get(opts, :cwd) || File.cwd!(),
              system_prompt: Keyword.get(opts, :system_prompt)
            }) do
@@ -51,6 +52,7 @@ defmodule Yach.Sessions do
              root_session_id: session.root_session_id,
              model: session.model,
              permission_mode: session.permission_mode,
+             reasoning_effort: session.reasoning_effort,
              system_prompt: session.system_prompt,
              cwd: session.cwd,
              head_message_id: message_id

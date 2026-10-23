@@ -59,7 +59,8 @@ defmodule Yach.Session.StatusTest do
              root_session_id: id,
              model: "fake:m",
              cwd: cwd,
-             permission_mode: :ask
+             permission_mode: :ask,
+             reasoning_effort: nil
            }
 
     assert {:error, %SessionNotFound{}} = Session.info("missing")

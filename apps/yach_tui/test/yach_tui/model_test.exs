@@ -223,7 +223,7 @@ defmodule YachTui.ModelTest do
     test "Enter runs slash commands", %{m: m} do
       assert {:noreply, _, [{:open_picker, :sessions}]} = submit(m, "/resume")
 
-      assert {:noreply, _, [{:start, [model: "fake:m", cwd: "/tmp", mode: :ask]}]} =
+      assert {:noreply, _, [{:start, [model: "fake:m", cwd: "/tmp", mode: :ask, effort: nil]}]} =
                submit(m, "/new")
 
       assert {:stop, _, []} = submit(m, "/quit")
@@ -417,7 +417,7 @@ defmodule YachTui.ModelTest do
       assert set.model_name == "fake:next"
       assert set.notice == "model set to fake:next"
 
-      assert {:noreply, _, [{:start, [model: "fake:next", cwd: "/tmp", mode: :ask]}]} =
+      assert {:noreply, _, [{:start, [model: "fake:next", cwd: "/tmp", mode: :ask, effort: nil]}]} =
                submit(set, "/new")
 
       {failed, []} =

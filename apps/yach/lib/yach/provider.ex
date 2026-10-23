@@ -17,6 +17,11 @@ defmodule Yach.Provider do
   key so consecutive turns hit the provider's cache. The ChatGPT plan route
   ignores the body key and routes by the `session_id` header instead, which
   Sycophant sends when the credentials carry `:session_id`.
+
+  `reasoning_effort:` is sent only when LLMDB does not mark the model as
+  non-reasoning. For Anthropic it also raises `max_tokens` to the model's
+  output limit, since the thinking budget must fit below it and Sycophant
+  defaults to 4096.
   """
   @spec request(
           String.t(),
@@ -24,7 +29,8 @@ defmodule Yach.Provider do
           [Sycophant.Message.t()],
           (Sycophant.StreamChunk.t() -> any()),
           tools: [Yach.Tool.specification()],
-          session: String.t() | nil
+          session: String.t() | nil,
+          reasoning_effort: Yach.Session.reasoning_effort() | nil
         ) ::
           {:ok, Sycophant.Message.t()} | {:error, Yach.Error.Provider.RequestFailed.t()}
   def request("chatgpt:" <> slug, system_prompt, history, stream, opts) do
@@ -46,7 +52,10 @@ defmodule Yach.Provider do
   defp generate(model, system_prompt, history, stream, opts, extra) do
     messages = maybe_system(system_prompt) ++ history
     tools = opts |> Keyword.fetch!(:tools) |> Enum.map(&to_sycophant/1)
-    opts = [tools: tools, stream: stream] ++ cache_key(opts[:session]) ++ extra
+
+    opts =
+      [tools: tools, stream: stream] ++
+        cache_key(opts[:session]) ++ effort(model, opts[:reasoning_effort]) ++ extra
 
     case Sycophant.generate_text(model, messages, opts) do
       {:ok, response} ->
@@ -68,6 +77,21 @@ defmodule Yach.Provider do
 
   defp cache_key(nil), do: []
   defp cache_key(session), do: [cache_key: session]
+
+  defp effort(_model, nil), do: []
+
+  defp effort(model, level) do
+    case LLMDB.model(model) do
+      {:ok, %{capabilities: %{reasoning: %{enabled: false}}}} ->
+        []
+
+      {:ok, %{provider: :anthropic, limits: %{output: max}}} when is_integer(max) ->
+        [reasoning_effort: level, max_tokens: max]
+
+      _ ->
+        [reasoning_effort: level]
+    end
+  end
 
   defp chat_gpt_credentials(token, nil), do: %{access_token: token}
   defp chat_gpt_credentials(token, session), do: %{access_token: token, session_id: session}

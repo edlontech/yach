@@ -82,4 +82,52 @@ defmodule Yach.ProviderTest do
 
     assert_receive {:chunk, %Sycophant.StreamChunk{type: :failed}}
   end
+
+  describe "reasoning_effort" do
+    setup do
+      caller = self()
+
+      Mimic.stub(Sycophant, :generate_text, fn model, messages, opts ->
+        send(caller, {:opts, opts})
+
+        {:ok,
+         %Sycophant.Response{
+           model: model,
+           context: %Sycophant.Context{messages: messages ++ [Sycophant.Message.assistant("ok")]}
+         }}
+      end)
+
+      :ok
+    end
+
+    defp request(model, effort),
+      do:
+        Yach.Provider.request(model, nil, [], fn _ -> :ok end,
+          tools: [],
+          reasoning_effort: effort
+        )
+
+    test "is sent to reasoning models, with Anthropic max_tokens raised to the output limit" do
+      {:ok, _} = request("openai:gpt-5", :high)
+      assert_receive {:opts, opts}
+      assert opts[:reasoning_effort] == :high
+      refute Keyword.has_key?(opts, :max_tokens)
+
+      {:ok, _} = request("anthropic:claude-haiku-4-5-20251001", :high)
+      assert_receive {:opts, opts}
+      assert opts[:reasoning_effort] == :high
+      assert opts[:max_tokens] == 64_000
+    end
+
+    test "is dropped for non-reasoning models and when unset" do
+      {:ok, _} = request("openai:gpt-4o-mini", :high)
+      assert_receive {:opts, opts}
+      refute Keyword.has_key?(opts, :reasoning_effort)
+
+      {:ok, _} = request("anthropic:claude-haiku-4-5-20251001", nil)
+      assert_receive {:opts, opts}
+      refute Keyword.has_key?(opts, :reasoning_effort)
+      refute Keyword.has_key?(opts, :max_tokens)
+    end
+  end
 end

@@ -44,6 +44,7 @@ defmodule YachTui.StatusLine do
         not model.transcript.reasoning? && item("thinking hidden", @dim, 60),
         model.notice && item(model.notice, %Style{fg: :cyan}, :pinned),
         item(to_string(model.permission_mode), mode_style(model.permission_mode), 90),
+        model.reasoning_effort && item("effort #{model.reasoning_effort}", @dim, 85),
         context(model.usage),
         cost(model.usage.cost),
         cache(model.usage)
