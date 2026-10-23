@@ -1,6 +1,7 @@
 defmodule YachTui.TranscriptTest do
   use ExUnit.Case, async: true
 
+  alias ExRatatui.Widgets.Markdown
   alias Sycophant.Message
   alias Sycophant.Message.Content.RedactedThinking
   alias Sycophant.Message.Content.Text
@@ -337,7 +338,7 @@ defmodule YachTui.TranscriptTest do
     end
   end
 
-  test "expanding a tool entry grows it and caps long results" do
+  test "expanding a tool entry grows it and shows the tail of long results" do
     output = Enum.map_join(1..500, "\n", &"line #{&1}")
 
     t =
@@ -350,7 +351,45 @@ defmodule YachTui.TranscriptTest do
     t = t |> Transcript.select(:up) |> Transcript.toggle_selected()
     [{widget, height}] = Transcript.items(t)
     assert height == 1 + 1 + 1 + 200 + 1 + 1
-    assert widget.text =~ "\u2026 300 more lines"
+    assert widget.text =~ "\u2026 300 earlier lines"
+    assert widget.text =~ "line 500"
+    refute widget.text =~ "line 300\n"
+  end
+
+  test "streaming reasoning grows expanded and folds on toggle" do
+    t =
+      Transcript.from_history([], 40, 10, true)
+      |> Transcript.append_delta(:reasoning, "step one")
+      |> Transcript.append_delta(:reasoning, "\nstep two")
+      |> Transcript.measure_dirty()
+
+    assert [%{kind: :reasoning, expanded?: true, height: height}] = t.entries
+    assert height > 3
+    assert [{widget, ^height}] = Transcript.items(t)
+    assert widget.content =~ "step one\nstep two"
+
+    t = t |> Transcript.select(:up) |> Transcript.toggle_selected()
+    assert [%{expanded?: false}] = t.entries
+    assert [{widget, 3}] = Transcript.items(t)
+    assert widget.text == "\u25b8 thinking: step two"
+
+    t = t |> Transcript.append_delta(:reasoning, "\nstep three") |> Transcript.measure_dirty()
+    assert [{widget, 3}] = Transcript.items(t)
+    assert widget.text == "\u25b8 thinking: step three"
+  end
+
+  test "expanded reasoning renders as markdown" do
+    t =
+      Transcript.from_history([], 60, 10, true)
+      |> Transcript.append_delta(:reasoning, "**plan**\n\n```elixir\nx = 1\n```")
+      |> Transcript.measure_dirty()
+
+    assert [%{kind: :reasoning, expanded?: true, height: height}] = t.entries
+    assert [{widget, ^height}] = Transcript.items(t)
+    assert %Markdown{content: content} = widget
+    assert content =~ "\u25be thinking"
+    assert content =~ "```elixir\nx = 1\n```"
+    assert height > 4
   end
 
   test "a prepared call is labelled with the tool that actually runs" do

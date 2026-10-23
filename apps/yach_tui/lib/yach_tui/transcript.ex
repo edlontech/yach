@@ -5,13 +5,16 @@ defmodule YachTui.Transcript do
 
   The open entry is the trailing `:assistant` or `:reasoning` entry without a
   `row_id`; streamed deltas extend it until the persisted row replaces it.
-  An entry is re-measured only when its text, `expanded?` or the width
-  changes. `follow?` keeps the view pinned to the bottom until the user
-  selects upward.
+  A reasoning entry opened by a delta starts expanded, so the block grows as
+  the model thinks; toggling it folds it back to one line. Reasoning loaded
+  from history starts folded. An entry is re-measured only when its text,
+  `expanded?` or the width changes. `follow?` keeps the view pinned to the
+  bottom until the user selects upward.
 
   User, assistant, reasoning and tool entries each get their own background
   and one padding row above and below; a user entry opens with a rule that
-  separates turns. With `reasoning?`
+  separates turns. Assistant text and expanded reasoning render as markdown.
+  With `reasoning?`
   off, reasoning entries measure to height 0 and selection skips them.
   """
 
@@ -335,8 +338,12 @@ defmodule YachTui.Transcript do
 
   defp ensure_open(t, kind) do
     case List.last(t.entries) do
-      %Entry{kind: ^kind, row_id: nil} -> t
-      _ -> %{t | entries: t.entries ++ [measure(new(kind, ""), t)]}
+      %Entry{kind: ^kind, row_id: nil} ->
+        t
+
+      _ ->
+        entry = new(kind, "", expanded?: kind == :reasoning)
+        %{t | entries: t.entries ++ [measure(entry, t)]}
     end
   end
 
@@ -419,7 +426,7 @@ defmodule YachTui.Transcript do
     }
 
   defp widget_for(%Entry{kind: :reasoning, text: text}, _width),
-    do: %Paragraph{text: "▾ thinking\n" <> text, style: @reasoning, block: @padded, wrap: true}
+    do: %Markdown{content: "▾ thinking\n\n" <> text, style: @reasoning, block: @padded}
 
   defp widget_for(%Entry{kind: :compaction, expanded?: false, result: label}, width),
     do: %Paragraph{text: truncate("▸ " <> label, width), style: @dim}
@@ -490,7 +497,7 @@ defmodule YachTui.Transcript do
     extra = length(lines) - @result_lines
 
     if extra > 0,
-      do: Enum.take(lines, @result_lines) ++ ["… #{extra} more lines"],
+      do: ["… #{extra} earlier lines" | Enum.take(lines, -@result_lines)],
       else: lines
   end
 
