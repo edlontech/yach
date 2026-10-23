@@ -129,6 +129,15 @@ defmodule YachTui.App do
   defp execute({:open_picker, :mcp}, model),
     do: Yach.MCP.Catalog.servers(Yach.Plugins.scope_keys(model.cwd))
 
+  defp execute({:open_picker, {:mcp_tools, server}}, model),
+    do: Yach.MCP.Catalog.tools(Yach.Plugins.scope_keys(model.cwd), server)
+
+  defp execute({:mcp_server, server, enabled?}, model),
+    do: Yach.MCP.Catalog.set_server_enabled(model.cwd, server, enabled?)
+
+  defp execute({:mcp_tool, server, tool, enabled?}, model),
+    do: Yach.MCP.Catalog.set_tool_enabled(model.cwd, server, tool, enabled?)
+
   defp execute({:set_model, spec}, model), do: Session.set_model(model.session_id, spec)
   defp execute({:set_mode, mode}, model), do: Session.set_mode(model.session_id, mode)
   defp execute({:start, opts}, _model), do: Sessions.start(opts)

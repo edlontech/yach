@@ -60,22 +60,55 @@ defmodule YachTui.PopupCommandsTest do
         id: "docs",
         scope: :project,
         status: :failed,
+        enabled: true,
         tool_count: 3,
+        disabled_count: 1,
+        lifecycle: :keep_alive,
         reason: "unavailable",
         warnings: ["missing tool"]
       }
     ]
 
     {model, []} = YachTui.Model.effect_result(before, {:open_picker, :mcp}, servers)
-    terminal = ExRatatui.init_test_terminal(100, 30)
-    frame = %ExRatatui.Frame{width: 100, height: 30}
-    :ok = ExRatatui.draw(terminal, YachTui.View.render(model, frame))
-    screen = ExRatatui.get_buffer_content(terminal)
-    assert screen =~ "docs (project): failed, 3 tools, unavailable"
-    assert screen =~ "warning: missing tool"
+    screen = draw(model)
+    assert screen =~ "\u2716 docs  project  failed  3 tools (1 off)  keep-alive  unavailable"
+    assert screen =~ "\u26a0 missing tool"
+    assert screen =~ "[enter] tools  [space] on/off  [ctrl+r] reconnect"
 
-    assert {:noreply, %{picker: nil, focus: :input}, []} =
+    assert {:noreply, ^model, [{:mcp_server, "docs", false}, {:open_picker, :mcp}]} =
+             YachTui.Model.handle_key(model, %Key{code: " ", kind: "press"})
+
+    off = [%{hd(servers) | enabled: false, reason: nil, warnings: []}]
+    {off_model, []} = YachTui.Model.effect_result(model, {:open_picker, :mcp}, off)
+    assert draw(off_model) =~ "\u2298 docs  project  disabled  3 tools"
+
+    assert {:noreply, _, [{:mcp_server, "docs", true}, {:open_picker, :mcp}]} =
+             YachTui.Model.handle_key(off_model, %Key{code: " ", kind: "press"})
+
+    assert {:noreply, ^model, [{:command, "mcp", "reconnect docs"}, {:open_picker, :mcp}]} =
+             YachTui.Model.handle_key(model, %Key{code: "r", kind: "press", modifiers: ["ctrl"]})
+
+    assert {:noreply, ^model, [{:open_picker, {:mcp_tools, "docs"}}]} =
              YachTui.Model.handle_key(model, %Key{code: "enter", kind: "press"})
+
+    tools = [
+      %{name: "delete", description: "Deletes a doc", enabled: false},
+      %{name: "search", description: "Searches docs", enabled: true}
+    ]
+
+    {model, []} = YachTui.Model.effect_result(model, {:open_picker, {:mcp_tools, "docs"}}, tools)
+    screen = draw(model)
+    assert screen =~ "docs tools (1/2 on)"
+    assert screen =~ "[ ] delete  Deletes a doc"
+    assert screen =~ "[x] search  Searches docs"
+
+    assert {:noreply, model, [{:mcp_tool, "docs", "delete", true}]} =
+             YachTui.Model.handle_key(model, %Key{code: " ", kind: "press"})
+
+    assert draw(model) =~ "[x] delete"
+
+    assert {:noreply, ^model, [{:open_picker, :mcp}]} =
+             YachTui.Model.handle_key(model, %Key{code: "esc", kind: "press"})
 
     ExRatatui.textarea_set_value(before.textarea, "/mcp reconnect docs")
 
@@ -99,6 +132,18 @@ defmodule YachTui.PopupCommandsTest do
   defp press(pid, code), do: :ok = Runtime.inject_event(pid, %Key{code: code, kind: "press"})
 
   defp state(pid), do: :sys.get_state(pid).user_state
+
+  defp draw(model) do
+    terminal = ExRatatui.init_test_terminal(100, 30)
+
+    :ok =
+      ExRatatui.draw(
+        terminal,
+        YachTui.View.render(model, %ExRatatui.Frame{width: 100, height: 30})
+      )
+
+    ExRatatui.get_buffer_content(terminal)
+  end
 
   defp assert_screen(pid, expected, attempts \\ 50) do
     screen = :sys.get_state(pid).terminal_ref |> ExRatatui.get_buffer_content()

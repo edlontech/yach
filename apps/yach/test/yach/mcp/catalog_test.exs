@@ -216,6 +216,74 @@ defmodule Yach.MCP.CatalogTest do
     assert_receive {:telemetry, @start, %{reason: :probe}}, 1_000
   end
 
+  test "a disabled tool is hidden, unresolvable, unregistered and persisted", %{
+    home: home,
+    cwd: cwd
+  } do
+    write_mcp_exs(home, dormant("fake", ~s|, direct_tools: ["echo"]|))
+    :ok = Catalog.reload(cwd)
+    put_catalog("global", "fake", @tools, %{})
+    assert "fake__echo" in mcp_names("global")
+
+    assert Catalog.set_tool_enabled(cwd, "nope", "echo", false) == {:error, "unknown server"}
+    assert Catalog.set_tool_enabled(cwd, "fake", "echo", false) == :ok
+
+    assert [
+             %{name: "destroy", enabled: true},
+             %{name: "dotted.name"},
+             %{name: "echo", enabled: false} | _
+           ] =
+             Catalog.tools(["global"], "fake")
+
+    assert Catalog.search(["global"], "echo") == []
+    assert Catalog.entry(["global"], "fake__echo") == :error
+    refute "fake__echo" in mcp_names("global")
+    assert [%{tool_count: 4, disabled_count: 1, warnings: []}] = Catalog.servers(["global"])
+    assert Store.list_mcp_disabled_tools(["global"]) == [{"global", "fake", "echo"}]
+
+    :ok = Catalog.reload(cwd)
+
+    assert [%{name: "echo", enabled: false}] =
+             Enum.filter(Catalog.tools(["global"], "fake"), &(&1.name == "echo"))
+
+    assert Catalog.set_tool_enabled(cwd, "fake", "echo", true) == :ok
+    assert "fake__echo" in mcp_names("global")
+    assert {:ok, _entry} = Catalog.entry(["global"], "fake__echo")
+    assert Store.list_mcp_disabled_tools(["global"]) == []
+  end
+
+  test "a disabled server stays listed but stops, hides its tools and is not probed", %{
+    home: home,
+    cwd: cwd
+  } do
+    write_mcp_exs(home, fake(~s|, lifecycle: :keep_alive, direct_tools: ["echo"]|))
+    :ok = Catalog.reload(cwd)
+    await(fn -> Store.list_mcp_catalogs(["global"]) != [] end)
+    assert_receive {:telemetry, @start, _}, 5_000
+    flush_telemetry()
+
+    assert Catalog.set_server_enabled(cwd, "nope", false) == {:error, "unknown server"}
+    assert Catalog.set_server_enabled(cwd, "fake", false) == :ok
+    assert_receive {:telemetry, @stop, %{reason: :disabled}}, 1_000
+
+    assert [%{enabled: false, tool_count: count}] = Catalog.servers(["global"])
+    assert count > 0
+    assert Catalog.search(["global"], "") == []
+    assert Catalog.entry(["global"], "fake__echo") == :error
+    assert mcp_names("global") == ["mcp"]
+    assert Store.list_mcp_disabled_servers(["global"]) == [{"global", "fake"}]
+
+    :ok = Catalog.reload(cwd)
+    refute_receive {:telemetry, @start, _}, 300
+    assert [%{enabled: false}] = Catalog.servers(["global"])
+
+    assert Catalog.set_server_enabled(cwd, "fake", true) == :ok
+    assert_receive {:telemetry, @start, %{reason: :keep_alive}}, 5_000
+    assert [%{enabled: true}] = Catalog.servers(["global"])
+    assert {:ok, _entry} = Catalog.entry(["global"], "fake__echo")
+    assert "fake__echo" in mcp_names("global")
+  end
+
   test "a config error keeps the previous servers and is reported on each", %{
     home: home,
     cwd: cwd

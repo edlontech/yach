@@ -11,6 +11,7 @@ defmodule YachTui.View do
   alias ExRatatui.Layout.Rect
   alias ExRatatui.Style
   alias ExRatatui.Widgets.Block
+  alias ExRatatui.Widgets.Block.Title
   alias ExRatatui.Widgets.Clear
   alias ExRatatui.Widgets.List
   alias ExRatatui.Widgets.Paragraph
@@ -177,8 +178,22 @@ defmodule YachTui.View do
       end
 
     title = if picker.query == "", do: title(picker), else: "#{title(picker)}: #{picker.query}"
-    [{%Popup{content: content, block: %Block{title: title, borders: [:all]}}, area}]
+
+    block = %Block{
+      titles: [
+        %Title{content: title},
+        %Title{content: hint(picker), position: :bottom, style: @dim}
+      ],
+      borders: [:all]
+    }
+
+    width = if picker.kind in [:mcp, :mcp_tools], do: 85, else: 60
+    [{%Popup{content: content, block: block, percent_width: width}, area}]
   end
+
+  defp hint(%{kind: :mcp}), do: "[enter] tools  [space] on/off  [ctrl+r] reconnect  [esc] close"
+  defp hint(%{kind: :mcp_tools}), do: "[space] toggle  [esc] back"
+  defp hint(_picker), do: "[enter] select  [esc] close"
 
   defp title(%{kind: :sessions}), do: "resume session"
   defp title(%{kind: :messages}), do: "fork from message"
@@ -186,10 +201,14 @@ defmodule YachTui.View do
   defp title(%{kind: :skills}), do: "select skill"
   defp title(%{kind: :mcp}), do: "MCP servers"
 
+  defp title(%{kind: :mcp_tools, server: server, all: items}),
+    do: "#{server} tools (#{Enum.count(items, &elem(&1, 1).enabled)}/#{length(items)} on)"
+
   defp empty_label(%{query: query}) when query != "", do: "no matches"
   defp empty_label(%{kind: :sessions}), do: "no sessions"
   defp empty_label(%{kind: :messages}), do: "no messages"
   defp empty_label(%{kind: :models}), do: "no models: configure a provider API key"
   defp empty_label(%{kind: :skills}), do: "no skills found"
   defp empty_label(%{kind: :mcp}), do: "no MCP servers declared"
+  defp empty_label(%{kind: :mcp_tools}), do: "no tools cached yet: reconnect the server"
 end

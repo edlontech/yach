@@ -68,6 +68,28 @@ defmodule YachTui.PickerTest do
     assert widened.items == picker.items
   end
 
+  test "mcp tools filter on their text and toggle in both lists" do
+    tools = [
+      %{name: "delete", description: "Deletes a doc", enabled: true},
+      %{name: "search", description: "Searches docs", enabled: true}
+    ]
+
+    picker = Picker.mcp_tools("docs", tools)
+    assert picker.kind == :mcp_tools
+    assert picker.server == "docs"
+
+    assert Enum.map(picker.items, &Picker.plain(elem(&1, 0))) == [
+             "[x] delete  Deletes a doc",
+             "[x] search  Searches docs"
+           ]
+
+    toggled = picker |> Picker.filter("sea") |> Picker.toggle_tool()
+    assert [{label, %{name: "search", enabled: false}}] = toggled.items
+    assert Picker.plain(label) == "[ ] search  Searches docs"
+    assert Picker.plain(elem(Enum.at(toggled.all, 1), 0)) == "[ ] search  Searches docs"
+    assert Picker.toggle_tool(Picker.mcp_tools("docs", [])).items == []
+  end
+
   test "an empty picker has no selected value" do
     assert Picker.selected_value(Picker.messages([])) == nil
     assert Picker.selected_value(Picker.sessions([])) == nil

@@ -120,6 +120,70 @@ defmodule Yach.Store do
     :ok
   end
 
+  @doc "Disabled MCP tools in `scope_keys` as `{scope_key, server_id, tool_name}`."
+  @spec list_mcp_disabled_tools([String.t()]) :: [{String.t(), String.t(), String.t()}]
+  def list_mcp_disabled_tools(scope_keys) do
+    Repo.all(
+      from t in "mcp_disabled_tools",
+        where: t.scope_key in ^scope_keys,
+        select: {t.scope_key, t.server_id, t.tool_name}
+    )
+  end
+
+  @doc "Records whether an MCP tool is enabled; only disabled tools are stored."
+  @spec set_mcp_tool_enabled(String.t(), String.t(), String.t(), boolean()) :: :ok
+  def set_mcp_tool_enabled(scope_key, server_id, tool_name, true) do
+    Repo.delete_all(
+      from t in "mcp_disabled_tools",
+        where:
+          t.scope_key == ^scope_key and t.server_id == ^server_id and
+            t.tool_name == ^tool_name
+    )
+
+    :ok
+  end
+
+  def set_mcp_tool_enabled(scope_key, server_id, tool_name, false) do
+    Repo.insert_all(
+      "mcp_disabled_tools",
+      [%{scope_key: scope_key, server_id: server_id, tool_name: tool_name}],
+      on_conflict: :nothing
+    )
+
+    :ok
+  end
+
+  @doc "Disabled MCP servers in `scope_keys` as `{scope_key, server_id}`."
+  @spec list_mcp_disabled_servers([String.t()]) :: [{String.t(), String.t()}]
+  def list_mcp_disabled_servers(scope_keys) do
+    Repo.all(
+      from s in "mcp_disabled_servers",
+        where: s.scope_key in ^scope_keys,
+        select: {s.scope_key, s.server_id}
+    )
+  end
+
+  @doc "Records whether an MCP server is enabled; only disabled servers are stored."
+  @spec set_mcp_server_enabled(String.t(), String.t(), boolean()) :: :ok
+  def set_mcp_server_enabled(scope_key, server_id, true) do
+    Repo.delete_all(
+      from s in "mcp_disabled_servers",
+        where: s.scope_key == ^scope_key and s.server_id == ^server_id
+    )
+
+    :ok
+  end
+
+  def set_mcp_server_enabled(scope_key, server_id, false) do
+    Repo.insert_all(
+      "mcp_disabled_servers",
+      [%{scope_key: scope_key, server_id: server_id}],
+      on_conflict: :nothing
+    )
+
+    :ok
+  end
+
   @spec delete_plugin_install(String.t(), String.t()) :: :ok
   def delete_plugin_install(scope_key, plugin_id) do
     Repo.delete_all(

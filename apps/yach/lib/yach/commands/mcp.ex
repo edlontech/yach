@@ -46,7 +46,12 @@ defmodule Yach.Commands.MCP do
   end
 
   defp line(server) do
-    head = "#{server.id} (#{server.scope}): #{server.status}, #{server.tool_count} tools"
+    status = if server.enabled, do: server.status, else: :disabled
+    head = "#{server.id} (#{server.scope}): #{status}, #{server.tool_count} tools"
+
+    head =
+      if server.disabled_count > 0, do: "#{head} (#{server.disabled_count} disabled)", else: head
+
     head = if server.reason, do: "#{head}, #{server.reason}", else: head
     Enum.join([head | Enum.map(server.warnings, &"  warning: #{&1}")], "\n")
   end

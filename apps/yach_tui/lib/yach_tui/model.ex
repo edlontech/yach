@@ -60,7 +60,9 @@ defmodule YachTui.Model do
           | {:prompt, String.t()}
           | :cancel
           | {:dequeue, String.t()}
-          | {:open_picker, :sessions | :models | :skills | :mcp}
+          | {:open_picker, :sessions | :models | :skills | :mcp | {:mcp_tools, String.t()}}
+          | {:mcp_server, String.t(), boolean()}
+          | {:mcp_tool, String.t(), String.t(), boolean()}
           | {:set_model, String.t()}
           | {:set_mode, :ask | :auto | :yolo}
           | {:start, keyword()}
@@ -327,6 +329,12 @@ defmodule YachTui.Model do
   defp result(m, {:open_picker, kind}, items) when is_list(items),
     do: {open_picker(m, kind, items), []}
 
+  defp result(m, {:mcp_tool, _server, _tool, _enabled}, {:error, error}),
+    do: {notice(m, message(error)), []}
+
+  defp result(m, {:mcp_server, _server, _enabled}, {:error, error}),
+    do: {notice(m, message(error)), []}
+
   defp result(m, {:set_model, model}, :ok),
     do: {notice(set_model(m, model), "model set to #{model}"), []}
 
@@ -480,6 +488,44 @@ defmodule YachTui.Model do
        when direction in ["up", "down"],
        do: {%{m | picker: Picker.move(m.picker, String.to_existing_atom(direction))}, []}
 
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :mcp_tools} = picker} = m, %Key{
+         code: code,
+         modifiers: []
+       })
+       when code in ["enter", " "] do
+    case Picker.selected_value(picker) do
+      nil ->
+        {m, []}
+
+      tool ->
+        {%{m | picker: Picker.toggle_tool(picker)},
+         [{:mcp_tool, picker.server, tool.name, not tool.enabled}]}
+    end
+  end
+
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :mcp_tools}} = m, %Key{code: "esc"}),
+    do: {m, [{:open_picker, :mcp}]}
+
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :mcp} = picker} = m, %Key{
+         code: "r",
+         modifiers: ["ctrl"]
+       }) do
+    case Picker.selected_value(picker) do
+      nil -> {m, []}
+      server -> {m, [{:command, "mcp", "reconnect " <> server.id}, {:open_picker, :mcp}]}
+    end
+  end
+
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :mcp} = picker} = m, %Key{
+         code: " ",
+         modifiers: []
+       }) do
+    case Picker.selected_value(picker) do
+      nil -> {m, []}
+      server -> {m, [{:mcp_server, server.id, not server.enabled}, {:open_picker, :mcp}]}
+    end
+  end
+
   defp key(%__MODULE__{focus: :picker, picker: picker} = m, %Key{code: "enter"}) do
     closed = %{m | picker: nil, focus: :input}
 
@@ -489,7 +535,7 @@ defmodule YachTui.Model do
       {:messages, row_id} -> {closed, [{:fork, row_id}]}
       {:models, spec} -> {closed, [{:set_model, spec}]}
       {:skills, name} -> {closed, [{:command, "skill", name}]}
-      {:mcp, _id} -> {closed, []}
+      {:mcp, server} -> {m, [{:open_picker, {:mcp_tools, server.id}}]}
     end
   end
 
@@ -688,9 +734,15 @@ defmodule YachTui.Model do
   @doc """
   Opens a picker over sessions (from `Yach.Sessions.list/0`), fork candidates,
   models (from `Yach.Models.available/0`), skills (from `Yach.Skills.list/2`)
-  or MCP servers (from `Yach.MCP.Catalog.servers/1`).
+  MCP servers (from `Yach.MCP.Catalog.servers/1`) or the tools of one server
+  (from `Yach.MCP.Catalog.tools/2`). Reopening the server list over itself
+  keeps the cursor and filter.
   """
-  @spec open_picker(t(), :sessions | :messages | :models | :skills | :mcp, [term()]) :: t()
+  @spec open_picker(
+          t(),
+          :sessions | :messages | :models | :skills | :mcp | {:mcp_tools, String.t()},
+          [term()]
+        ) :: t()
   def open_picker(model, :sessions, items),
     do: %{model | picker: Picker.sessions(items), focus: :picker}
 
@@ -703,8 +755,17 @@ defmodule YachTui.Model do
   def open_picker(model, :skills, items),
     do: %{model | picker: Picker.skills(items), focus: :picker}
 
+  def open_picker(%__MODULE__{picker: %Picker{kind: :mcp} = old} = model, :mcp, items) do
+    picker = Picker.filter(Picker.mcp(items), old.query)
+    selected = min(old.selected, max(length(picker.items) - 1, 0))
+    %{model | picker: %{picker | selected: selected}, focus: :picker}
+  end
+
   def open_picker(model, :mcp, items),
     do: %{model | picker: Picker.mcp(items), focus: :picker}
+
+  def open_picker(model, {:mcp_tools, server}, items),
+    do: %{model | picker: Picker.mcp_tools(server, items), focus: :picker}
 
   @doc "Applies a new terminal size."
   @spec resize(t(), non_neg_integer(), non_neg_integer()) :: t()

@@ -19,6 +19,11 @@ defmodule Yach.MCP.Catalog do
   cast to the catalog, which keeps the catalog free to call them. Changes are
   published on `topic/0` as `{:mcp, :changed}`.
 
+  Servers and tools disabled through `set_server_enabled/3` and
+  `set_tool_enabled/4` are stored per scope and survive reconnects and config
+  changes. A disabled server keeps its declaration and cached catalog but is
+  stopped, never probed or kept alive, and none of its tools resolve.
+
   Storage is best effort: the SQLite cache only saves probes and the trust
   lookup only refines collision checks, so a failure there is logged and
   never takes the catalog, and with it every MCP owner, down.
@@ -43,10 +48,13 @@ defmodule Yach.MCP.Catalog do
           scope: :global | :project,
           status: Server.status(),
           reason: String.t() | nil,
+          enabled: boolean(),
           tool_count: non_neg_integer(),
+          disabled_count: non_neg_integer(),
           lifecycle: :lazy | :keep_alive,
           warnings: [String.t()]
         }
+  @type tool_row :: %{name: String.t(), description: String.t(), enabled: boolean()}
 
   def start_link(opts),
     do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -63,8 +71,15 @@ defmodule Yach.MCP.Catalog do
           do: scopes ++ [{project_key, cwd, Config.load(cwd, ".mcp.json", [])}],
           else: scopes
 
-      rows = Store.list_mcp_catalogs(Enum.map(scopes, &elem(&1, 0)))
-      call({:apply, project_key, scopes, rows}, {:error, :catalog_unavailable})
+      keys = Enum.map(scopes, &elem(&1, 0))
+      rows = Store.list_mcp_catalogs(keys)
+      disabled = Store.list_mcp_disabled_tools(keys)
+      disabled_servers = Store.list_mcp_disabled_servers(keys)
+
+      call(
+        {:apply, project_key, scopes, rows, disabled, disabled_servers},
+        {:error, :catalog_unavailable}
+      )
     end
   end
 
@@ -87,9 +102,39 @@ defmodule Yach.MCP.Catalog do
     :exit, _reason -> %{status: :stopped, reason: nil}
   end
 
+  @doc "The cached tools of one server visible from `scope_keys`, sorted by name."
+  @spec tools([scope_key()], String.t()) :: [tool_row()]
+  def tools(scope_keys, server_id), do: call({:tools, scope_keys, server_id}, [])
+
   @doc """
-  Tools whose `"<server>__<tool> <description>"` matches `query`: every word as
-  a case-insensitive substring, or a `/regex/`. An empty query lists all.
+  Enables or disables a whole server visible from `cwd`. Disabling stops it;
+  enabling probes it when no catalog is cached and starts it when
+  `:keep_alive`. The choice persists across restarts.
+  """
+  @spec set_server_enabled(Path.t(), String.t(), boolean()) :: :ok | {:error, term()}
+  def set_server_enabled(cwd, server_id, enabled?) do
+    keys = Yach.Plugins.scope_keys(cwd)
+    call({:set_server_enabled, keys, server_id, enabled?}, {:error, :catalog_unavailable})
+  end
+
+  @doc """
+  Enables or disables one tool of a server visible from `cwd`. A disabled tool
+  is hidden from `search/2`, unresolvable through `entry/2` and never
+  registered as a direct tool. The choice persists across restarts.
+  """
+  @spec set_tool_enabled(Path.t(), String.t(), String.t(), boolean()) :: :ok | {:error, term()}
+  def set_tool_enabled(cwd, server_id, tool_name, enabled?) do
+    keys = Yach.Plugins.scope_keys(cwd)
+
+    call(
+      {:set_tool_enabled, keys, server_id, tool_name, enabled?},
+      {:error, :catalog_unavailable}
+    )
+  end
+
+  @doc """
+  Enabled tools whose `"<server>__<tool> <description>"` matches `query`: every
+  word as a case-insensitive substring, or a `/regex/`. An empty query lists all.
   """
   @spec search([scope_key()], String.t()) :: [
           %{name: String.t(), server: String.t(), summary: String.t()}
@@ -157,13 +202,27 @@ defmodule Yach.MCP.Catalog do
   @impl true
   def handle_call(:home, _from, state), do: {:reply, state.home, state}
 
-  def handle_call({:apply, project_key, loaded, rows}, _from, state) do
+  def handle_call({:apply, project_key, loaded, rows, disabled, disabled_servers}, _from, state) do
     state =
       if Enum.any?(loaded, &(elem(&1, 0) == project_key)) do
         state
       else
         apply_scope(state, project_key, nil, {:ok, %{declarations: [], warnings: []}}, [])
       end
+
+    state =
+      Enum.reduce(loaded, state, fn {key, root, _result}, acc ->
+        by_server =
+          for {^key, id, name} <- disabled, reduce: %{} do
+            map -> Map.update(map, id, MapSet.new([name]), &MapSet.put(&1, name))
+          end
+
+        servers = for {^key, id} <- disabled_servers, into: MapSet.new(), do: id
+
+        acc
+        |> ensure_scope(key, root)
+        |> update_scope(key, &%{&1 | disabled: by_server, disabled_servers: servers})
+      end)
 
     state =
       Enum.reduce(loaded, state, fn {key, root, result}, acc ->
@@ -183,7 +242,9 @@ defmodule Yach.MCP.Catalog do
           key: key,
           id: decl.id,
           scope: if(key == @global, do: :global, else: :project),
-          tool_count: length(tools(scope, decl.id) || []),
+          enabled: not server_disabled?(scope, decl.id),
+          tool_count: length(cached_tools(scope, decl.id) || []),
+          disabled_count: MapSet.size(disabled(scope, decl.id)),
           lifecycle: decl.lifecycle,
           warnings: warnings(scope, decl.id)
         }
@@ -192,12 +253,88 @@ defmodule Yach.MCP.Catalog do
     {:reply, rows, state}
   end
 
+  def handle_call({:tools, keys, id}, _from, state) do
+    rows =
+      case Enum.find(visible(state, keys), fn {_key, decl} -> decl.id == id end) do
+        nil ->
+          []
+
+        {key, _decl} ->
+          scope = state.scopes[key]
+
+          for tool <- cached_tools(scope, id) || [] do
+            %{
+              name: tool["name"],
+              description: summary(tool["description"] || ""),
+              enabled: not MapSet.member?(disabled(scope, id), tool["name"])
+            }
+          end
+      end
+
+    {:reply, Enum.sort_by(rows, & &1.name), state}
+  end
+
+  def handle_call({:set_server_enabled, keys, id, enabled?}, _from, state) do
+    case Enum.find(visible(state, keys), fn {_key, decl} -> decl.id == id end) do
+      nil ->
+        {:reply, {:error, "unknown server"}, state}
+
+      {key, decl} ->
+        persist(fn -> Store.set_mcp_server_enabled(key, id, enabled?) end)
+
+        state =
+          update_scope(state, key, fn scope ->
+            set =
+              if enabled?,
+                do: MapSet.delete(scope.disabled_servers, id),
+                else: MapSet.put(scope.disabled_servers, id)
+
+            %{scope | disabled_servers: set}
+          end)
+
+        state = register_direct(state, key, id)
+
+        state =
+          if enabled? do
+            activate(state, key, decl)
+          else
+            stop_client(key, id, :disabled)
+            state
+          end
+
+        publish()
+        {:reply, :ok, start_probes(state)}
+    end
+  end
+
+  def handle_call({:set_tool_enabled, keys, id, name, enabled?}, _from, state) do
+    case Enum.find(visible(state, keys), fn {_key, decl} -> decl.id == id end) do
+      nil ->
+        {:reply, {:error, "unknown server"}, state}
+
+      {key, _decl} ->
+        persist(fn -> Store.set_mcp_tool_enabled(key, id, name, enabled?) end)
+
+        state =
+          update_scope(state, key, fn scope ->
+            set = disabled(scope, id)
+            set = if enabled?, do: MapSet.delete(set, name), else: MapSet.put(set, name)
+            %{scope | disabled: Map.put(scope.disabled, id, set)}
+          end)
+
+        state = register_direct(state, key, id)
+        publish()
+        {:reply, :ok, state}
+    end
+  end
+
   def handle_call({:search, keys, query}, _from, state) do
     matches = matcher(String.trim(query))
 
     results =
       for {key, decl} <- visible(state, keys),
-          tool <- tools(state.scopes[key], decl.id) || [],
+          tool <- cached_tools(state.scopes[key], decl.id) || [],
+          not disabled?(state.scopes[key], decl.id, tool["name"]),
           name = "#{decl.id}__#{tool["name"]}",
           description = tool["description"] || "",
           matches.("#{name} #{description}") do
@@ -358,6 +495,8 @@ defmodule Yach.MCP.Catalog do
       root: root,
       declarations: %{},
       catalogs: %{},
+      disabled: %{},
+      disabled_servers: MapSet.new(),
       warnings: [],
       issues: %{},
       config_error: nil
@@ -374,21 +513,30 @@ defmodule Yach.MCP.Catalog do
     state =
       update_scope(state, key, &%{&1 | declarations: Map.put(&1.declarations, decl.id, decl)})
 
+    state =
+      case Enum.find(rows, &(&1.server_id == decl.id and &1.config_digest == decl.digest)) do
+        nil ->
+          state
+
+        row ->
+          state
+          |> put_tools(key, decl.id, row.tools, row.server_info)
+          |> register_direct(key, decl.id)
+      end
+
+    if server_disabled?(state.scopes[key], decl.id), do: state, else: activate(state, key, decl)
+  end
+
+  defp activate(state, key, decl) do
     if decl.lifecycle == :keep_alive do
       Task.Supervisor.start_child(state.tasks, fn ->
         safe_ensure_ready(key, decl, :keep_alive)
       end)
     end
 
-    case Enum.find(rows, &(&1.server_id == decl.id and &1.config_digest == decl.digest)) do
-      nil ->
-        enqueue_probe(state, key, decl)
-
-      row ->
-        state
-        |> put_tools(key, decl.id, row.tools, row.server_info)
-        |> register_direct(key, decl.id)
-    end
+    if cached_tools(state.scopes[key], decl.id),
+      do: state,
+      else: enqueue_probe(state, key, decl)
   end
 
   defp remove_server(state, key, id) do
@@ -494,7 +642,13 @@ defmodule Yach.MCP.Catalog do
         &%{&1 | catalogs: Map.put(&1.catalogs, id, %{tools: tools, server_info: info})}
       )
 
-  defp tools(scope, id), do: get_in(scope, [:catalogs, id, :tools])
+  defp cached_tools(scope, id), do: get_in(scope, [:catalogs, id, :tools])
+
+  defp disabled(scope, id), do: Map.get(scope.disabled, id, MapSet.new())
+  defp server_disabled?(scope, id), do: MapSet.member?(scope.disabled_servers, id)
+
+  defp disabled?(scope, id, name),
+    do: server_disabled?(scope, id) or MapSet.member?(disabled(scope, id), name)
 
   defp register_direct(state, key, id) do
     scope = state.scopes[key]
@@ -505,9 +659,12 @@ defmodule Yach.MCP.Catalog do
     issues =
       Enum.flat_map(decl.direct_tools, fn name ->
         full = "#{id}__#{name}"
-        tool = Enum.find(tools(scope, id) || [], &(&1["name"] == name))
+        tool = Enum.find(cached_tools(scope, id) || [], &(&1["name"] == name))
 
         cond do
+          disabled?(scope, id, name) ->
+            []
+
           tool == nil ->
             ["#{id}: direct tool #{name} is not in the catalog"]
 
@@ -575,14 +732,21 @@ defmodule Yach.MCP.Catalog do
   defp find_tool(state, keys, name) do
     with [id, tool_name] <- String.split(name, "__", parts: 2),
          {key, decl} <- Enum.find(visible(state, keys), fn {_key, decl} -> decl.id == id end) do
-      case tools(state.scopes[key], id) do
+      case cached_tools(state.scopes[key], id) do
         nil ->
-          {:ok, key, decl, %{"name" => tool_name}}
+          if server_disabled?(state.scopes[key], id),
+            do: :error,
+            else: {:ok, key, decl, %{"name" => tool_name}}
 
         tools ->
           case Enum.find(tools, &(&1["name"] == tool_name)) do
-            nil -> :error
-            tool -> {:ok, key, decl, tool}
+            nil ->
+              :error
+
+            tool ->
+              if disabled?(state.scopes[key], id, tool_name),
+                do: :error,
+                else: {:ok, key, decl, tool}
           end
       end
     else
