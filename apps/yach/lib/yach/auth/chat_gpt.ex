@@ -255,6 +255,8 @@ defmodule Yach.Auth.ChatGPT do
     {:noreply, end_login(state, {:login_failed, %RuntimeError{message: "sign-in failed"}})}
   end
 
+  def handle_info({:DOWN, _ref, :process, _pid, _reason}, state), do: {:noreply, state}
+
   def handle_info({:timeout, timer, :login_timeout}, %{timer: timer} = state),
     do: {:noreply, end_login(state, {:login_failed, :timeout})}
 
@@ -341,9 +343,10 @@ defmodule Yach.Auth.ChatGPT do
     Map.take(state, [:login_timeout])
   end
 
-  defp close_listener(%{socket: socket, acceptor: acceptor, timer: timer} = state) do
+  defp close_listener(%{socket: socket, acceptor: {acceptor, ref}, timer: timer} = state) do
     :erlang.cancel_timer(timer)
     Process.unlink(acceptor)
+    Process.demonitor(ref, [:flush])
     Process.exit(acceptor, :kill)
     :gen_tcp.close(socket)
     Map.drop(state, [:session, :socket, :acceptor, :timer])

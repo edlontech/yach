@@ -8,8 +8,7 @@ defmodule Yach.Auth.CallbackTest do
     on_exit(fn -> :gen_tcp.close(socket) end)
     assert {:ok, {{127, 0, 0, 1}, port}} = :inet.sockname(socket)
     assert uri == "http://127.0.0.1:#{port}/auth/callback"
-    acceptor = Callback.accept(socket, self())
-    monitor = Process.monitor(acceptor)
+    {acceptor, monitor} = Callback.accept(socket, self())
     assert acceptor in elem(Process.info(self(), :links), 1)
 
     assert request(port, "/favicon.ico") =~ "HTTP/1.1 404 Not Found"
@@ -38,8 +37,7 @@ defmodule Yach.Auth.CallbackTest do
 
   test "closing the listener stops its acceptor normally" do
     {:ok, socket, _uri} = Callback.listen(port: 0)
-    acceptor = Callback.accept(socket, self())
-    monitor = Process.monitor(acceptor)
+    {acceptor, monitor} = Callback.accept(socket, self())
 
     assert :gen_tcp.close(socket) == :ok
     assert_receive {:DOWN, ^monitor, :process, ^acceptor, :normal}
@@ -50,8 +48,7 @@ defmodule Yach.Auth.CallbackTest do
     {:ok, socket, _uri} = Callback.listen(port: 0)
     on_exit(fn -> :gen_tcp.close(socket) end)
     {:ok, port} = :inet.port(socket)
-    acceptor = Callback.accept(socket, self())
-    monitor = Process.monitor(acceptor)
+    {acceptor, monitor} = Callback.accept(socket, self())
     {:ok, idle} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
     on_exit(fn -> :gen_tcp.close(idle) end)
 

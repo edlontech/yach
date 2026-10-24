@@ -1,6 +1,5 @@
 defmodule Yach.Auth.StoreTest do
   use ExUnit.Case, async: true
-  use Mimic
 
   import Bitwise, only: [band: 2]
 
@@ -8,7 +7,7 @@ defmodule Yach.Auth.StoreTest do
 
   setup do
     name = "store_test_#{System.unique_integer([:positive])}"
-    on_exit(fn -> File.rm(Store.path(name)) end)
+    on_exit(fn -> File.rm_rf(Store.path(name)) end)
     {:ok, name: name}
   end
 
@@ -66,22 +65,24 @@ defmodule Yach.Auth.StoreTest do
     assert band(File.stat!(dir).mode, 0o777) == 0o700
   end
 
-  test "failed rename preserves previous content and removes temporary file", %{name: name} do
+  test "failed rename preserves the target and removes the temporary file", %{name: name} do
+    target = Store.path(name)
+    File.mkdir_p!(target)
+    previous = Path.join(target, "previous.json")
+    File.write!(previous, "previous")
+
     record = %{
-      host_id: "previous-host",
+      host_id: "new-host",
       client_id: nil,
       email: nil,
       id_token: nil,
       credential: nil
     }
 
-    assert Store.write(name, record) == :ok
-    previous = File.read!(Store.path(name))
-    stub(File, :rename, fn _, _ -> {:error, :eacces} end)
-
-    assert Store.write(name, %{record | host_id: "new-host"}) == {:error, :eacces}
-    assert File.read!(Store.path(name)) == previous
-    assert Path.wildcard(Store.path(name) <> ".*.tmp") == []
+    assert Store.write(name, record) == {:error, :eisdir}
+    assert File.dir?(target)
+    assert File.read!(previous) == "previous"
+    assert Path.wildcard(target <> ".*.tmp") == []
   end
 
   test "corrupt JSON returns an error without credential contents", %{name: name} do

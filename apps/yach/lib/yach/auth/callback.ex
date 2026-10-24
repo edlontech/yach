@@ -17,11 +17,14 @@ defmodule Yach.Auth.Callback do
   @doc """
   Starts a linked acceptor that sends the first callback query to the owner.
 
-  The owner closes the listening socket when login ends. Closing it stops the
-  acceptor normally; idle connections are closed after five seconds.
+  Returns the acceptor pid and its monitor reference, which are created in the
+  same step so the owner never misses the acceptor's exit. The owner closes the
+  listening socket when login ends. Closing it stops the acceptor normally;
+  idle connections are closed after five seconds.
   """
-  @spec accept(:gen_tcp.socket(), pid()) :: pid()
-  def accept(socket, owner), do: spawn_link(fn -> loop(socket, owner) end)
+  @spec accept(:gen_tcp.socket(), pid()) :: {pid(), reference()}
+  def accept(socket, owner),
+    do: :erlang.spawn_opt(fn -> loop(socket, owner) end, [:link, :monitor])
 
   defp bind_available(port) do
     case bind(port) do
