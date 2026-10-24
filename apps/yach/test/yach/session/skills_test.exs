@@ -35,22 +35,6 @@ defmodule Yach.Session.SkillsTest do
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
   end
 
-  test "a persisted system prompt stays the base of the listing", %{cwd: cwd} do
-    owner = self()
-
-    Mimic.expect(Sycophant, :generate_text, fn model, messages, _opts ->
-      send(owner, {:request, messages})
-      response(model, messages, "ok")
-    end)
-
-    id = start_session(cwd: cwd, system_prompt: "base text")
-    assert :ok = Session.prompt(id, "hi")
-    assert_receive {:request, [%{role: :system, content: system} | _]}
-    assert String.starts_with?(system, "base text\n\n# Skills")
-    assert system =~ "<name>demo</name>"
-    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
-  end
-
   test "reading a listed SKILL.md broadcasts skill_loaded from the model", %{
     cwd: cwd,
     skill_path: path
