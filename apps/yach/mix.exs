@@ -32,7 +32,6 @@ defmodule Yach.MixProject do
       {:ex_cedar, "~> 0.1"},
       {:tidewave, "~> 0.5", only: :dev, runtime: false},
       {:quiver, "~> 0.4"},
-      {:mdex, "~> 0.14"},
       {:gen_state_machine, "~> 3.0"},
       {:splode, "~> 0.3"},
       {:ecto_sql, "~> 3.13"},
