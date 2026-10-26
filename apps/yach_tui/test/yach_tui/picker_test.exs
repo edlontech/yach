@@ -182,6 +182,24 @@ defmodule YachTui.PickerTest do
     assert Picker.toggle_tool(Picker.mcp_tools("docs", [])).items == []
   end
 
+  test "an mcp server that needs sign-in is labelled with its status" do
+    server = %{
+      id: "linear",
+      scope: :global,
+      status: :needs_auth,
+      reason: "sign-in required",
+      enabled: true,
+      tool_count: 0,
+      disabled_count: 0,
+      lifecycle: :lazy,
+      warnings: [],
+      auth: :signed_out
+    }
+
+    assert [label] = labels(Picker.mcp([server]))
+    assert label =~ "linear  global  needs_auth  0 tools  sign-in required"
+  end
+
   test "an empty picker has no selected value" do
     assert Picker.selected_value(Picker.messages([])) == nil
     assert Picker.selected_value(Picker.sessions([])) == nil

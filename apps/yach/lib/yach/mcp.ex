@@ -7,6 +7,11 @@ defmodule Yach.MCP do
   server under it, then asks the owner for a ready client, calls the tool and
   renders the result as text. Every timeout is capped by `context.deadline_ms`, so no MCP
   request outlives the session's tool budget.
+
+  A call refused for authorization is reported with `Yach.MCP.Server.auth_failed/3`;
+  when the owner answers `:retry` (a 401 after sending a token) the call runs
+  once more on a restarted client with a refreshed token. A refused request
+  never ran the tool, so the retry cannot run it twice.
   """
 
   alias Yach.Error.Tool.Failed
@@ -40,11 +45,7 @@ defmodule Yach.MCP do
 
       try do
         with {:ok, client} <- Server.ensure_ready(server, budget(decl.start_timeout, deadline)) do
-          timeout = budget(decl.call_timeout, deadline)
-
-          client
-          |> Anubis.Client.call_tool(tool, arguments, timeout: timeout)
-          |> render(name, timeout)
+          invoke(server, client, {tool, arguments, name}, decl, deadline, false)
         end
       catch
         :exit, _reason -> {:error, %Failed{name: name, reason: "server exited during the call"}}
@@ -55,6 +56,32 @@ defmodule Yach.MCP do
   catch
     :exit, _reason ->
       {:error, %Failed{name: "#{server_id}__#{tool}", reason: "server unavailable"}}
+  end
+
+  defp invoke(server, client, {tool, arguments, name} = call, decl, deadline, retried?) do
+    timeout = budget(decl.call_timeout, deadline)
+
+    case Anubis.Client.call_tool(client, tool, arguments, timeout: timeout) do
+      {:error, %Anubis.MCP.Error{data: %{original_reason: {:authorization_required, challenge}}}} ->
+        reauthorize(server, client, challenge, call, decl, deadline, retried?)
+
+      result ->
+        render(result, name, timeout)
+    end
+  end
+
+  defp reauthorize(_server, _client, _challenge, {_tool, _args, name}, decl, _deadline, true),
+    do: {:error, %Failed{name: name, reason: "sign-in required, run /mcp login #{decl.id}"}}
+
+  defp reauthorize(server, client, challenge, {_tool, _args, name} = call, decl, deadline, false) do
+    case Server.auth_failed(server, client, challenge) do
+      :retry ->
+        with {:ok, client} <- Server.ensure_ready(server, budget(decl.start_timeout, deadline)),
+             do: invoke(server, client, call, decl, deadline, true)
+
+      {:needs_auth, message} ->
+        {:error, %Failed{name: name, reason: message}}
+    end
   end
 
   defp declaration(scope_key, server_id, name) do

@@ -17,6 +17,17 @@ defmodule Yach.MCP.Server do
   Resolved secrets only exist while the client is being started; this state
   keeps the declaration with its `{:env, name}` references.
 
+  Starting has two phases so the owner never blocks on the network: a task
+  resolves the transport and, for an http server that uses OAuth
+  (`Yach.MCP.OAuth.resource_of/1`), fetches an access token and adds it as a
+  bearer header; the owner then starts the client and the boot task. A
+  handshake refused with a token is retried once with that token rejected
+  (forcing a refresh); otherwise the owner becomes `:needs_auth` and records the
+  challenge with `Yach.MCP.OAuth.challenged/2`. A declaration with its own
+  `authorization` header never uses OAuth; a refusal then fails the start.
+  `auth_failed/3` handles a refusal in the middle of a call. Only the token's
+  fingerprint is kept in state.
+
   The client name sent to the server is `yach-<id>-<scope hash>`: Anubis keys
   a named, private ETS table on it, so two clients sharing a name cannot run
   at the same time.
@@ -25,8 +36,11 @@ defmodule Yach.MCP.Server do
 
   alias Yach.Error.Tool.Failed
   alias Yach.MCP.Config
+  alias Yach.MCP.OAuth
 
-  @type status :: :stopped | :starting | :ready | :failed
+  @type status :: :stopped | :starting | :ready | :failed | :needs_auth
+
+  @rejected_header "server rejected the configured authorization header"
 
   @doc "The registered name of the owner for `server_id` in `scope_key`."
   @spec name(String.t(), String.t()) :: GenServer.name()
@@ -67,6 +81,18 @@ defmodule Yach.MCP.Server do
   @spec stop(GenServer.name(), atom()) :: :ok
   def stop(server, reason), do: GenServer.call(server, {:stop, reason})
 
+  @doc """
+  Reports that a call on `client` was refused with `challenge`. A 401 after a
+  token was sent stops the client and replies `:retry`: the next start
+  refreshes the token. A challenge for a client that is no longer current also
+  replies `:retry`, as someone else already restarted it. Anything else ends in
+  `{:needs_auth, message}` with no retry.
+  """
+  @spec auth_failed(GenServer.name(), pid(), Anubis.Client.Authorization.Challenge.t()) ::
+          :retry | {:needs_auth, String.t()}
+  def auth_failed(server, client, challenge),
+    do: GenServer.call(server, {:auth_failed, client, challenge})
+
   @doc "The owner's status, its failure reason and the number of in-flight callers."
   @spec status(GenServer.name()) :: %{
           status: status(),
@@ -97,7 +123,13 @@ defmodule Yach.MCP.Server do
        client_tree: nil,
        waiters: [],
        in_flight: [],
-       idle_ref: nil
+       idle_ref: nil,
+       prep_ref: nil,
+       deadline: nil,
+       resource: nil,
+       token_fp: nil,
+       reject_fp: nil,
+       auth_retried: false
      }}
   end
 
@@ -110,28 +142,26 @@ defmodule Yach.MCP.Server do
 
   def handle_call({:ensure_ready, budget, reason}, from, s) do
     telemetry(:start, s, reason)
+    deadline = now() + min(s.declaration.start_timeout, budget)
+    {:noreply, prepare(%{s | waiters: [waiter(from, budget)], deadline: deadline})}
+  end
 
-    case start_client(s) do
-      {:ok, tree, client} ->
-        owner = self()
-        timeout = min(s.declaration.start_timeout, budget)
-        Task.start(fn -> send(owner, {:booted, client, await_and_list(client, timeout)}) end)
+  def handle_call({:auth_failed, client, challenge}, _from, %{client: client} = s) do
+    cond do
+      is_nil(s.resource) ->
+        message = @rejected_header
+        {:reply, {:needs_auth, message}, %{do_stop(s, :auth) | status: :failed, reason: message}}
 
-        {:noreply,
-         %{
-           s
-           | status: :starting,
-             reason: nil,
-             client: client,
-             client_ref: Process.monitor(client),
-             client_tree: tree,
-             waiters: [waiter(from, budget)]
-         }}
+      challenge.status == 401 and not is_nil(s.token_fp) ->
+        {:reply, :retry, %{do_stop(s, :auth) | reject_fp: s.token_fp}}
 
-      {:error, message} ->
-        {:reply, {:error, failed(s, message)}, %{s | status: :failed, reason: message}}
+      true ->
+        s = needs_auth(do_stop(s, :auth), challenge)
+        {:reply, {:needs_auth, sign_in_message(s)}, s}
     end
   end
+
+  def handle_call({:auth_failed, _stale, _challenge}, _from, s), do: {:reply, :retry, s}
 
   def handle_call({:checkout, context}, {pid, _tag}, s) do
     entry = %{pid: pid, ref: Process.monitor(pid), context: context}
@@ -161,7 +191,24 @@ defmodule Yach.MCP.Server do
     Yach.MCP.Catalog.put_catalog(s.scope_key, s.declaration.id, tools, info)
     register_elicitation(client, name(s.scope_key, s.declaration.id))
     reply_waiters(s, {:ok, client})
-    {:noreply, arm_idle(%{s | status: :ready, waiters: []})}
+    {:noreply, arm_idle(%{s | status: :ready, waiters: [], auth_retried: false, reject_fp: nil})}
+  end
+
+  def handle_info({:booted, client, {:error, {:auth, challenge}}}, %{client: client} = s) do
+    s = stop_tree(s)
+
+    cond do
+      is_nil(s.resource) ->
+        {:noreply, fail(s, @rejected_header)}
+
+      s.token_fp && challenge.status == 401 && not s.auth_retried ->
+        {:noreply, prepare(%{s | reject_fp: s.token_fp, auth_retried: true})}
+
+      true ->
+        s = needs_auth(s, challenge)
+        reply_waiters(s, {:error, failed(s, sign_in_message(s))})
+        {:noreply, %{s | waiters: []}}
+    end
   end
 
   def handle_info({:booted, client, {:error, message}}, %{client: client} = s) do
@@ -171,6 +218,27 @@ defmodule Yach.MCP.Server do
   end
 
   def handle_info({:booted, _stale, _result}, s), do: {:noreply, s}
+
+  def handle_info({:prepared, ref, {:ok, transport, auth}}, %{prep_ref: ref} = s) do
+    s = %{s | prep_ref: nil, resource: auth.resource, token_fp: auth.fp}
+
+    case start_client(s, transport) do
+      {:ok, tree, client} ->
+        owner = self()
+        timeout = max(s.deadline - now(), 1)
+        Task.start(fn -> send(owner, {:booted, client, await_and_list(client, timeout)}) end)
+
+        {:noreply, %{s | client: client, client_ref: Process.monitor(client), client_tree: tree}}
+
+      {:error, message} ->
+        {:noreply, fail(s, message)}
+    end
+  end
+
+  def handle_info({:prepared, ref, {:error, message}}, %{prep_ref: ref} = s),
+    do: {:noreply, fail(%{s | prep_ref: nil}, message)}
+
+  def handle_info({:prepared, _stale, _result}, s), do: {:noreply, s}
 
   def handle_info({:waiter_timeout, from}, s) do
     case Enum.split_with(s.waiters, &(&1.from == from)) do
@@ -203,27 +271,71 @@ defmodule Yach.MCP.Server do
   @impl true
   def terminate(_reason, s), do: stop_tree(s)
 
-  defp start_client(%{declaration: declaration, scope_key: key}) do
+  @impl true
+  def format_status(status), do: Map.replace(status, :message, :redacted)
+
+  defp prepare(s) do
+    ref = make_ref()
+    owner = self()
+    %{declaration: declaration, reject_fp: reject} = s
+
+    Task.start(fn ->
+      result =
+        try do
+          prepare_transport(declaration, reject)
+        catch
+          _kind, _reason -> {:error, "could not prepare the server"}
+        end
+
+      send(owner, {:prepared, ref, result})
+    end)
+
+    %{s | status: :starting, reason: nil, prep_ref: ref}
+  end
+
+  defp prepare_transport(declaration, reject) do
     with {:ok, transport} <- resolve_transport(declaration.transport) do
-      client_name = {:via, Registry, {Yach.MCP.Registry, {key, declaration.id, :client}}}
+      case OAuth.resource_of(declaration) do
+        :none ->
+          {:ok, transport, %{resource: nil, fp: nil}}
 
-      opts = [
-        name: client_name,
-        transport_name: {:via, Registry, {Yach.MCP.Registry, {key, declaration.id, :transport}}},
-        transport: transport,
-        client_info: %{
-          "name" => "yach-#{declaration.id}-#{:erlang.phash2(key)}",
-          "version" => Application.spec(:yach, :vsn) |> to_string()
-        },
-        capabilities: %{"elicitation" => %{}}
-      ]
+        {:ok, resource} ->
+          case OAuth.access_token(resource, reject: reject) do
+            {:ok, token, fp} -> {:ok, bearer(transport, token), %{resource: resource, fp: fp}}
+            :signed_out -> {:ok, transport, %{resource: resource, fp: nil}}
+            {:error, message} -> {:error, message}
+          end
 
-      spec = Supervisor.child_spec({Anubis.Client, opts}, restart: :temporary)
-
-      case DynamicSupervisor.start_child(Yach.MCP.ClientSupervisor, spec) do
-        {:ok, tree} -> {:ok, tree, GenServer.whereis(client_name)}
-        {:error, reason} -> {:error, "could not start client: #{inspect(reason)}"}
+        {:error, message} ->
+          {:error, message}
       end
+    end
+  end
+
+  defp bearer({:streamable_http, opts}, token),
+    do:
+      {:streamable_http,
+       Keyword.update!(opts, :headers, &Map.put(&1, "authorization", "Bearer " <> token))}
+
+  defp start_client(%{declaration: declaration, scope_key: key}, transport) do
+    client_name = {:via, Registry, {Yach.MCP.Registry, {key, declaration.id, :client}}}
+
+    opts = [
+      name: client_name,
+      transport_name: {:via, Registry, {Yach.MCP.Registry, {key, declaration.id, :transport}}},
+      transport: transport,
+      client_info: %{
+        "name" => "yach-#{declaration.id}-#{:erlang.phash2(key)}",
+        "version" => Application.spec(:yach, :vsn) |> to_string()
+      },
+      capabilities: %{"elicitation" => %{}}
+    ]
+
+    spec = Supervisor.child_spec({Anubis.Client, opts}, restart: :temporary)
+
+    case DynamicSupervisor.start_child(Yach.MCP.ClientSupervisor, spec) do
+      {:ok, tree} -> {:ok, tree, GenServer.whereis(client_name)}
+      {:error, reason} -> {:error, "could not start client: #{inspect(reason)}"}
     end
   end
 
@@ -271,7 +383,11 @@ defmodule Yach.MCP.Server do
          {:ok, tools} <- list_tools(client, left, nil, []) do
       {:ok, tools, Anubis.Client.get_server_info(client, timeout: left.()) || %{}}
     else
-      {:error, error} -> {:error, describe(error)}
+      {:error, %Anubis.MCP.Error{data: %{original_reason: {:authorization_required, challenge}}}} ->
+        {:error, {:auth, challenge}}
+
+      {:error, error} ->
+        {:error, describe(error)}
     end
   catch
     :exit, {:timeout, _} -> {:error, "timed out starting after #{timeout} ms"}
@@ -318,12 +434,29 @@ defmodule Yach.MCP.Server do
 
   defp cancel_idle(s), do: %{s | idle_ref: nil}
 
-  defp do_stop(%{client_tree: nil} = s, _reason), do: %{s | status: :stopped}
+  defp fail(s, message) do
+    reply_waiters(s, {:error, failed(s, message)})
+    %{s | status: :failed, reason: message, waiters: []}
+  end
+
+  defp needs_auth(s, challenge) do
+    OAuth.challenged(s.resource, challenge)
+    %{s | status: :needs_auth, reason: "sign-in required", auth_retried: false}
+  end
+
+  defp sign_in_message(s), do: "sign-in required, run /mcp login #{s.declaration.id}"
+
+  defp now, do: System.monotonic_time(:millisecond)
+
+  defp do_stop(%{client_tree: nil} = s, _reason) do
+    reply_waiters(s, {:error, failed(s, "server exited")})
+    %{s | status: :stopped, waiters: [], prep_ref: nil}
+  end
 
   defp do_stop(s, reason) do
     reply_waiters(s, {:error, failed(s, "server exited")})
     telemetry(:stop, s, reason)
-    %{stop_tree(s) | status: :stopped, waiters: [], idle_ref: nil}
+    %{stop_tree(s) | status: :stopped, waiters: [], idle_ref: nil, prep_ref: nil}
   end
 
   defp stop_tree(%{client_tree: nil} = s), do: s

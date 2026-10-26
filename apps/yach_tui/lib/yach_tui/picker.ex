@@ -37,7 +37,8 @@ defmodule YachTui.Picker do
     ready: {"●", %Style{fg: :green}},
     starting: {"◐", %Style{fg: :yellow}},
     stopped: {"○", @dim},
-    failed: {"✖", %Style{fg: :red}}
+    failed: {"✖", %Style{fg: :red}},
+    needs_auth: {"⚿", %Style{fg: :yellow}}
   }
 
   # Provider brand colours; providers not listed here cycle through @fallback_colors.

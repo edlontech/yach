@@ -56,6 +56,15 @@ defmodule Yach.Tools.MCPTest do
     assert servers =~ ~r/^fake \(global\): \w+, 1 tools$/
   end
 
+  test "servers tells the model which server needs a sign-in", %{context: context} do
+    Mimic.stub(Yach.MCP.Catalog, :servers, fn _keys ->
+      [%{id: "linear", scope: :global, status: :needs_auth, tool_count: 3}]
+    end)
+
+    assert MCP.call(%{"servers" => true}, context) ==
+             {:ok, "linear (global): needs sign-in (run /mcp login linear), 3 tools"}
+  end
+
   test "a call action never runs here", %{context: context} do
     assert MCP.call(%{"call" => "fake__echo", "args" => %{}}, context) ==
              {:error, "unresolved proxy call"}

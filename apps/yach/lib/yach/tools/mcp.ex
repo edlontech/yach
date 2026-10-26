@@ -82,11 +82,15 @@ defmodule Yach.Tools.MCP do
          Enum.map_join(
            rows,
            "\n",
-           &"#{&1.id} (#{&1.scope}): #{&1.status}, #{&1.tool_count} tools"
+           &"#{&1.id} (#{&1.scope}): #{status(&1)}, #{&1.tool_count} tools"
          )}
     end
   end
 
   defp run("call", _name, _keys), do: {:error, "unresolved proxy call"}
+
   defp run(action, _value, _keys), do: {:error, "#{action} must be a string"}
+
+  defp status(%{status: :needs_auth, id: id}), do: "needs sign-in (run /mcp login #{id})"
+  defp status(%{status: status}), do: status
 end
