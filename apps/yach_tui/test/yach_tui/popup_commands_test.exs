@@ -116,6 +116,54 @@ defmodule YachTui.PopupCommandsTest do
              YachTui.Model.handle_key(before, %Key{code: "enter", kind: "press"})
   end
 
+  @tag :tmp_dir
+  test "ctrl+l in /mcp signs in, steps up or signs out by the server's auth state", %{
+    tmp_dir: cwd
+  } do
+    {_id, pid} = start_app(cwd: cwd)
+
+    row = %{
+      id: "linear",
+      scope: :global,
+      status: :stopped,
+      enabled: true,
+      tool_count: 0,
+      disabled_count: 0,
+      lifecycle: :lazy,
+      reason: nil,
+      warnings: [],
+      auth: :signed_out
+    }
+
+    ctrl_l = %Key{code: "l", kind: "press", modifiers: ["ctrl"]}
+
+    picker = fn rows ->
+      elem(YachTui.Model.effect_result(state(pid), {:open_picker, :mcp}, rows), 0)
+    end
+
+    model = picker.([row])
+    hint = "[enter] tools  [space] on/off  [ctrl+r] reconnect  [ctrl+l] auth"
+    assert String.length(hint) <= 66
+    assert draw(model) =~ hint <> "─"
+
+    assert {:noreply, _, [{:command, "mcp", "login linear"}, {:open_picker, :mcp}]} =
+             YachTui.Model.handle_key(model, ctrl_l)
+
+    assert {:noreply, _, [{:command, "mcp", "login linear"}, {:open_picker, :mcp}]} =
+             YachTui.Model.handle_key(
+               picker.([%{row | auth: :signed_in, status: :needs_auth}]),
+               ctrl_l
+             )
+
+    assert {:noreply, _, [{:command, "mcp", "logout linear"}, {:open_picker, :mcp}]} =
+             YachTui.Model.handle_key(
+               picker.([%{row | auth: :signed_in, status: :ready}]),
+               ctrl_l
+             )
+
+    assert {:noreply, _, []} = YachTui.Model.handle_key(picker.([%{row | auth: nil}]), ctrl_l)
+  end
+
   defp start_app(opts) do
     id = start_session(opts)
     :ok = Session.subscribe(id)

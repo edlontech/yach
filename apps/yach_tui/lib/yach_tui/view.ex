@@ -187,7 +187,9 @@ defmodule YachTui.View do
     [{%Popup{content: content, block: block, percent_width: width}, area}]
   end
 
-  defp hint(%{kind: :mcp}), do: "[enter] tools  [space] on/off  [ctrl+r] reconnect  [esc] close"
+  defp hint(%{kind: :mcp}),
+    do: "[enter] tools  [space] on/off  [ctrl+r] reconnect  [ctrl+l] auth"
+
   defp hint(%{kind: :mcp_tools}), do: "[space] toggle  [esc] back"
   defp hint(_picker), do: "[enter] select  [esc] close"
 

@@ -564,6 +564,16 @@ defmodule YachTui.Model do
   end
 
   defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :mcp} = picker} = m, %Key{
+         code: "l",
+         modifiers: ["ctrl"]
+       }) do
+    case Picker.selected_value(picker) do
+      nil -> {m, []}
+      server -> {m, auth_command(server)}
+    end
+  end
+
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :mcp} = picker} = m, %Key{
          code: " ",
          modifiers: []
        }) do
@@ -929,4 +939,17 @@ defmodule YachTui.Model do
   defp short(id), do: String.slice(id, 0, 8)
 
   defp now, do: System.monotonic_time(:millisecond)
+
+  defp auth_command(%{id: id} = server) do
+    case {server.status, Map.get(server, :auth)} do
+      {_status, nil} ->
+        []
+
+      {status, auth} when status == :needs_auth or auth == :signed_out ->
+        [{:command, "mcp", "login " <> id}, {:open_picker, :mcp}]
+
+      {_status, :signed_in} ->
+        [{:command, "mcp", "logout " <> id}, {:open_picker, :mcp}]
+    end
+  end
 end
