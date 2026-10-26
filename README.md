@@ -11,9 +11,20 @@ ANTHROPIC_API_KEY=... OPENAI_API_KEY=... CONTEXT7_API_KEY=... mix test --only in
 
 Live integration tests are skipped for providers without a configured key. They call paid provider APIs; the default suite uses Mimic and needs no network.
 
+## Local install
+
+Build a self-contained release and link it onto your `PATH`:
+
+```sh
+MIX_ENV=prod mix release yach --path ~/.yach/install --overwrite
+ln -sfn ~/.yach/install/bin/yach-tui ~/.local/bin/yach
+```
+
+`yach` then opens a session in the current directory from any path, without the checkout or Mix. The launcher resolves its own symlink, so re-run the two commands to upgrade and keep the link. State stays in `~/.yach`, so the release and `mix yach` share sessions, skills and plugins. `mix yach.plugins` remains a Mix task; the release ships only the client.
+
 ## TUI walkthrough
 
-Export `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, then run from the repository root:
+Export `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, then run from the repository root or with the installed `yach`:
 
 ```sh
 mix yach

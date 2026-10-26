@@ -24,87 +24,14 @@ defmodule Mix.Tasks.Yach do
   and a new session starts on a placeholder model, replaced by the first
   model of the provider you sign in to.
 
-  Run it from the umbrella root. Logs go to `~/.yach/logs/tui.log` while the
-  TUI runs. `/quit` or Ctrl-C restores the terminal and stops the VM.
+  This task is a thin wrapper around `YachTui.CLI.main/1`, which the installed
+  release also calls. Logs go to `~/.yach/logs/tui.log` while the TUI runs.
+  `/quit` or Ctrl-C restores the terminal and stops the VM.
   """
   use Mix.Task
 
-  @placeholder_model "openai:gpt-5"
-
   @impl true
-  def run(args) do
-    {opts, _rest} =
-      OptionParser.parse!(args,
-        strict: [model: :string, resume: :string, cwd: :string, mode: :string]
-      )
+  def run(args), do: YachTui.CLI.main(args)
 
-    Mix.Task.run("app.start")
-
-    id =
-      with {:ok, id} <- open_session(opts) do
-        id
-      else
-        {:error, error} -> fail("could not open the session: #{message(error)}")
-      end
-
-    YachTui.Logging.redirect_to_file!()
-
-    {:ok, pid} = YachTui.App.start_link(session_id: id, login: Yach.Models.available() == [])
-    ref = Process.monitor(pid)
-
-    receive do
-      {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
-    end
-
-    System.stop(0)
-    Process.sleep(:infinity)
-  end
-
-  defp model(resume, _model) when is_binary(resume), do: {:ok, nil}
-  defp model(nil, model) when is_binary(model), do: {:ok, model}
-
-  defp model(nil, nil),
-    do:
-      {:ok,
-       last_used() || System.get_env("YACH_MODEL") || first_available() || @placeholder_model}
-
-  defp last_used, do: Yach.Sessions.list() |> List.first() |> then(&(&1 && &1.model))
-  defp first_available, do: Yach.Models.available() |> List.first() |> then(&(&1 && &1.spec))
-
-  @doc false
-  def open_session(opts) do
-    with {:ok, mode} <- parse_mode(opts[:mode]),
-         {:ok, model} <- model(opts[:resume], opts[:model]) do
-      case opts[:resume] do
-        nil ->
-          Yach.Sessions.start(
-            model: model,
-            cwd: Path.expand(opts[:cwd] || File.cwd!()),
-            mode: mode
-          )
-
-        id ->
-          with {:ok, ^id} <- Yach.Sessions.resume(id),
-               :ok <- if(opts[:mode], do: Yach.Session.set_mode(id, mode), else: :ok),
-               do: {:ok, id}
-      end
-    end
-  end
-
-  defp parse_mode(nil), do: {:ok, Yach.Permissions.Mode.default()}
-
-  defp parse_mode(text) do
-    case Yach.Permissions.Mode.parse(text) do
-      {:ok, _} = ok -> ok
-      :error -> {:error, "unknown mode #{text}; use ask, auto or yolo"}
-    end
-  end
-
-  defp message(error) when is_exception(error), do: Exception.message(error)
-  defp message(error), do: inspect(error)
-
-  defp fail(message) do
-    Mix.shell().error(message)
-    exit({:shutdown, 1})
-  end
+  defdelegate open_session(opts), to: YachTui.CLI
 end

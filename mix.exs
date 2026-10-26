@@ -4,9 +4,21 @@ defmodule Yach.Umbrella.MixProject do
   def project do
     [
       apps_path: "apps",
+      version: "0.1.0",
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
+      releases: releases(),
       deps: deps()
+    ]
+  end
+
+  defp releases do
+    [
+      yach: [
+        include_executables_for: [:unix],
+        applications: [yach: :permanent, yach_sdk: :permanent, yach_tui: :permanent],
+        overlays: ["rel/overlays"]
+      ]
     ]
   end
 
