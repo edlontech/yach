@@ -24,6 +24,12 @@ defmodule Yach.MCP.Catalog do
   changes. A disabled server keeps its declaration and cached catalog but is
   stopped, never probed or kept alive, and none of its tools resolve.
 
+  Each server row reports `auth`: nil for servers that do not use OAuth (stdio,
+  or a static `authorization` header), otherwise whether `Yach.MCP.OAuth` holds
+  a sign-in for the server's resource. `auth_target/2` resolves a server's
+  sign-in target, and `restart_resource/1` restarts every owner of a resource
+  after a sign-in or sign-out.
+
   Storage is best effort: the SQLite cache only saves probes and the trust
   lookup only refines collision checks, so a failure there is logged and
   never takes the catalog, and with it every MCP owner, down.
@@ -33,6 +39,7 @@ defmodule Yach.MCP.Catalog do
   require Logger
 
   alias Yach.MCP.Config
+  alias Yach.MCP.OAuth
   alias Yach.MCP.Server
   alias Yach.ProjectTrust
   alias Yach.Store
@@ -52,7 +59,8 @@ defmodule Yach.MCP.Catalog do
           tool_count: non_neg_integer(),
           disabled_count: non_neg_integer(),
           lifecycle: :lazy | :keep_alive,
-          warnings: [String.t()]
+          warnings: [String.t()],
+          auth: nil | :signed_in | :signed_out
         }
   @type tool_row :: %{name: String.t(), description: String.t(), enabled: boolean()}
 
@@ -92,9 +100,33 @@ defmodule Yach.MCP.Catalog do
   def servers(scope_keys) do
     for row <- call({:servers, scope_keys}, []) do
       status = owner_status(row.key, row.id)
-      row |> Map.delete(:key) |> Map.merge(%{status: status.status, reason: status.reason})
+      auth = row.resource && if(OAuth.signed_in?(row.resource), do: :signed_in, else: :signed_out)
+
+      row
+      |> Map.drop([:key, :resource])
+      |> Map.merge(%{status: status.status, reason: status.reason, auth: auth})
     end
   end
+
+  @doc """
+  The OAuth sign-in target of server `server_id` as visible from `cwd` (a
+  project declaration shadows a global one), with its client settings
+  resolved.
+  """
+  @spec auth_target(Path.t(), String.t()) :: {:ok, OAuth.target()} | {:error, String.t()}
+  def auth_target(cwd, server_id),
+    do:
+      call(
+        {:auth_target, Yach.Plugins.scope_keys(cwd), server_id},
+        {:error, "MCP catalog unavailable"}
+      )
+
+  @doc """
+  Stops every enabled server whose declaration resolves to `resource` and
+  probes it again, keeping cached catalogs. Called after a sign-in or sign-out.
+  """
+  @spec restart_resource(String.t()) :: :ok
+  def restart_resource(resource), do: GenServer.cast(__MODULE__, {:restart_resource, resource})
 
   defp owner_status(key, id) do
     Server.status(Server.name(key, id))
@@ -246,7 +278,8 @@ defmodule Yach.MCP.Catalog do
           tool_count: length(cached_tools(scope, decl.id) || []),
           disabled_count: MapSet.size(disabled(scope, decl.id)),
           lifecycle: decl.lifecycle,
-          warnings: warnings(scope, decl.id)
+          warnings: warnings(scope, decl.id),
+          resource: resource(decl)
         }
       end
 
@@ -401,7 +434,33 @@ defmodule Yach.MCP.Catalog do
     end
   end
 
+  def handle_call({:auth_target, keys, id}, _from, state) do
+    reply =
+      case Enum.find(visible(state, keys), fn {_key, decl} -> decl.id == id end) do
+        nil -> {:error, "unknown server #{id}"}
+        {_key, decl} -> auth_target(decl)
+      end
+
+    {:reply, reply, state}
+  end
+
   @impl true
+  def handle_cast({:restart_resource, resource}, state) do
+    state =
+      for {key, scope} <- state.scopes,
+          decl <- Map.values(scope.declarations),
+          not server_disabled?(scope, decl.id),
+          resource(decl) == resource,
+          reduce: state do
+        acc ->
+          stop_client(key, decl.id, :auth)
+          enqueue_probe(acc, key, decl)
+      end
+
+    publish()
+    {:noreply, start_probes(state)}
+  end
+
   def handle_cast({:put_catalog, key, id, tools, info}, state) do
     case get_in(state.scopes, [key, :declarations, id]) do
       nil ->
@@ -576,6 +635,30 @@ defmodule Yach.MCP.Catalog do
       pid -> DynamicSupervisor.terminate_child(Yach.MCP.ServerSupervisor, pid)
     end
   end
+
+  defp resource(decl) do
+    case OAuth.resource_of(decl) do
+      {:ok, resource} -> resource
+      _none_or_error -> nil
+    end
+  end
+
+  defp auth_target(%{transport: {:http, %{oauth: oauth}}} = decl) do
+    with {:ok, resource} <- OAuth.resource_of(decl),
+         {:ok, client_id} <- resolve_optional(oauth.client_id),
+         {:ok, client_secret} <- resolve_optional(oauth.client_secret) do
+      {:ok,
+       %{id: decl.id, resource: resource, client_id: client_id, client_secret: client_secret}}
+    else
+      :none -> {:error, "#{decl.id} does not use OAuth"}
+      {:error, message} -> {:error, "#{decl.id}: #{message}"}
+    end
+  end
+
+  defp auth_target(decl), do: {:error, "#{decl.id} does not use OAuth"}
+
+  defp resolve_optional(nil), do: {:ok, nil}
+  defp resolve_optional(value), do: Config.resolve(value)
 
   defp stop_client(key, id, reason) do
     Server.stop(Server.name(key, id), reason)

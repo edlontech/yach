@@ -302,6 +302,108 @@ defmodule Yach.MCP.CatalogTest do
            end)
   end
 
+  describe "OAuth" do
+    setup do
+      Mimic.set_mimic_global()
+      Mimic.stub(HushOsKeychain, :fetch, fn _service -> {:error, :not_found} end)
+      %{url: "http://127.0.0.1:1/mcp#{System.unique_integer([:positive])}"}
+    end
+
+    defp http(id, url, extra \\ ""),
+      do: ~s|#{id}: [transport: {:http, url: "#{url}"#{extra}}]|
+
+    test "servers report auth only for http servers without their own authorization", %{
+      home: home,
+      cwd: cwd,
+      url: url
+    } do
+      write_mcp_exs(
+        home,
+        Enum.join(
+          [
+            dormant("local"),
+            http("keyed", url, ~s|, headers: %{"Authorization" => "Bearer x"}|),
+            http("oauth", url)
+          ],
+          ", "
+        )
+      )
+
+      :ok = Catalog.reload(cwd)
+      auth = fn -> Map.new(Catalog.servers(["global"]), &{&1.id, &1.auth}) end
+      assert auth.() == %{"local" => nil, "keyed" => nil, "oauth" => :signed_out}
+
+      Mimic.stub(HushOsKeychain, :fetch, fn _service -> {:ok, "{}"} end)
+      GenServer.cast(Yach.MCP.OAuth, {:known, url, true})
+      assert auth.()["oauth"] == :signed_in
+    end
+
+    test "auth_target resolves the visible declaration and its client settings", %{
+      home: home,
+      cwd: cwd,
+      url: url
+    } do
+      System.put_env("YACH_CATALOG_OAUTH_SECRET", "s3")
+      on_exit(fn -> System.delete_env("YACH_CATALOG_OAUTH_SECRET") end)
+
+      write_mcp_exs(
+        home,
+        Enum.join([http("svc", "http://127.0.0.1:1/global"), dormant("local")], ", ")
+      )
+
+      write_mcp_exs(
+        cwd,
+        http(
+          "svc",
+          url,
+          ~s|, oauth: [client_id: "c", client_secret: {:env, "YACH_CATALOG_OAUTH_SECRET"}]|
+        )
+      )
+
+      :ok = ProjectTrust.grant(cwd)
+      :ok = Catalog.reload(cwd)
+
+      assert Catalog.auth_target(cwd, "svc") ==
+               {:ok, %{id: "svc", resource: url, client_id: "c", client_secret: "s3"}}
+
+      assert {:error, "local does not use OAuth"} = Catalog.auth_target(cwd, "local")
+      assert {:error, "unknown server nope"} = Catalog.auth_target(cwd, "nope")
+    end
+
+    test "restart_resource re-probes every enabled owner of a resource and keeps catalogs", %{
+      home: home,
+      cwd: cwd,
+      url: url
+    } do
+      write_mcp_exs(
+        home,
+        Enum.join([http("a", url), http("off", url), http("other", url <> "x")], ", ")
+      )
+
+      write_mcp_exs(cwd, http("b", url))
+      :ok = ProjectTrust.grant(cwd)
+      :ok = Catalog.reload(cwd)
+      :ok = Catalog.set_server_enabled(cwd, "off", false)
+      put_catalog("global", "a", @tools, %{})
+      Process.sleep(300)
+      flush_telemetry()
+      Phoenix.PubSub.subscribe(Yach.PubSub, Catalog.topic())
+
+      :ok = Catalog.restart_resource(url)
+
+      assert_receive {:mcp, :changed}, 1_000
+      started = for _ <- 1..2, do: receive_start()
+      assert Enum.sort(started) == ["a", "b"]
+      refute_receive {:telemetry, @start, _}, 300
+      assert %{tool_count: 4} = Enum.find(Catalog.servers(["global"]), &(&1.id == "a"))
+    end
+
+    defp receive_start do
+      assert_receive {:telemetry, @start, %{server_id: id, reason: :probe}}, 2_000
+      id
+    end
+  end
+
   defp put_catalog(key, id, tools, info) do
     Catalog.put_catalog(key, id, tools, info)
     :sys.get_state(Catalog)
