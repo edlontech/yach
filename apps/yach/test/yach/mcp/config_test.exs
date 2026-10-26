@@ -51,6 +51,30 @@ defmodule Yach.MCP.ConfigTest do
            } = remote
   end
 
+  test "mcp.exs http oauth settings parse and reject unknown keys", %{tmp_dir: dir} do
+    write_exs(dir, """
+    %{servers: [r: [transport: {:http, url: "https://x",
+      oauth: [client_id: "abc", client_secret: {:env, "S"}]}]]}
+    """)
+
+    assert {:ok, %{declarations: [decl]}} = load(dir)
+
+    assert {:http, %{oauth: %{client_id: "abc", client_secret: {:env, "S"}}}} =
+             decl.transport
+
+    write_exs(
+      dir,
+      ~s|%{servers: [r: [transport: {:http, url: "https://x", oauth: [client_id: "other"]}]]}|
+    )
+
+    assert {:ok, %{declarations: [changed]}} = load(dir)
+    refute changed.digest == decl.digest
+
+    write_exs(dir, ~s|%{servers: [r: [transport: {:http, url: "https://x", oauth: [bogus: 1]}]]}|)
+    assert {:error, message} = load(dir)
+    assert message =~ "r:"
+  end
+
   test "an unknown key in a mcp.exs entry is an error naming the key", %{tmp_dir: dir} do
     write_exs(dir, ~s|%{servers: [a: [transport: {:stdio, command: "x"}, bogus: 1]]}|)
     assert {:error, message} = load(dir)
@@ -80,7 +104,30 @@ defmodule Yach.MCP.ConfigTest do
               }}
 
     assert local.confirm == :destructive and local.direct_tools == []
-    assert remote.transport == {:http, %{url: "https://x", headers: %{"A" => {:env, "AUTH"}}}}
+
+    assert remote.transport ==
+             {:http,
+              %{
+                url: "https://x",
+                headers: %{"A" => {:env, "AUTH"}},
+                oauth: %{client_id: nil, client_secret: nil}
+              }}
+  end
+
+  test ".mcp.json reads oauth client settings and skips a malformed oauth", %{tmp_dir: dir} do
+    write_json(dir, %{
+      "good" => %{
+        "type" => "http",
+        "url" => "https://x",
+        "oauth" => %{"clientId" => "abc", "clientSecret" => "${S}"}
+      },
+      "bad" => %{"type" => "http", "url" => "https://x", "oauth" => "x"}
+    })
+
+    assert {:ok, %{declarations: [good], warnings: ["bad: " <> _]}} = load(dir)
+
+    assert {:http, %{oauth: %{client_id: "abc", client_secret: {:env, "S"}}}} =
+             good.transport
   end
 
   test ".mcp.json skips embedded references, unsupported types and invalid ids with warnings", %{

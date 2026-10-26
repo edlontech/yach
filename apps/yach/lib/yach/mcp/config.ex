@@ -11,7 +11,11 @@ defmodule Yach.MCP.Config do
       and that entry is skipped. Values written exactly as `${NAME}` or
       `${NAME:-default}` become environment references.
 
-  Header and env values stay as literals or `{:env, name}` references until
+  An http transport may carry `oauth: [client_id: value, client_secret: value]`
+  (`"oauth": {"clientId", "clientSecret"}` in JSON) for servers that need a
+  pre-registered OAuth client; both default to nil.
+
+  Header, env and oauth values stay as literals or `{:env, name}` references until
   `resolve/1` reads them when a client starts, so declarations and their
   `digest` never hold a resolved secret. On an id collision the `mcp.exs` entry
   wins and a warning is reported.
@@ -26,7 +30,12 @@ defmodule Yach.MCP.Config do
              env: %{String.t() => value()},
              cwd: Path.t() | nil
            }}
-          | {:http, %{url: value(), headers: %{String.t() => value()}}}
+          | {:http,
+             %{
+               url: value(),
+               headers: %{String.t() => value()},
+               oauth: %{client_id: value() | nil, client_secret: value() | nil}
+             }}
   @type declaration :: %{
           id: String.t(),
           transport: transport(),
@@ -133,11 +142,16 @@ defmodule Yach.MCP.Config do
   end
 
   defp exs_transport(id, {:http, opts}, _dir) when is_list(opts) do
-    with {:ok, opts} <- validate(id, opts, [:url, headers: %{}]),
+    with {:ok, opts} <- validate(id, opts, [:url, headers: %{}, oauth: []]),
          true <-
-           (value?(opts[:url]) and value_map?(opts[:headers])) ||
+           (value?(opts[:url]) and value_map?(opts[:headers]) and Keyword.keyword?(opts[:oauth])) ||
              {:error, "#{id}: invalid http transport"},
-         do: {:ok, {:http, %{url: opts[:url], headers: opts[:headers]}}}
+         {:ok, oauth} <- validate(id, opts[:oauth], client_id: nil, client_secret: nil),
+         true <-
+           Enum.all?(oauth, fn {_key, value} -> is_nil(value) or value?(value) end) ||
+             {:error, "#{id}: invalid oauth settings"} do
+      {:ok, {:http, %{url: opts[:url], headers: opts[:headers], oauth: Map.new(oauth)}}}
+    end
   end
 
   defp exs_transport(id, _transport, _dir),
@@ -214,7 +228,8 @@ defmodule Yach.MCP.Config do
     with {:ok, url} <- expand_value(id, entry["url"]),
          {:ok, headers} <- expand(id, Map.get(entry, "headers", %{})),
          true <- (value?(url) and is_map(headers)) || {:warn, "#{id}: invalid http entry"},
-         do: {:ok, {:http, %{url: url, headers: headers}}}
+         {:ok, oauth} <- json_oauth(id, Map.get(entry, "oauth", %{})),
+         do: {:ok, {:http, %{url: url, headers: headers, oauth: oauth}}}
   end
 
   defp json_transport(id, type, _entry) when is_binary(type),
@@ -222,6 +237,17 @@ defmodule Yach.MCP.Config do
 
   defp json_transport(id, type, _entry),
     do: {:warn, "#{id}: unsupported transport type #{inspect(type)}"}
+
+  defp json_oauth(id, %{} = oauth) do
+    with {:ok, client_id} <- optional_value(id, oauth["clientId"]),
+         {:ok, client_secret} <- optional_value(id, oauth["clientSecret"]),
+         do: {:ok, %{client_id: client_id, client_secret: client_secret}}
+  end
+
+  defp json_oauth(id, _oauth), do: {:warn, "#{id}: oauth must be an object"}
+
+  defp optional_value(_id, nil), do: {:ok, nil}
+  defp optional_value(id, value), do: expand_value(id, value)
 
   defp expand(id, list) when is_list(list), do: collect(list, &expand_value(id, &1))
 
