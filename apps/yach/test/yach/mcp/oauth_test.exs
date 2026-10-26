@@ -82,6 +82,15 @@ defmodule Yach.MCP.OAuthTest do
     refute inspect(:sys.get_status(OAuth)) =~ "secret-scope"
   end
 
+  test "a crash report never shows the message being handled" do
+    status = %{
+      state: %{known: %{}, challenges: %{}, logins: %{}},
+      message: {:login, :socket, %{session: %{code_verifier: "secret-verifier"}}}
+    }
+
+    refute inspect(OAuth.format_status(status)) =~ "secret-verifier"
+  end
+
   test "signed_in?/1 reads the keychain once per resource", %{resource: r} do
     :ok = Store.put(record(r, %{}))
     expect(HushOsKeychain, :fetch, 1, fn _service -> {:ok, "ignored"} end)

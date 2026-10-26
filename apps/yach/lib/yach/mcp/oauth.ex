@@ -12,11 +12,22 @@ defmodule Yach.MCP.OAuth do
   twice.
 
   This process only holds the last authorization challenge per resource (for
-  scope step-up) and a cache of which resources are signed in, so listing
-  servers does not read the keychain each time. Neither holds a token.
+  scope step-up), a cache of which resources are signed in, so listing
+  servers does not read the keychain each time, and the pending sign-ins.
+  None of them holds a token.
+
+  A sign-in (`start_login/2`) runs discovery and client registration in the
+  caller, then hands its loopback listener (`Yach.Auth.Callback`) to this
+  process, which races the callback against a pasted redirect URL
+  (`complete_login/2`) for up to ten minutes. The code exchange and the
+  keychain write run in a `Yach.Auth.Tasks` child; on success every server
+  using the resource is restarted (`Yach.MCP.Catalog.restart_resource/1`). The
+  outcome goes to the caller's notify function in its own process, so a
+  failing notification never takes this process down.
   """
   use GenServer
 
+  alias Yach.Auth.Callback
   alias Yach.Auth.Lease
   alias Yach.MCP.Config
   alias Yach.MCP.OAuth.Flow
@@ -106,7 +117,8 @@ defmodule Yach.MCP.OAuth do
   end
 
   defp refresh_under_lease(resource, reject) do
-    ("mcp_oauth:" <> Store.service(resource))
+    resource
+    |> lease()
     |> Lease.with_lease(
       fn ->
         case read(resource) do
@@ -171,8 +183,150 @@ defmodule Yach.MCP.OAuth do
 
   defp known(resource, signed_in?), do: GenServer.cast(__MODULE__, {:known, resource, signed_in?})
 
+  @doc """
+  Starts a sign-in for `target` and returns the authorization URL to open.
+
+  Discovery, client registration (unless the target has a `client_id`) and
+  the URL run in the caller; the loopback listener is then handed to this
+  process, which waits for the callback or `complete_login/2`. A sign-in
+  already pending for the resource is replaced and told `:cancelled`. The
+  outcome is passed to `notify` in a separate process.
+  """
+  @spec start_login(target(), (outcome() -> any())) :: {:ok, String.t()} | {:error, String.t()}
+  def start_login(target, notify) when is_function(notify, 1) do
+    challenge = challenge(target.resource)
+
+    case Callback.listen(port: 0) do
+      {:ok, socket, redirect_uri} ->
+        with {:ok, metadata} <- Flow.discover(target.resource, challenge),
+             {:ok, client} <- login_client(target, metadata, redirect_uri),
+             {:ok, url, session} <-
+               Flow.authorize_url(metadata, client, redirect_uri, scope(challenge, metadata)),
+             :ok <- hand_over(socket) do
+          login = %{target: target, notify: notify, metadata: metadata, client: client}
+          GenServer.call(__MODULE__, {:login, socket, Map.put(login, :session, session)})
+          {:ok, url}
+        else
+          {:error, message} ->
+            :gen_tcp.close(socket)
+            {:error, message}
+        end
+
+      {:error, _reason} ->
+        {:error, "could not open the sign-in callback listener"}
+    end
+  catch
+    :exit, _reason -> {:error, "MCP sign-in is unavailable"}
+  end
+
+  @doc """
+  Completes the pending sign-in for `resource` with a pasted redirect URL. Only
+  a `/auth/callback` URL carrying the pending `state` is accepted; anything
+  else leaves the sign-in waiting.
+  """
+  @spec complete_login(String.t(), String.t()) :: :ok | {:error, :no_pending_login | :invalid_url}
+  def complete_login(resource, url) when is_binary(url) do
+    GenServer.call(__MODULE__, {:complete_login, resource, url})
+  catch
+    :exit, _reason -> {:error, :no_pending_login}
+  end
+
+  @doc "Cancels the pending sign-in for `resource`, if any, telling it `:cancelled`."
+  @spec cancel_login(String.t()) :: :ok
+  def cancel_login(resource) do
+    GenServer.call(__MODULE__, {:cancel_login, resource})
+  catch
+    :exit, _reason -> :ok
+  end
+
+  @doc """
+  Signs out of `resource`: cancels a pending sign-in, deletes the stored record
+  under the resource's lease and restarts the servers using it.
+  """
+  @spec logout(String.t()) :: :ok | {:error, String.t()}
+  def logout(resource) do
+    :ok = cancel_login(resource)
+
+    case Lease.with_lease(lease(resource), fn -> Store.delete(resource) end, ttl: 30_000) do
+      :ok ->
+        known(resource, false)
+        Yach.MCP.Catalog.restart_resource(resource)
+
+      {:error, :lease_timeout} ->
+        {:error, "timed out waiting for a token refresh"}
+
+      {:error, message} ->
+        {:error, message}
+    end
+  end
+
+  defp login_client(%{client_id: nil}, metadata, redirect_uri),
+    do: Flow.register(metadata, redirect_uri)
+
+  defp login_client(target, _metadata, _redirect_uri) do
+    method = if target.client_secret, do: :client_secret_post
+
+    {:ok,
+     %{client_id: target.client_id, client_secret: target.client_secret, auth_method: method}}
+  end
+
+  defp scope(%{scope: scope}, _metadata) when is_binary(scope) and scope != "", do: scope
+  defp scope(_challenge, %{scopes_supported: [_ | _] = scopes}), do: Enum.join(scopes, " ")
+  defp scope(_challenge, _metadata), do: nil
+
+  defp hand_over(socket) do
+    case :gen_tcp.controlling_process(socket, Process.whereis(__MODULE__)) do
+      :ok -> :ok
+      {:error, _reason} -> {:error, "MCP sign-in is unavailable"}
+    end
+  end
+
+  defp lease(resource), do: "mcp_oauth:" <> Store.service(resource)
+
   @impl true
-  def init(_opts), do: {:ok, %{known: %{}, challenges: %{}}}
+  def init(opts) do
+    {:ok,
+     %{
+       known: %{},
+       challenges: %{},
+       logins: %{},
+       login_timeout: Keyword.get(opts, :login_timeout, :timer.minutes(10))
+     }}
+  end
+
+  @impl true
+  def handle_call({:login, socket, login}, _from, state) do
+    resource = login.target.resource
+    state = end_login(state, resource, {:login_failed, :cancelled})
+
+    login =
+      Map.merge(login, %{
+        socket: socket,
+        acceptor: Callback.accept(socket, self()),
+        timer: :erlang.start_timer(state.login_timeout, self(), {:login_timeout, resource})
+      })
+
+    {:reply, :ok, put_in(state.logins[resource], login)}
+  end
+
+  def handle_call({:complete_login, resource, url}, _from, state) do
+    case Map.fetch(state.logins, resource) do
+      {:ok, %{session: session}} ->
+        with %URI{path: "/auth/callback", query: query} when is_binary(query) <- URI.parse(url),
+             params = URI.decode_query(query),
+             true <- state_matches?(params, session) do
+          {:reply, :ok, exchange(state, resource, params)}
+        else
+          _invalid -> {:reply, {:error, :invalid_url}, state}
+        end
+
+      _none_or_exchanging ->
+        {:reply, {:error, :no_pending_login}, state}
+    end
+  end
+
+  def handle_call({:cancel_login, resource}, _from, state),
+    do: {:reply, :ok, end_login(state, resource, {:login_failed, :cancelled})}
 
   @impl true
   def handle_call({:signed_in?, resource}, _from, state) do
@@ -197,6 +351,126 @@ defmodule Yach.MCP.OAuth do
     do: {:noreply, put_in(state.challenges[resource], challenge)}
 
   @impl true
-  def format_status(%{state: state} = status),
-    do: %{status | state: %{state | challenges: :redacted}}
+  def handle_info({:callback, params}, state) do
+    logins = Map.new(state.logins, fn {r, login} -> {r, Map.put(login, :rearm, true)} end)
+    state = %{state | logins: logins}
+
+    case Enum.find(logins, fn {_r, login} -> state_matches?(params, login[:session]) end) do
+      {resource, _login} -> {:noreply, exchange(state, resource, params)}
+      nil -> {:noreply, state}
+    end
+  end
+
+  def handle_info({ref, result}, state) when is_reference(ref) do
+    case Enum.find(state.logins, fn {_r, login} -> match?(%Task{ref: ^ref}, login[:task]) end) do
+      {resource, login} ->
+        Process.demonitor(ref, [:flush])
+        {:noreply, finish(state, resource, login, result)}
+
+      nil ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
+    case Enum.find(state.logins, fn {_r, login} -> down?(login, ref) end) do
+      {resource, %{task: %Task{}}} ->
+        {:noreply, end_login(state, resource, {:login_failed, "sign-in failed"})}
+
+      {resource, %{rearm: true, socket: socket} = login} ->
+        login = %{login | acceptor: Callback.accept(socket, self()), rearm: false}
+        {:noreply, put_in(state.logins[resource], login)}
+
+      _other ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info({:timeout, timer, {:login_timeout, resource}}, state) do
+    case state.logins[resource] do
+      %{timer: ^timer} -> {:noreply, end_login(state, resource, {:login_failed, :timeout})}
+      _other -> {:noreply, state}
+    end
+  end
+
+  def handle_info(_message, state), do: {:noreply, state}
+
+  @impl true
+  def format_status(%{state: state} = status) do
+    %{status | state: %{state | challenges: :redacted, logins: :redacted}}
+    |> Map.replace(:message, :redacted)
+  end
+
+  defp state_matches?(%{"state" => given}, %{state: expected})
+       when is_binary(given) and byte_size(given) == byte_size(expected),
+       do: :crypto.hash_equals(given, expected)
+
+  defp state_matches?(_params, _session), do: false
+
+  defp exchange(state, resource, params) do
+    login = close_listener(state.logins[resource])
+    %{metadata: metadata, client: client, session: session} = login
+
+    task =
+      Task.Supervisor.async_nolink(Yach.Auth.Tasks, fn ->
+        with {:ok, record} <- Flow.exchange(metadata, client, session, params),
+             do: store(record)
+      end)
+
+    put_in(state.logins[resource], login |> Map.delete(:session) |> Map.put(:task, task))
+  end
+
+  defp store(record) do
+    case Lease.with_lease(lease(record.resource), fn -> Store.put(record) end, ttl: 30_000) do
+      {:error, :lease_timeout} -> {:error, "timed out waiting for a token refresh"}
+      result -> result
+    end
+  end
+
+  defp finish(state, resource, login, :ok) do
+    Yach.MCP.Catalog.restart_resource(resource)
+
+    state = %{
+      state
+      | known: Map.put(state.known, resource, true),
+        challenges: Map.delete(state.challenges, resource)
+    }
+
+    end_login(state, resource, {:signed_in, login.target.id})
+  end
+
+  defp finish(state, resource, _login, {:error, :cancelled}),
+    do: end_login(state, resource, {:login_failed, :cancelled})
+
+  defp finish(state, resource, _login, {:error, message}),
+    do: end_login(state, resource, {:login_failed, message})
+
+  defp end_login(state, resource, outcome) do
+    case Map.pop(state.logins, resource) do
+      {nil, _logins} ->
+        state
+
+      {login, logins} ->
+        login = close_listener(login)
+        if task = login[:task], do: Task.shutdown(task, :brutal_kill)
+        notify = login.notify
+        Task.Supervisor.start_child(Yach.Auth.Tasks, fn -> notify.(outcome) end)
+        %{state | logins: logins}
+    end
+  end
+
+  defp down?(%{task: %Task{ref: ref}}, ref), do: true
+  defp down?(%{acceptor: {_pid, ref}}, ref), do: true
+  defp down?(_login, _ref), do: false
+
+  defp close_listener(%{socket: socket, acceptor: {acceptor, ref}, timer: timer} = login) do
+    :erlang.cancel_timer(timer)
+    Process.unlink(acceptor)
+    Process.demonitor(ref, [:flush])
+    Process.exit(acceptor, :kill)
+    :gen_tcp.close(socket)
+    Map.drop(login, [:socket, :acceptor, :timer])
+  end
+
+  defp close_listener(login), do: login
 end
