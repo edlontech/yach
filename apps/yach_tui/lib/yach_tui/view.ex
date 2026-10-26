@@ -180,7 +180,7 @@ defmodule YachTui.View do
     width =
       cond do
         picker.kind in [:mcp, :mcp_tools] -> 85
-        picker.kind == :models -> 70
+        picker.kind in [:models, :skills] -> 70
         true -> 60
       end
 
@@ -191,12 +191,16 @@ defmodule YachTui.View do
     do: "[enter] tools  [space] on/off  [ctrl+r] reconnect  [ctrl+l] auth"
 
   defp hint(%{kind: :mcp_tools}), do: "[space] toggle  [esc] back"
+  defp hint(%{kind: :skills}), do: "[space] on/off  [enter] use  [esc] close"
   defp hint(_picker), do: "[enter] select  [esc] close"
 
   defp title(%{kind: :sessions}), do: "resume session"
   defp title(%{kind: :messages}), do: "fork from message"
   defp title(%{kind: :models}), do: "select model"
-  defp title(%{kind: :skills}), do: "select skill"
+
+  defp title(%{kind: :skills, all: items}),
+    do: "select skill (#{Enum.count(items, &elem(&1, 1).enabled)}/#{length(items)} on)"
+
   defp title(%{kind: :mcp}), do: "MCP servers"
   defp title(%{kind: :login}), do: "sign in to"
   defp title(%{kind: :logout}), do: "sign out of"

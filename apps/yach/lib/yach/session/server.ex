@@ -818,7 +818,8 @@ defmodule Yach.Session.Server do
       Yach.Prompt.system(
         base,
         context.cwd,
-        Yach.Skills.list(context.cwd),
+        # `enabled/2` drops blacklisted skills, so the listing never offers one.
+        Yach.Skills.enabled(context.cwd),
         Yach.Instructions.list(context.cwd)
       )
 
@@ -1009,7 +1010,7 @@ defmodule Yach.Session.Server do
     path = Path.expand(path, cwd)
 
     with "SKILL.md" <- Path.basename(path),
-         %Yach.Skill{} = skill <- Enum.find(Yach.Skills.list(cwd), &(&1.path == path)) do
+         %Yach.Skill{} = skill <- Enum.find(Yach.Skills.enabled(cwd), &(&1.path == path)) do
       broadcast(data, :skill_loaded, %{name: skill.name, path: path, source: :model})
     else
       _ -> :ok

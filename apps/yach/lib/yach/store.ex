@@ -184,6 +184,22 @@ defmodule Yach.Store do
     :ok
   end
 
+  @doc "Blacklisted skill names."
+  @spec list_disabled_skills() :: [String.t()]
+  def list_disabled_skills, do: Repo.all(from(s in "disabled_skills", select: s.name))
+
+  @doc "Records whether a skill is enabled; only disabled skills are stored."
+  @spec set_skill_enabled(String.t(), boolean()) :: :ok
+  def set_skill_enabled(name, true) do
+    Repo.delete_all(from s in "disabled_skills", where: s.name == ^name)
+    :ok
+  end
+
+  def set_skill_enabled(name, false) do
+    Repo.insert_all("disabled_skills", [%{name: name}], on_conflict: :nothing)
+    :ok
+  end
+
   @spec delete_plugin_install(String.t(), String.t()) :: :ok
   def delete_plugin_install(scope_key, plugin_id) do
     Repo.delete_all(

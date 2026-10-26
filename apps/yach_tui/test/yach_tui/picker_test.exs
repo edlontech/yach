@@ -182,6 +182,18 @@ defmodule YachTui.PickerTest do
     assert Picker.toggle_tool(Picker.mcp_tools("docs", [])).items == []
   end
 
+  test "skills show their on/off state and collapse wrapped descriptions" do
+    skills = [
+      %Yach.Skill{name: "alpha", description: "First", enabled: true},
+      %Yach.Skill{name: "beta", description: "Wrapped\ndescription", enabled: false}
+    ]
+
+    picker = Picker.skills(skills)
+    assert picker.kind == :skills
+    assert Enum.map(picker.items, &elem(&1, 1)) == skills
+    assert labels(picker) == ["[x] alpha  First", "[ ] beta  Wrapped description"]
+  end
+
   test "an mcp server that needs sign-in is labelled with its status" do
     server = %{
       id: "linear",

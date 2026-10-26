@@ -1,7 +1,8 @@
 defmodule YachTui.Picker do
   @moduledoc """
   A modal list of `{label, value}` items: sessions for `/resume`, persisted
-  messages for `/fork`, models for `/models`, skills for `/skills`, MCP
+  messages for `/fork`, models for `/models`, skills for `/skills` (showing
+  and toggling their enabled state), MCP
   server status for `/mcp` and, one level down, the tools of one server
   (`server`) with their enabled state, and auth providers for `/login` and
   `/logout`.
@@ -139,16 +140,39 @@ defmodule YachTui.Picker do
     end)
   end
 
-  @doc "Builds a skill picker sorted by name."
+  @doc "Builds a skill picker sorted by name; each row shows its on/off state."
   @spec skills([Yach.Skill.t()]) :: t()
   def skills(skills) do
     items =
       skills
       |> Enum.sort_by(& &1.name)
-      |> Enum.map(&{"#{&1.name}: #{&1.description}", &1.name})
+      |> Enum.map(&{skill_label(&1), &1})
 
     %__MODULE__{items: items, all: items, kind: :skills}
   end
+
+  defp skill_label(%{enabled: true} = skill) do
+    Text.new([
+      Line.new([
+        Span.new("[x] ", style: %Style{fg: :green}),
+        Span.new(skill.name, style: %Style{modifiers: [:bold]}),
+        Span.new("  " <> one_line(skill.description), style: @dim)
+      ])
+    ])
+  end
+
+  defp skill_label(skill) do
+    Text.new([
+      Line.new([
+        Span.new("[ ] ", style: @dim),
+        Span.new(skill.name, style: %Style{modifiers: [:dim, :crossed_out]}),
+        Span.new("  " <> one_line(skill.description), style: @dim)
+      ])
+    ])
+  end
+
+  # Frontmatter descriptions may wrap; a span cannot hold newlines.
+  defp one_line(text), do: text |> String.split(~r/\s+/, trim: true) |> Enum.join(" ")
 
   @doc """
   Builds the `/login` or `/logout` list from `Yach.Auth.ApiKey.providers/0`

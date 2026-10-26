@@ -70,6 +70,7 @@ defmodule YachTui.Model do
              :sessions | :models | :skills | :mcp | {:mcp_tools, String.t()} | :login | :logout}
           | {:mcp_server, String.t(), boolean()}
           | {:mcp_tool, String.t(), String.t(), boolean()}
+          | {:skill, String.t(), boolean()}
           | {:set_model, String.t()}
           | {:set_mode, :ask | :auto | :yolo}
           | {:start, keyword()}
@@ -573,6 +574,16 @@ defmodule YachTui.Model do
     end
   end
 
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :skills} = picker} = m, %Key{
+         code: " ",
+         modifiers: []
+       }) do
+    case Picker.selected_value(picker) do
+      nil -> {m, []}
+      skill -> {m, [{:skill, skill.name, not skill.enabled}, {:open_picker, :skills}]}
+    end
+  end
+
   defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :mcp} = picker} = m, %Key{
          code: " ",
          modifiers: []
@@ -591,7 +602,8 @@ defmodule YachTui.Model do
       {:sessions, id} -> {closed, [{:resume, id}]}
       {:messages, row_id} -> {closed, [{:fork, row_id}]}
       {:models, spec} -> {closed, [{:set_model, spec}]}
-      {:skills, name} -> {closed, [{:command, "skill", name}]}
+      {:skills, %{enabled: true, name: name}} -> {closed, [{:command, "skill", name}]}
+      {:skills, skill} -> disabled_skill(m, skill)
       {:mcp, server} -> {m, [{:open_picker, {:mcp_tools, server.id}}]}
       {:login, %{id: :chatgpt}} -> {closed, [{:login, :start}]}
       {:login, provider} -> {ask_api_key(closed, provider), []}
@@ -617,6 +629,9 @@ defmodule YachTui.Model do
     do: {%{m | focus: :input}, []}
 
   defp key(m, _key), do: {m, []}
+
+  defp disabled_skill(m, skill),
+    do: {notice(m, "#{skill.name} is disabled, press space to enable it"), []}
 
   defp dialog_key(m, _request, %Key{code: "g", modifiers: ["ctrl"]}), do: {m, [:cancel]}
 
@@ -813,11 +828,11 @@ defmodule YachTui.Model do
 
   @doc """
   Opens a picker over sessions (from `Yach.Sessions.list/0`), fork candidates,
-  models (from `Yach.Models.available/0`), skills (from `Yach.Skills.list/2`)
+  models (from `Yach.Models.available/0`), skills (from `Yach.Skills.catalog/2`)
   MCP servers (from `Yach.MCP.Catalog.servers/1`), the tools of one server
   (from `Yach.MCP.Catalog.tools/2`) or auth providers for `/login` and
-  `/logout`. Reopening the server list over itself keeps the cursor and
-  filter.
+  `/logout`. Reopening the server or skill list over itself keeps the cursor
+  and filter.
   """
   @spec open_picker(
           t(),
@@ -839,6 +854,12 @@ defmodule YachTui.Model do
 
   def open_picker(model, :models, items),
     do: %{model | picker: Picker.models(items, model.model_name), focus: :picker}
+
+  def open_picker(%__MODULE__{picker: %Picker{kind: :skills} = old} = model, :skills, items) do
+    picker = Picker.filter(Picker.skills(items), old.query)
+    selected = min(old.selected, max(length(picker.items) - 1, 0))
+    %{model | picker: %{picker | selected: selected}, focus: :picker}
+  end
 
   def open_picker(model, :skills, items),
     do: %{model | picker: Picker.skills(items), focus: :picker}

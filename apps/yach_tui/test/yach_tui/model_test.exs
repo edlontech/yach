@@ -358,6 +358,34 @@ defmodule YachTui.ModelTest do
       empty = Model.open_picker(m, :messages, [])
       assert {:noreply, %{picker: nil}, []} = Model.handle_key(empty, key("enter"))
     end
+
+    test "skills picker toggles with space and arms only enabled skills", %{m: m} do
+      skills = [
+        %Yach.Skill{name: "off", description: "d", enabled: false},
+        %Yach.Skill{name: "on", description: "d", enabled: true}
+      ]
+
+      {:noreply, picker, []} =
+        Model.handle_key(Model.open_picker(m, :skills, skills), key("down"))
+
+      assert {:noreply, _, [{:skill, "on", false}, {:open_picker, :skills}]} =
+               Model.handle_key(picker, key(" "))
+
+      disabled = [hd(skills), %{List.last(skills) | enabled: false}]
+      {reopened, []} = Model.effect_result(picker, {:open_picker, :skills}, disabled)
+      assert YachTui.Picker.selected_value(reopened.picker).name == "on"
+
+      {:noreply, refused, []} = Model.handle_key(reopened, key("enter"))
+      assert refused.notice == "on is disabled, press space to enable it"
+      assert refused.picker.kind == :skills
+
+      {armed, []} = Model.effect_result(reopened, {:open_picker, :skills}, skills)
+
+      assert {:noreply, %{picker: nil, focus: :input}, [{:command, "skill", "on"}]} =
+               Model.handle_key(armed, key("enter"))
+
+      assert {:noreply, %{picker: nil}, []} = Model.handle_key(picker, key("esc"))
+    end
   end
 
   describe "runtime commands" do

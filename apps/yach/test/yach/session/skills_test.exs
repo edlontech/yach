@@ -74,6 +74,23 @@ defmodule Yach.Session.SkillsTest do
     refute_received %Yach.Event{type: :skill_loaded}
   end
 
+  test "a blacklisted skill is left out of the system prompt", %{cwd: cwd, skill_path: path} do
+    owner = self()
+    :ok = Yach.Skills.set_enabled("demo", false)
+
+    Mimic.expect(Sycophant, :generate_text, fn model, messages, _opts ->
+      send(owner, {:request, messages})
+      response(model, messages, "ok")
+    end)
+
+    id = start_session(cwd: cwd)
+    assert :ok = Session.prompt(id, "hi")
+    assert_receive {:request, [%{role: :system, content: system} | _]}
+    refute system =~ "<name>demo</name>"
+    refute system =~ path
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+  end
+
   describe "/skill" do
     test "arms a skill for the next prompt", %{cwd: cwd, skill_path: path} do
       owner = self()
@@ -127,6 +144,20 @@ defmodule Yach.Session.SkillsTest do
       assert plain.metadata == %{}
       assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
       refute_received %Yach.Event{type: :skill_loaded}
+    end
+
+    test "a blacklisted skill cannot be armed", %{cwd: cwd} do
+      :ok = Yach.Skills.set_enabled("demo", false)
+      id = start_session(cwd: cwd)
+
+      assert :ok = Session.command(id, "skill", "demo")
+
+      assert_receive %Yach.Event{
+        type: :command_finished,
+        data: %{name: "skill", result: {:error, error}}
+      }
+
+      assert Exception.message(error) =~ "skill demo is disabled"
     end
 
     test "same name replaces, different names accumulate in order", %{cwd: cwd} do

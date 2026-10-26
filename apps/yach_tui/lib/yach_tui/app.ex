@@ -127,7 +127,7 @@ defmodule YachTui.App do
   defp execute({:dequeue, prompt_id}, model), do: Session.dequeue(model.session_id, prompt_id)
   defp execute({:open_picker, :sessions}, _model), do: Sessions.list()
   defp execute({:open_picker, :models}, _model), do: Yach.Models.available()
-  defp execute({:open_picker, :skills}, model), do: Yach.Skills.list(model.cwd)
+  defp execute({:open_picker, :skills}, model), do: Yach.Skills.catalog(model.cwd)
 
   defp execute({:open_picker, :mcp}, model),
     do: Yach.MCP.Catalog.servers(Yach.Plugins.scope_keys(model.cwd))
@@ -140,6 +140,8 @@ defmodule YachTui.App do
 
   defp execute({:mcp_tool, server, tool, enabled?}, model),
     do: Yach.MCP.Catalog.set_tool_enabled(model.cwd, server, tool, enabled?)
+
+  defp execute({:skill, name, enabled?}, _model), do: Yach.Skills.set_enabled(name, enabled?)
 
   defp execute({:set_model, spec}, model), do: Session.set_model(model.session_id, spec)
   defp execute({:set_mode, mode}, model), do: Session.set_mode(model.session_id, mode)

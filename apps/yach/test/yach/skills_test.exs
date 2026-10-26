@@ -91,6 +91,21 @@ defmodule Yach.SkillsTest do
     assert Skills.list(cwd, home: home, trusted?: true, plugin_dirs: []) == []
   end
 
+  test "catalog marks blacklisted skills and enabled/2 drops them", %{cwd: cwd, home: home} do
+    write_skill(cwd, ".yach/skills", "alpha", "first")
+    write_skill(cwd, ".yach/skills", "beta", "second")
+
+    opts = [home: home, trusted?: true, plugin_dirs: [], disabled: ["beta"]]
+
+    assert Skills.catalog(cwd, opts) |> Enum.map(&{&1.name, &1.enabled}) == [
+             {"alpha", true},
+             {"beta", false}
+           ]
+
+    assert Skills.enabled(cwd, opts) |> Enum.map(& &1.name) == ["alpha"]
+    assert Skills.catalog(cwd, Keyword.put(opts, :disabled, [])) |> Enum.all?(& &1.enabled)
+  end
+
   defp write_raw(root, dir, content) do
     File.mkdir_p!(Path.join(root, dir))
     File.write!(Path.join([root, dir, "SKILL.md"]), content)

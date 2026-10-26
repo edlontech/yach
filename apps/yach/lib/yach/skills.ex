@@ -8,6 +8,11 @@ defmodule Yach.Skills do
   name wins. Project folders are skipped until the project is trusted, and
   ready plugins contribute their artifact skill folders last. Nothing is
   cached: every call reads the disk.
+
+  Skills blacklisted through `set_enabled/2` are kept on disk but left out of
+  `enabled/2`, so they never reach the system prompt listing and cannot be
+  armed. `catalog/2` still reports them, with `enabled: false`, for the
+  `/skills` picker that toggles them.
   """
 
   require Logger
@@ -68,6 +73,29 @@ defmodule Yach.Skills do
       skill -> {:ok, skill}
     end
   end
+
+  @doc """
+  Every skill visible from `cwd`, each marked `enabled:` from the blacklist in
+  `Yach.Store.list_disabled_skills/0`; `disabled:` overrides that list. Other
+  options as `list/2`.
+  """
+  @spec catalog(Path.t(), keyword()) :: [Skill.t()]
+  def catalog(cwd, opts \\ []) do
+    disabled =
+      opts
+      |> Keyword.get_lazy(:disabled, &Yach.Store.list_disabled_skills/0)
+      |> MapSet.new()
+
+    for skill <- list(cwd, opts), do: %{skill | enabled: not MapSet.member?(disabled, skill.name)}
+  end
+
+  @doc "Skills visible from `cwd` that are not blacklisted; options as `catalog/2`."
+  @spec enabled(Path.t(), keyword()) :: [Skill.t()]
+  def enabled(cwd, opts \\ []), do: Enum.filter(catalog(cwd, opts), & &1.enabled)
+
+  @doc "Blacklists or unblacklists the skill named `name`; `:ok` either way."
+  @spec set_enabled(String.t(), boolean()) :: :ok
+  def set_enabled(name, enabled?), do: Yach.Store.set_skill_enabled(name, enabled?)
 
   @doc "Reads the skill's `SKILL.md` and fills `body` with the markdown after the frontmatter."
   @spec load(Skill.t()) :: {:ok, Skill.t()} | {:error, String.t()}

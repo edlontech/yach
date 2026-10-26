@@ -1,8 +1,9 @@
 defmodule Yach.Commands.Skill do
   @moduledoc """
-  `/skill`: lists the skills visible from the session directory, one
+  `/skill`: lists the enabled skills visible from the session directory, one
   `name: description` line each. `/skill NAME` loads that skill and arms it
-  for the next prompt that starts a turn.
+  for the next prompt that starts a turn; skills blacklisted through
+  `Yach.Skills.set_enabled/2` are neither listed nor armable.
   """
   @behaviour Yach.Command
 
@@ -23,7 +24,7 @@ defmodule Yach.Commands.Skill do
   end
 
   defp list(context) do
-    case Skills.list(context.cwd) do
+    case Skills.enabled(context.cwd) do
       [] ->
         Yach.UI.notify(context, "no skills found")
 
@@ -46,9 +47,10 @@ defmodule Yach.Commands.Skill do
   end
 
   defp fetch(name, context) do
-    case Skills.fetch(context.cwd, name) do
-      {:ok, skill} -> {:ok, skill}
-      :error -> {:error, "unknown skill: #{name}"}
+    case Enum.find(Skills.catalog(context.cwd), &(&1.name == name)) do
+      nil -> {:error, "unknown skill: #{name}"}
+      %{enabled: false} -> {:error, "skill #{name} is disabled, enable it in /skills"}
+      skill -> {:ok, skill}
     end
   end
 end

@@ -46,4 +46,15 @@ defmodule Yach.StoreTest do
     assert {:ok, second} = create_session()
     assert Enum.map(Store.list_sessions(), & &1.id) == [second.id, first.id]
   end
+
+  test "stores only disabled skills, by name" do
+    assert Store.list_disabled_skills() == []
+
+    assert :ok = Store.set_skill_enabled("demo", false)
+    assert :ok = Store.set_skill_enabled("demo", false)
+    assert Store.list_disabled_skills() == ["demo"]
+
+    assert :ok = Store.set_skill_enabled("demo", true)
+    assert Store.list_disabled_skills() == []
+  end
 end
