@@ -23,7 +23,7 @@ defmodule Yach.MixProject do
 
   defp deps do
     [
-      {:bandit, "~> 1.8", only: :dev, runtime: false},
+      {:bandit, "~> 1.8", only: [:dev, :test], runtime: false},
       {:recode, "~> 0.8", only: [:dev, :test], runtime: false},
       {:yach_sdk, in_umbrella: true},
       {:sycophant, "~> 0.8"},
