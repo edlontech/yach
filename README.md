@@ -109,4 +109,14 @@ Yach reads MCP servers from two files per scope: `~/.yach/mcp.exs` and `~/.confi
 - **`direct_tools`:** tools listed here are also registered on their own, so the model can call them without searching. They show up in `/tools`.
 - **`confirm`:** `:destructive` (default) asks before a tool unless the server marks it read-only or non-destructive; `:all` always asks; `:none` never does.
 - **`lifecycle`:** servers start on their first call and stop after `idle_timeout` (default 10 minutes); `:keep_alive` keeps one running. Tool lists are cached in SQLite, so search works with nothing running. Other options: `call_timeout` (60 s), `start_timeout` (30 s), both capped by the session's tool timeout.
-- **`/mcp`:** opens a filterable popup showing each server's scope, status, tool count and warnings without adding list output to the transcript (Esc or Enter closes it); `/mcp reconnect <id>` restarts one and re-reads its tools.
+- **`/mcp`:** opens a filterable popup showing each server's scope, status, tool count and warnings without adding list output to the transcript (Esc or Enter closes it); `ctrl+r` reconnects the selected server and `ctrl+l` signs in to or out of it. `/mcp reconnect <id>` restarts one and re-reads its tools.
+
+### OAuth
+
+HTTP servers that require OAuth (the MCP authorization spec) need no extra config: when a server answers 401 its status becomes **needs sign-in**, and calls to it fail with `sign-in required, run /mcp login <id>`. Yach never opens a browser on its own.
+
+- **`/mcp login <id>`** opens the authorization URL in your browser and prints it. Yach registers itself with the server's authorization server (dynamic client registration), uses PKCE, and waits up to 10 minutes for the redirect on a loopback port. Over SSH, open the URL anywhere and paste the final redirect URL with `/mcp login <id> <url>`.
+- **Tokens** are stored in the OS keychain, one item per server URL, so every declaration of the same URL (global or any project) shares the sign-in. They refresh on their own; a token the server rejects mid-call is refreshed and the call retried once. If the refresh is refused, the server returns to needs sign-in. A server asking for more scope also returns to needs sign-in, and the next `/mcp login` requests that scope.
+- **`/mcp logout <id>`** deletes the stored sign-in and restarts the servers using that URL.
+- **Pre-registered clients:** for servers without dynamic registration, set the client in config: `transport: {:http, url: "...", oauth: [client_id: "...", client_secret: {:env, "MY_SECRET"}]}` in `mcp.exs`, or `"oauth": {"clientId": "...", "clientSecret": "${MY_SECRET}"}` in `.mcp.json`. Register `http://127.0.0.1/auth/callback` (any port) as the redirect URI.
+- A declaration with its own `authorization` header never uses OAuth. Without a usable keychain (for example Linux without a Secret Service), sign-in fails with the keychain's error.

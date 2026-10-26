@@ -1,6 +1,7 @@
 defmodule Yach.Commands.MCPTest do
   use Yach.DataCase, async: false
   use Yach.MCPCase
+  use Mimic
 
   @moduletag :tmp_dir
 
@@ -18,6 +19,11 @@ defmodule Yach.Commands.MCPTest do
     @impl true
     def handle_call({:ui, :notify, text}, _from, owner) do
       send(owner, {:notify, text})
+      {:reply, :ok, owner}
+    end
+
+    def handle_call({:ui, :open_url, url}, _from, owner) do
+      send(owner, {:open_url, url})
       {:reply, :ok, owner}
     end
   end
@@ -74,6 +80,74 @@ defmodule Yach.Commands.MCPTest do
   end
 
   test "anything else is the usage", %{context: context} do
-    assert MCP.call("bogus", context) == {:error, "usage: /mcp [reconnect <id>]"}
+    assert MCP.call("bogus", context) ==
+             {:error, "usage: /mcp [reconnect <id> | login <id> [<redirect-url>] | logout <id>]"}
+  end
+
+  describe "OAuth" do
+    @target %{
+      id: "linear",
+      resource: "https://linear.example/mcp",
+      client_id: nil,
+      client_secret: nil
+    }
+
+    setup %{context: context} do
+      cwd = context.cwd
+      stub(Yach.MCP.Catalog, :auth_target, fn ^cwd, "linear" -> {:ok, @target} end)
+      :ok
+    end
+
+    test "login opens the authorization URL, explains the paste fallback and reports the outcome",
+         %{context: context} do
+      test = self()
+
+      expect(Yach.MCP.OAuth, :start_login, fn @target, notify ->
+        send(test, {:notify_fun, notify})
+        {:ok, "https://auth.example/authorize?x=1"}
+      end)
+
+      text = run("login linear", context)
+      assert_received {:open_url, "https://auth.example/authorize?x=1"}
+      assert text =~ "https://auth.example/authorize?x=1"
+      assert text =~ "/mcp login linear <url>"
+
+      assert_received {:notify_fun, notify}
+      notify.({:signed_in, "linear"})
+      assert_receive {:notify, "signed in to linear"}
+      notify.({:login_failed, :timeout})
+      assert_receive {:notify, "sign-in to linear timed out"}
+    end
+
+    test "login with a URL completes the pending sign-in", %{context: context} do
+      url = "http://127.0.0.1:5/auth/callback?code=x&state=y"
+
+      expect(Yach.MCP.OAuth, :complete_login, 3, fn "https://linear.example/mcp", ^url ->
+        Process.get(:complete, :ok)
+      end)
+
+      MCP.call("login linear #{url}", context)
+      refute_receive {:notify, _}, 50
+      Process.put(:complete, {:error, :invalid_url})
+
+      assert run("login linear #{url}", context) ==
+               "that URL does not match the pending sign-in for linear"
+
+      Process.put(:complete, {:error, :no_pending_login})
+
+      assert run("login linear #{url}", context) ==
+               "no sign-in in progress for linear; run /mcp login linear"
+    end
+
+    test "logout signs out and errors are reported", %{context: context} do
+      expect(Yach.MCP.OAuth, :logout, fn "https://linear.example/mcp" -> :ok end)
+      assert run("logout linear", context) == "signed out of linear"
+
+      stub(Yach.MCP.Catalog, :auth_target, fn _cwd, "local" ->
+        {:error, "local does not use OAuth"}
+      end)
+
+      assert run("login local", context) == "login local: local does not use OAuth"
+    end
   end
 end

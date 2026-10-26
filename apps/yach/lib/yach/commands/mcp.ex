@@ -2,44 +2,103 @@ defmodule Yach.Commands.MCP do
   @moduledoc """
   `/mcp`: shows each MCP server visible to the session as
   `id (scope): status, N tools[, reason]`, with one indented line per warning.
-  `/mcp reconnect ID` stops that server, drops its cached catalog and probes
-  it again.
+
+    * `/mcp reconnect ID` stops that server, drops its cached catalog and
+      probes it again.
+    * `/mcp login ID` starts an OAuth sign-in: the authorization URL is opened
+      in the client's browser and printed, and the outcome is reported when the
+      sign-in ends. `/mcp login ID URL` completes it with the redirect URL
+      pasted from a browser that cannot reach this machine.
+    * `/mcp logout ID` deletes the stored sign-in and restarts the server.
   """
   @behaviour Yach.Command
+
+  alias Yach.MCP.Catalog
+  alias Yach.MCP.OAuth
+
+  @usage "usage: /mcp [reconnect <id> | login <id> [<redirect-url>] | logout <id>]"
 
   @impl true
   def name, do: "mcp"
 
   @impl true
-  def description, do: "list MCP servers or reconnect one"
+  def description, do: "list MCP servers, reconnect, sign in or out"
 
   @impl true
   def call(args, context) do
-    case String.trim(args) do
-      "" ->
-        list(context)
-
-      "reconnect " <> id ->
-        id = String.trim(id)
-
-        case Yach.MCP.Catalog.reconnect(context.cwd, id) do
-          :ok ->
-            Yach.UI.notify(context, "reconnect #{id}: ok")
-
-          {:error, reason} when is_binary(reason) ->
-            Yach.UI.notify(context, "reconnect #{id}: #{reason}")
-
-          {:error, reason} ->
-            Yach.UI.notify(context, "reconnect #{id}: #{inspect(reason)}")
-        end
-
-      _ ->
-        {:error, "usage: /mcp [reconnect <id>]"}
+    case String.split(args) do
+      [] -> list(context)
+      ["reconnect", id] -> reconnect(id, context)
+      ["login", id] -> login(id, context)
+      ["login", id, url] -> complete(id, url, context)
+      ["logout", id] -> logout(id, context)
+      _other -> {:error, @usage}
     end
   end
 
+  defp reconnect(id, context) do
+    case Catalog.reconnect(context.cwd, id) do
+      :ok ->
+        Yach.UI.notify(context, "reconnect #{id}: ok")
+
+      {:error, reason} when is_binary(reason) ->
+        Yach.UI.notify(context, "reconnect #{id}: #{reason}")
+
+      {:error, reason} ->
+        Yach.UI.notify(context, "reconnect #{id}: #{inspect(reason)}")
+    end
+  end
+
+  defp login(id, context) do
+    notify = fn outcome -> Yach.UI.notify(context, outcome_text(id, outcome)) end
+
+    with {:ok, target} <- Catalog.auth_target(context.cwd, id),
+         {:ok, url} <- OAuth.start_login(target, notify) do
+      Yach.UI.open_url(context, url)
+
+      Yach.UI.notify(
+        context,
+        "Open this URL to sign in to #{id}: #{url}. If the browser cannot reach this " <>
+          "machine, paste the final redirect URL with /mcp login #{id} <url>"
+      )
+    else
+      {:error, message} -> Yach.UI.notify(context, "login #{id}: #{message}")
+    end
+  end
+
+  defp complete(id, url, context) do
+    with {:ok, target} <- Catalog.auth_target(context.cwd, id) do
+      case OAuth.complete_login(target.resource, url) do
+        :ok ->
+          :ok
+
+        {:error, :invalid_url} ->
+          Yach.UI.notify(context, "that URL does not match the pending sign-in for #{id}")
+
+        {:error, :no_pending_login} ->
+          Yach.UI.notify(context, "no sign-in in progress for #{id}; run /mcp login #{id}")
+      end
+    else
+      {:error, message} -> Yach.UI.notify(context, "login #{id}: #{message}")
+    end
+  end
+
+  defp logout(id, context) do
+    with {:ok, target} <- Catalog.auth_target(context.cwd, id),
+         :ok <- OAuth.logout(target.resource) do
+      Yach.UI.notify(context, "signed out of #{id}")
+    else
+      {:error, message} -> Yach.UI.notify(context, "logout #{id}: #{message}")
+    end
+  end
+
+  defp outcome_text(_id, {:signed_in, id}), do: "signed in to #{id}"
+  defp outcome_text(id, {:login_failed, :cancelled}), do: "sign-in to #{id} cancelled"
+  defp outcome_text(id, {:login_failed, :timeout}), do: "sign-in to #{id} timed out"
+  defp outcome_text(id, {:login_failed, message}), do: "sign-in to #{id} failed: #{message}"
+
   defp list(context) do
-    case Yach.MCP.Catalog.servers(Yach.Plugins.scope_keys(context.cwd)) do
+    case Catalog.servers(Yach.Plugins.scope_keys(context.cwd)) do
       [] -> Yach.UI.notify(context, "no MCP servers declared")
       servers -> Yach.UI.notify(context, Enum.map_join(servers, "\n", &line/1))
     end
