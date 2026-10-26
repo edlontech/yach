@@ -23,6 +23,7 @@ defmodule Yach.Application do
         Yach.Permissions.Policies,
         {Task.Supervisor, name: Yach.Auth.Tasks},
         Yach.Auth.ChatGPT,
+        Yach.MCP.OAuth,
         Yach.Tool.Registry,
         Yach.Tools,
         Yach.Command.Registry,

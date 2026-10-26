@@ -14,6 +14,8 @@ Mimic.copy(Yach.Auth.ChatGPT)
 Mimic.copy(HushOsKeychain)
 Mimic.copy(Anubis.Client.Authorization)
 Mimic.copy(Finch)
+Mimic.copy(Yach.MCP.OAuth.Flow)
+Mimic.copy(Yach.MCP.OAuth.Store)
 
 home = Application.fetch_env!(:yach, :plugins_home)
 File.mkdir_p!(Path.join(home, ".yach"))
