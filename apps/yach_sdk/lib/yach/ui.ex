@@ -18,6 +18,9 @@ defmodule Yach.UI do
   narrow, the lowest priority segments are dropped first; the core ones are
   the model (100), `thinking hidden` (60) and the session id (50), while the
   activity indicator and the notice are never dropped.
+
+  `open_url/2` asks attached clients to open an http(s) link in the user's
+  browser; clients that cannot open one may ignore it.
   """
 
   @default_confirm_timeout 120_000
@@ -98,6 +101,13 @@ defmodule Yach.UI do
   @doc "Shows `text` to the user as a transient notice in the transcript."
   @spec notify(context(), String.t()) :: :ok
   def notify(context, text), do: call(context, {:ui, :notify, text})
+
+  @doc """
+  Asks attached clients to open `url` in the user's browser. Only http and
+  https URLs with a host are accepted; anything else is `{:error, :unsupported}`.
+  """
+  @spec open_url(context(), String.t()) :: :ok | {:error, :unsupported}
+  def open_url(context, url) when is_binary(url), do: call(context, {:ui, :open_url, url})
 
   @type segment :: %{
           text: String.t(),

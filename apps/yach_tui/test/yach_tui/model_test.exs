@@ -387,6 +387,11 @@ defmodule YachTui.ModelTest do
       assert m.segments == %{}
     end
 
+    test "an open_url event opens the browser", %{m: m} do
+      assert {_m, [{:open_browser, "https://example.com/a"}]} =
+               event(m, :ui_open_url, %{url: "https://example.com/a"})
+    end
+
     test "a failed command is reported, a successful one is silent", %{m: m} do
       before = m.transcript.entries
       {m, []} = event(m, :command_finished, %{name: "tools", result: :ok})

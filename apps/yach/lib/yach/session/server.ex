@@ -627,6 +627,18 @@ defmodule Yach.Session.Server do
     {:keep_state, data, [{:reply, from, :ok}]}
   end
 
+  defp handle_common(_state, {:call, from}, {:ui, :open_url, url}, data) do
+    case URI.parse(url) do
+      %URI{scheme: scheme, host: host}
+      when scheme in ["http", "https"] and host not in [nil, ""] ->
+        broadcast(data, :ui_open_url, %{url: url})
+        {:keep_state, data, [{:reply, from, :ok}]}
+
+      _other ->
+        {:keep_state, data, [{:reply, from, {:error, :unsupported}}]}
+    end
+  end
+
   defp handle_common(_state, {:call, from}, {:ui, :segment, source, key, segment}, data)
        when is_binary(key) do
     case sanitize_segment(segment) do

@@ -187,6 +187,25 @@ defmodule Yach.Session.UITest do
     assert_receive %Yach.Event{type: :ui_widget, data: %{source: "core", key: "w", lines: nil}}
   end
 
+  test "open_url broadcasts http(s) links and rejects other schemes", %{id: id} do
+    owner = self()
+
+    register("open", fn url, ctx ->
+      send(owner, {:open_result, Yach.UI.open_url(ctx, url)})
+      :ok
+    end)
+
+    :ok = command(id, "open", "https://example.com/a")
+    assert_receive %Yach.Event{type: :ui_open_url, data: %{url: "https://example.com/a"}}
+    assert_receive {:open_result, :ok}
+
+    :ok = command(id, "open", "file:///etc/passwd")
+    assert_receive {:open_result, {:error, :unsupported}}
+    refute_received %Yach.Event{type: :ui_open_url}
+
+    assert Yach.UI.open_url(%{}, "https://example.com") == :ok
+  end
+
   test "segments are set, replaced and removed per source and key", %{id: id} do
     register("segment", fn args, ctx ->
       text = if args == "nil", do: nil, else: args

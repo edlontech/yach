@@ -253,6 +253,8 @@ defmodule YachTui.Model do
   defp event(m, :ui_notify, %{text: text}),
     do: {transcript(m, &Transcript.notice(&1, text)), []}
 
+  defp event(m, :ui_open_url, %{url: url}), do: {m, [{:open_browser, url}]}
+
   defp event(%__MODULE__{client_id: id} = m, :ui_request, %{client_id: id} = request)
        when is_binary(id),
        do: {%{m | dialogs: m.dialogs ++ [dialog_request(request)]}, []}
