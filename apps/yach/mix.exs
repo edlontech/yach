@@ -42,6 +42,7 @@ defmodule Yach.MixProject do
       {:phoenix_pubsub, "~> 2.1"},
       {:yaml_elixir, "~> 2.12"},
       {:anubis_mcp, "~> 2.1"},
+      {:assent, "~> 0.3"},
       {:mimic, "~> 2.0", only: :test}
     ]
   end
