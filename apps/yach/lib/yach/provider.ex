@@ -22,6 +22,10 @@ defmodule Yach.Provider do
   non-reasoning. For Anthropic it also raises `max_tokens` to the model's
   output limit, since the thinking budget must fit below it and Sycophant
   defaults to 4096.
+
+  `usage:` attributes the call in the usage history: each successful call
+  that reports usage is stored through `Yach.Usage.record/3` under the
+  requested model spec. Without it nothing is recorded.
   """
   @spec request(
           String.t(),
@@ -30,10 +34,20 @@ defmodule Yach.Provider do
           (Sycophant.StreamChunk.t() -> any()),
           tools: [Yach.Tool.specification()],
           session: String.t() | nil,
-          reasoning_effort: Yach.Session.reasoning_effort() | nil
+          reasoning_effort: Yach.Session.reasoning_effort() | nil,
+          usage: Yach.Usage.attribution() | nil
         ) ::
           {:ok, Sycophant.Message.t()} | {:error, Yach.Error.Provider.RequestFailed.t()}
-  def request("chatgpt:" <> slug, system_prompt, history, stream, opts) do
+  def request(model, system_prompt, history, stream, opts) do
+    result = dispatch(model, system_prompt, history, stream, opts)
+
+    with {:ok, message} <- result,
+         do: Yach.Usage.record(model, message.metadata["usage"], opts[:usage])
+
+    result
+  end
+
+  defp dispatch("chatgpt:" <> slug, system_prompt, history, stream, opts) do
     with {:ok, token} <- Yach.Auth.ChatGPT.access_token(),
          {:error, %RequestFailed{cause: cause} = failed} <-
            generate("openai:" <> slug, system_prompt, history, stream, opts,
@@ -46,7 +60,7 @@ defmodule Yach.Provider do
     end
   end
 
-  def request(model, system_prompt, history, stream, opts),
+  defp dispatch(model, system_prompt, history, stream, opts),
     do: generate(model, system_prompt, history, stream, opts, [])
 
   defp generate(model, system_prompt, history, stream, opts, extra) do

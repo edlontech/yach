@@ -73,7 +73,14 @@ defmodule Yach.Permissions do
 
   defp auto(request, args, context, ids, broken) do
     history = GenServer.call(context.server, :history)
-    review_context = %{cwd: context.cwd, model: Reviewer.model(context.model), history: history}
+
+    review_context = %{
+      cwd: context.cwd,
+      model: Reviewer.model(context.model),
+      history: history,
+      session_id: context[:session_id]
+    }
+
     action = %{tool: request.resource.id, arguments: args}
 
     case Reviewer.review(action, review_context, min(60_000, remaining(context))) do

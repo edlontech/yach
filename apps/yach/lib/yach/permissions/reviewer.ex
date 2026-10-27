@@ -20,7 +20,9 @@ defmodule Yach.Permissions.Reviewer do
 
   @doc "Reviews one action, killing the isolated task when its time budget expires."
   @spec review(map(), map(), timeout()) :: {:ok, verdict()} | {:error, term()}
-  def review(action, %{cwd: cwd, model: model, history: history}, timeout) do
+  def review(action, %{cwd: cwd, model: model, history: history} = context, timeout) do
+    session_id = Map.get(context, :session_id)
+
     task =
       Task.Supervisor.async_nolink(Yach.Auth.Tasks, fn ->
         home = Application.get_env(:yach, :plugins_home) || System.user_home!()
@@ -38,7 +40,7 @@ defmodule Yach.Permissions.Reviewer do
             system,
             [Sycophant.Message.user(Transcript.compact(history, action))],
             read,
-            %{cwd: cwd},
+            %{cwd: cwd, session_id: session_id},
             0
           )
         else
@@ -114,7 +116,8 @@ defmodule Yach.Permissions.Reviewer do
   defp loop(model, system, messages, read, context, round) do
     case Yach.Provider.request(model, system, messages, fn _ -> :ok end,
            tools: [read.spec],
-           session: nil
+           session: nil,
+           usage: %{kind: :review, session_id: context.session_id, cwd: context.cwd}
          ) do
       {:ok, %{tool_calls: [_ | _]}} when round >= 4 ->
         {:error, :too_many_rounds}

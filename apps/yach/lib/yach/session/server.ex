@@ -444,9 +444,16 @@ defmodule Yach.Session.Server do
            Yach.Hooks.before_compact(snapshot, payload, context),
          {rows, instruction} = Compaction.request(view, reason, instructions),
          {:ok, %Sycophant.Message{content: text}} when is_binary(text) and text != "" <-
-           prepare_request(base, rows, context.model, fn _chunk -> :ok end, context, nil, [
-             instruction
-           ]) do
+           prepare_request(
+             base,
+             rows,
+             context.model,
+             fn _chunk -> :ok end,
+             context,
+             nil,
+             :compaction,
+             [instruction]
+           ) do
       {:ok, text}
     else
       {:ok, %{summary: summary}} when is_binary(summary) -> {:ok, summary}
@@ -835,14 +842,14 @@ defmodule Yach.Session.Server do
     task =
       Task.Supervisor.async_nolink(data.tasks, fn ->
         :telemetry.span([:yach, :model_request], metadata, fn ->
-          {prepare_request(base, rows, model, stream, context, effort), metadata}
+          {prepare_request(base, rows, model, stream, context, effort, :turn), metadata}
         end)
       end)
 
     %{data | request_ref: task.ref, request_pid: task.pid, stream_ref: stream_ref}
   end
 
-  defp prepare_request(base, rows, model, stream, context, effort, extra \\ []) do
+  defp prepare_request(base, rows, model, stream, context, effort, kind, extra \\ []) do
     system_prompt =
       Yach.Prompt.system(
         base,
@@ -858,7 +865,8 @@ defmodule Yach.Session.Server do
          {:ok, %{system_prompt: prompt, context: blocks}} <-
            Yach.Hooks.before_model(snapshot, payload, context) do
       history = Enum.map(rows, & &1.message) ++ extra
-      safe_request(model, join_prompt([prompt | blocks]), history, stream, specs, context, effort)
+      prompt = join_prompt([prompt | blocks])
+      safe_request(model, prompt, history, stream, specs, context, effort, kind)
     end
   end
 
@@ -871,11 +879,12 @@ defmodule Yach.Session.Server do
 
   # Re-raises any provider crash as a generic error so the original reason,
   # which may carry request contents, never reaches the crash log.
-  defp safe_request(model, system_prompt, history, stream, specs, context, effort) do
+  defp safe_request(model, system_prompt, history, stream, specs, context, effort, kind) do
     Yach.Provider.request(model, system_prompt, history, stream,
       tools: specs,
       session: context.session_id,
-      reasoning_effort: effort
+      reasoning_effort: effort,
+      usage: %{kind: kind, session_id: context.session_id, cwd: context.cwd}
     )
   catch
     _, _ -> raise request_failed()
