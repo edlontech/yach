@@ -75,7 +75,14 @@ defmodule Yach.Sessions do
   @spec list() :: [map()]
   def list do
     Enum.map(Store.list_sessions(), fn session ->
-      Map.take(session, [:id, :root_session_id, :model, :updated_at])
+      Map.take(session, [
+        :id,
+        :root_session_id,
+        :model,
+        :permission_mode,
+        :reasoning_effort,
+        :updated_at
+      ])
     end)
   end
 

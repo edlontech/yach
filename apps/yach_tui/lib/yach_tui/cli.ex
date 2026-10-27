@@ -44,6 +44,10 @@ defmodule YachTui.CLI do
   @doc """
   Starts a session from `--model`, `--cwd` and `--mode`, or resumes the
   session given by `--resume`.
+
+  A new session reuses the model, permission mode and reasoning effort of the
+  most recently used session. `--model` and `--mode`, and `YACH_MODEL` and
+  `YACH_MODE` for the two settings they cover, take precedence.
   """
   @spec open_session(keyword()) :: {:ok, String.t()} | {:error, term()}
   def open_session(opts) do
@@ -54,7 +58,8 @@ defmodule YachTui.CLI do
           Yach.Sessions.start(
             model: model,
             cwd: Path.expand(opts[:cwd] || File.cwd!()),
-            mode: mode
+            mode: mode,
+            effort: fresh_effort()
           )
 
         id ->
@@ -71,17 +76,35 @@ defmodule YachTui.CLI do
   defp model(nil, nil),
     do:
       {:ok,
-       last_used() || System.get_env("YACH_MODEL") || first_available() || @placeholder_model}
+       last_used(:model) || System.get_env("YACH_MODEL") || first_available() ||
+         @placeholder_model}
 
-  defp last_used, do: Yach.Sessions.list() |> List.first() |> then(&(&1 && &1.model))
   defp first_available, do: Yach.Models.available() |> List.first() |> then(&(&1 && &1.spec))
 
-  defp parse_mode(nil), do: {:ok, Yach.Permissions.Mode.default()}
+  # `--mode` wins, then YACH_MODE, then the mode the last session ran with.
+  defp parse_mode(nil) do
+    case Yach.Permissions.Mode.parse(System.get_env("YACH_MODE") || last_used(:permission_mode)) do
+      {:ok, mode} -> {:ok, mode}
+      :error -> {:ok, Yach.Permissions.Mode.default()}
+    end
+  end
 
   defp parse_mode(text) do
     case Yach.Permissions.Mode.parse(text) do
       {:ok, _} = ok -> ok
       :error -> {:error, "unknown mode #{text}; use ask, auto or yolo"}
+    end
+  end
+
+  defp fresh_effort do
+    text = last_used(:reasoning_effort)
+    Enum.find(Yach.Session.reasoning_efforts(), &(Atom.to_string(&1) == text))
+  end
+
+  defp last_used(field) do
+    case Yach.Sessions.list() do
+      [session | _] -> Map.get(session, field)
+      [] -> nil
     end
   end
 
