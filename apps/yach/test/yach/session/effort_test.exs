@@ -37,7 +37,12 @@ defmodule Yach.Session.EffortTest do
     on_exit(fn -> Sessions.stop(fork) end)
     assert Session.info(fork).reasoning_effort == :xhigh
 
+    :ok = Session.subscribe(fork)
     :ok = Session.command(fork, "effort", "default")
+
+    assert_receive %Yach.Event{session_id: ^fork, type: :effort_changed, data: %{effort: nil}},
+                   1_000
+
     assert Session.info(fork).reasoning_effort == nil
   end
 

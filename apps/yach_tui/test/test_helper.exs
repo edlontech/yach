@@ -1,5 +1,5 @@
 Mimic.copy(Sycophant)
 Mimic.copy(Yach.Auth.ChatGPT)
 Mimic.copy(YachTui.Browser)
-ExUnit.start()
+ExUnit.start(assert_receive_timeout: 1_000)
 Ecto.Adapters.SQL.Sandbox.mode(Yach.Repo, :manual)

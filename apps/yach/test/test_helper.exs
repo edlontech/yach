@@ -26,5 +26,5 @@ home = Application.fetch_env!(:yach, :plugins_home)
 File.mkdir_p!(Path.join(home, ".yach"))
 File.write!(Path.join(home, ".yach/plugins.exs"), "%{plugins: [], safety: false}")
 
-ExUnit.start(exclude: [:integration])
+ExUnit.start(exclude: [:integration], assert_receive_timeout: 1_000)
 Ecto.Adapters.SQL.Sandbox.mode(Yach.Repo, :manual)

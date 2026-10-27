@@ -56,7 +56,11 @@ defmodule Yach.ListenersTest do
                  Listeners.notify([ref("a", "turn_finished")], "turn_finished", %{}, %{}, tasks)
 
         assert_receive :called
-        Process.sleep(50)
+
+        for pid <- Task.Supervisor.children(tasks) do
+          ref = Process.monitor(pid)
+          assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 1_000
+        end
       end)
 
     assert log =~ "listener p/a failed on turn_finished"
