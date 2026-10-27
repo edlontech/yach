@@ -36,7 +36,7 @@ defmodule YachTui.CommandsTest do
 
   test "lists client-local commands with descriptions for /help" do
     assert [{"/new", "start a fresh session"} | _] = Commands.list()
-    assert length(Commands.list()) == 10
+    assert length(Commands.list()) == 11
     assert {"/help", "list commands"} in Commands.list()
   end
 end

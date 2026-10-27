@@ -10,12 +10,15 @@ defmodule YachTui.View do
   alias ExRatatui.Layout
   alias ExRatatui.Layout.Rect
   alias ExRatatui.Style
+  alias ExRatatui.Text.Line
+  alias ExRatatui.Text.Span
   alias ExRatatui.Widgets.Block
   alias ExRatatui.Widgets.Block.Title
   alias ExRatatui.Widgets.Clear
   alias ExRatatui.Widgets.List
   alias ExRatatui.Widgets.Paragraph
   alias ExRatatui.Widgets.Popup
+  alias ExRatatui.Widgets.Table
   alias ExRatatui.Widgets.Textarea
   alias ExRatatui.Widgets.WidgetList
   alias YachTui.Completion
@@ -23,9 +26,14 @@ defmodule YachTui.View do
   alias YachTui.Question
   alias YachTui.StatusLine
   alias YachTui.Transcript
+  alias YachTui.UsageView
 
   @dim %Style{modifiers: [:dim]}
   @selected %Style{modifiers: [:reversed]}
+  @usage_tabs [day: "Day", model: "Model", project: "Project"]
+  @usage_periods %{today: "today", week: "7d", month: "30d", all: "all"}
+  # Fixed usage columns (tokens, bar, cost, requests) plus spacing and borders.
+  @usage_fixed 6 + 10 + 22 + 5 + 4 + 2
 
   @spec render(Model.t(), ExRatatui.Frame.t()) :: [{ExRatatui.widget(), Rect.t()}]
   def render(model, frame) do
@@ -63,8 +71,83 @@ defmodule YachTui.View do
         queue_rows(model, queue) ++
         widget_rows(model, widgets) ++
         completion(model, input) ++
-        question_rows(model, questions) ++ picker(model, area) ++ dialog(model, area)
+        question_rows(model, questions) ++
+        picker(model, area) ++ usage_view(model, area) ++ dialog(model, area)
     end
+  end
+
+  defp usage_view(%Model{usage_view: nil}, _area), do: []
+
+  defp usage_view(%Model{usage_view: view}, area) do
+    block = %Block{
+      titles: [
+        %Title{content: Line.new(usage_tabs(view.tab))},
+        %Title{content: @usage_periods[view.report.period], alignment: :right},
+        %Title{
+          content: "[\u2190/\u2192] tab  [\u2191/\u2193] period  [esc] close",
+          position: :bottom,
+          style: @dim
+        }
+      ],
+      borders: [:all]
+    }
+
+    content = usage_content(view, div(area.width * 95, 100) - @usage_fixed)
+    [{%Popup{content: content, block: block, percent_width: 95, percent_height: 70}, area}]
+  end
+
+  defp usage_tabs(selected) do
+    @usage_tabs
+    |> Enum.map(fn {tab, name} ->
+      Span.new(" #{name} ", style: if(tab == selected, do: @selected, else: @dim))
+    end)
+    |> Enum.intersperse(Span.new("\u2502"))
+  end
+
+  defp usage_content(%{report: %{totals: %{requests: 0}, first_recorded: nil}}, _width),
+    do: %Paragraph{text: "No usage recorded yet"}
+
+  defp usage_content(%{report: %{totals: %{requests: 0}, first_recorded: first}}, _width),
+    do: %Paragraph{text: "No usage in this period, recording since #{local_date(first)}"}
+
+  defp usage_content(view, label_width) do
+    rows = UsageView.rows(view, max(label_width, 8))
+
+    widest =
+      rows |> Enum.map(fn {_label, total} -> total.tokens end) |> Enum.max(fn -> 1 end) |> max(1)
+
+    %Table{
+      header: ["", "tokens", "", "cost", "req"],
+      rows:
+        Enum.map(rows, fn {label, total} ->
+          [
+            label
+            | usage_cells(total, String.duplicate("\u2588", round(total.tokens * 10 / widest)))
+          ]
+        end),
+      footer: ["total" | usage_cells(view.report.totals, "")],
+      widths: [{:fill, 1}, {:length, 6}, {:length, 10}, {:length, 22}, {:length, 5}],
+      header_style: @dim
+    }
+  end
+
+  defp usage_cells(total, bar) do
+    [
+      UsageView.format_tokens(total.tokens),
+      bar,
+      UsageView.format_cost(total),
+      Integer.to_string(total.requests)
+    ]
+  end
+
+  defp local_date(utc) do
+    {date, _time} =
+      utc
+      |> DateTime.to_naive()
+      |> NaiveDateTime.to_erl()
+      |> :calendar.universal_time_to_local_time()
+
+    date |> Date.from_erl!() |> Date.to_iso8601()
   end
 
   defp completion(

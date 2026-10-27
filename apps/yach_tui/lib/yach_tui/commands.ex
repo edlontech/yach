@@ -14,6 +14,7 @@ defmodule YachTui.Commands do
     {"/fork", :fork, "fork from an earlier message"},
     {"/models", :models, "switch the model"},
     {"/skills", :skills, "pick a skill for the next prompt"},
+    {"/usage", :usage, "show token and cost history"},
     {"/thinking", :thinking, "show or hide reasoning (Ctrl-T)"},
     {"/login", :login, "sign in to a provider (or /login <ChatGPT redirect url>)"},
     {"/logout", :logout, "sign out of a provider"},
@@ -27,6 +28,7 @@ defmodule YachTui.Commands do
           | :fork
           | :models
           | :skills
+          | :usage
           | :thinking
           | {:login, String.t()}
           | :logout

@@ -29,6 +29,7 @@ defmodule YachTui.Model do
   alias YachTui.Picker
   alias YachTui.Transcript
   alias YachTui.Usage
+  alias YachTui.UsageView
 
   @derive {Inspect, except: [:dialogs]}
   defstruct session_id: nil,
@@ -47,6 +48,7 @@ defmodule YachTui.Model do
             textarea: nil,
             focus: :input,
             picker: nil,
+            usage_view: nil,
             notice: nil,
             client_id: nil,
             dialogs: [],
@@ -60,7 +62,7 @@ defmodule YachTui.Model do
   @request_keys [:request_id, :kind, :prompt, :source]
   @select_keys @request_keys ++ [:options, :multi]
 
-  @type focus :: :input | :transcript | :queue | :picker
+  @type focus :: :input | :transcript | :queue | :picker | :usage_view
   @type effect ::
           :attach
           | {:prompt, String.t()}
@@ -68,6 +70,7 @@ defmodule YachTui.Model do
           | {:dequeue, String.t()}
           | {:open_picker,
              :sessions | :models | :skills | :mcp | {:mcp_tools, String.t()} | :login | :logout}
+          | {:usage_report, Yach.Usage.period()}
           | {:mcp_server, String.t(), boolean()}
           | {:mcp_tool, String.t(), String.t(), boolean()}
           | {:skill, String.t(), boolean()}
@@ -130,6 +133,7 @@ defmodule YachTui.Model do
           textarea: reference(),
           focus: focus(),
           picker: Picker.t() | nil,
+          usage_view: UsageView.t() | nil,
           notice: String.t() | nil,
           client_id: String.t() | nil,
           dialogs: [request()],
@@ -346,6 +350,11 @@ defmodule YachTui.Model do
   defp result(m, {:prompt, _text}, {:error, %SessionNotFound{}}),
     do: {notice(m, "session gone, resuming"), [{:resume, m.session_id}]}
 
+  defp result(m, {:usage_report, _period}, report) do
+    tab = if m.usage_view, do: m.usage_view.tab, else: :day
+    {%{m | usage_view: UsageView.new(report, tab), focus: :usage_view}, []}
+  end
+
   defp result(m, {:open_picker, kind}, items) when is_list(items),
     do: {open_picker(m, kind, items), []}
 
@@ -531,6 +540,23 @@ defmodule YachTui.Model do
     do: {m, [{:dequeue, Enum.at(m.queue, m.queue_selected).prompt_id}]}
 
   defp key(%__MODULE__{focus: :queue} = m, %Key{code: "tab"}), do: {%{m | focus: :input}, []}
+
+  defp key(%__MODULE__{focus: :usage_view} = m, %Key{code: direction})
+       when direction in ["left", "right"],
+       do:
+         {%{
+            m
+            | usage_view: UsageView.switch_tab(m.usage_view, String.to_existing_atom(direction))
+          }, []}
+
+  defp key(%__MODULE__{focus: :usage_view} = m, %Key{code: direction})
+       when direction in ["up", "down"] do
+    period = UsageView.next_period(m.usage_view.report.period, String.to_existing_atom(direction))
+    {m, [{:usage_report, period}]}
+  end
+
+  defp key(%__MODULE__{focus: :usage_view} = m, %Key{code: "esc"}),
+    do: {%{m | usage_view: nil, focus: :input}, []}
 
   defp key(%__MODULE__{focus: :picker} = m, %Key{code: direction})
        when direction in ["up", "down"],
@@ -755,6 +781,7 @@ defmodule YachTui.Model do
   defp submit(m, _text, {:command, :resume}), do: {m, [{:open_picker, :sessions}]}
   defp submit(m, _text, {:command, :models}), do: {m, [{:open_picker, :models}]}
   defp submit(m, _text, {:command, :skills}), do: {m, [{:open_picker, :skills}]}
+  defp submit(m, _text, {:command, :usage}), do: {m, [{:usage_report, :week}]}
   defp submit(m, _text, {:command, :thinking}), do: {toggle_reasoning(m), []}
   defp submit(m, _text, {:command, {:login, ""}}), do: {m, [{:open_picker, :login}]}
   defp submit(m, _text, {:command, {:login, url}}), do: {m, [{:login, {:complete, url}}]}

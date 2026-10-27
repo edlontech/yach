@@ -143,6 +143,7 @@ defmodule YachTui.App do
   defp execute({:dequeue, prompt_id}, model), do: Session.dequeue(model.session_id, prompt_id)
   defp execute({:open_picker, :sessions}, _model), do: Sessions.list()
   defp execute({:open_picker, :models}, _model), do: Yach.Models.available()
+  defp execute({:usage_report, period}, _model), do: Yach.Usage.report(period)
   defp execute({:open_picker, :skills}, model), do: Yach.Skills.catalog(model.cwd)
 
   defp execute({:open_picker, :mcp}, model),
