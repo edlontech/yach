@@ -46,6 +46,9 @@ defmodule Yach.Event do
   `%{source: String.t(), key: String.t(), segment: Yach.UI.segment() | nil}`;
   `nil` removes the status-line segment.
 
+  `:vcs_changed` has `%{vcs: Yach.VCS.t()}` when a poll finds the Git or
+  Jujutsu snapshot different from the last one published.
+
   `:skill_loaded` has `%{name: String.t(), path: Path.t(), source: :model | :user}`
   and is broadcast when the model finishes reading a listed `SKILL.md`, or when
   an armed skill is applied to a starting turn.
@@ -82,6 +85,7 @@ defmodule Yach.Event do
           | :ui_request_closed
           | :ui_widget
           | :ui_segment
+          | :vcs_changed
           | :skill_loaded
           | :compaction_started
           | :compaction_finished

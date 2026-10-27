@@ -34,6 +34,8 @@ defmodule Yach.Session.Server do
       requests: %{},
       widgets: %{},
       segments: %{},
+      vcs: nil,
+      vcs_task: nil,
       todo: Yach.Todo.new(),
       todo_saved: Yach.Todo.new(),
       listeners: [],
@@ -46,6 +48,8 @@ defmodule Yach.Session.Server do
   @queue_limit 8
   @segment_colors Yach.UI.colors()
   @segment_max 40
+  @vcs_interval 3_000
+  @vcs_priority 95
 
   def start_link(opts) do
     session = Keyword.fetch!(opts, :session)
@@ -96,7 +100,7 @@ defmodule Yach.Session.Server do
       repaired_orphans: length(orphans)
     })
 
-    {:ok, :idle, data}
+    {:ok, :idle, data, [{{:timeout, :vcs}, @vcs_interval, :vcs_poll}]}
   end
 
   @impl true
@@ -108,7 +112,8 @@ defmodule Yach.Session.Server do
     )
   end
 
-  def idle(:enter, _old_state, data), do: {:keep_state, status(data, :idle)}
+  def idle(:enter, _old_state, data),
+    do: {:keep_state, status(data, :idle), [{{:timeout, :vcs}, 0, :vcs_poll}]}
 
   def idle({:call, from}, {:prompt, text}, data),
     do: data |> start_turn(text) |> next_request([{:reply, from, :ok}])
@@ -497,6 +502,28 @@ defmodule Yach.Session.Server do
     {:keep_state, data, [{:reply, from, data.widgets}]}
   end
 
+  defp handle_common(_state, {:call, from}, :vcs, data) do
+    {:keep_state, data, [{:reply, from, data.vcs}]}
+  end
+
+  defp handle_common(_state, {:timeout, :vcs}, :vcs_poll, data) do
+    data = poll_vcs(data)
+    {:keep_state, data, [{{:timeout, :vcs}, @vcs_interval, :vcs_poll}]}
+  end
+
+  defp handle_common(_state, :info, {ref, %Yach.VCS{} = vcs}, %{vcs_task: {ref, _pid}} = data) do
+    Process.demonitor(ref, [:flush])
+    {:keep_state, apply_vcs(%{data | vcs_task: nil}, vcs)}
+  end
+
+  defp handle_common(
+         _state,
+         :info,
+         {:DOWN, ref, :process, _pid, _reason},
+         %{vcs_task: {ref, _}} = data
+       ),
+       do: {:keep_state, %{data | vcs_task: nil}}
+
   defp handle_common(_state, {:call, from}, {:todo, args}, data) do
     case Todo.apply(data.todo, args) do
       {:ok, todo, text} when todo == data.todo ->
@@ -704,7 +731,9 @@ defmodule Yach.Session.Server do
   defp handle_common(_state, {:call, from}, :attach_client, data) do
     {pid, _tag} = from
     client = %{pid: pid, ref: Process.monitor(pid), id: Ecto.UUID.generate()}
-    {:keep_state, %{data | clients: data.clients ++ [client]}, [{:reply, from, {:ok, client.id}}]}
+
+    {:keep_state, %{data | clients: data.clients ++ [client]},
+     [{:reply, from, {:ok, client.id}}, {{:timeout, :vcs}, 0, :vcs_poll}]}
   end
 
   defp handle_common(_state, {:call, from}, :detach_client, data) do
@@ -1146,6 +1175,41 @@ defmodule Yach.Session.Server do
     case Todo.widget_lines(todo) do
       nil -> Map.delete(widgets, {"core", "todo"})
       lines -> Map.put(widgets, {"core", "todo"}, lines)
+    end
+  end
+
+  # Polling costs one process spawn per repository, so it only runs while a
+  # client is attached and never overlaps a previous poll.
+  defp poll_vcs(%{clients: []} = data), do: data
+  defp poll_vcs(%{vcs_task: task} = data) when task != nil, do: data
+
+  defp poll_vcs(data) do
+    cwd = data.session.cwd
+    task = Task.Supervisor.async_nolink(data.tasks, fn -> Yach.VCS.read(cwd) end)
+    %{data | vcs_task: {task.ref, task.pid}}
+  end
+
+  defp apply_vcs(data, vcs) do
+    if vcs == data.vcs do
+      %{data | vcs: vcs}
+    else
+      segment = vcs_segment(vcs)
+
+      segments =
+        if segment,
+          do: Map.put(data.segments, {"core", "vcs"}, segment),
+          else: Map.delete(data.segments, {"core", "vcs"})
+
+      broadcast(data, :ui_segment, %{source: "core", key: "vcs", segment: segment})
+      broadcast(data, :vcs_changed, %{vcs: vcs})
+      %{data | vcs: vcs, segments: segments}
+    end
+  end
+
+  defp vcs_segment(vcs) do
+    case Yach.VCS.badge(vcs) do
+      {text, color} -> %{text: text, color: color, align: :left, priority: @vcs_priority}
+      nil -> nil
     end
   end
 

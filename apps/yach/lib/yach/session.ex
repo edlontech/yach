@@ -142,6 +142,14 @@ defmodule Yach.Session do
           %{{String.t(), String.t()} => [String.t()]} | {:error, SessionNotFound.t()}
   def widgets(id), do: call(id, :widgets)
 
+  @doc """
+  The last Git or Jujutsu snapshot read for the session's working copy, or
+  `nil` before the first poll finishes. Refreshed while a client is attached
+  and when a turn ends; also broadcast as a `:vcs_changed` event.
+  """
+  @spec vcs(String.t()) :: Yach.VCS.t() | nil | {:error, SessionNotFound.t()}
+  def vcs(id), do: call(id, :vcs)
+
   defp call(id, request) do
     case Registry.whereis({:server, id}) do
       nil -> {:error, %SessionNotFound{session_id: id}}

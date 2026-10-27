@@ -1,6 +1,7 @@
 Mimic.copy(Sycophant)
 Mimic.copy(Yach.Tools.Read)
 Mimic.copy(Yach.Plugins)
+Mimic.copy(Yach.VCS)
 Mimic.copy(Yach.MCP.Catalog)
 Mimic.copy(Yach.UI)
 Mimic.copy(Yach.Provider)
