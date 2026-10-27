@@ -14,6 +14,8 @@ defmodule YachTui.Transcript do
   User, assistant, reasoning and tool entries each get their own background
   and one padding row above and below; a user entry opens with a rule that
   separates turns. Assistant text and expanded reasoning render as markdown.
+  A collapsed tool entry keeps its header plus the tail of its result, while
+  an expanded one adds the call arguments and up to 200 result lines.
   With `reasoning?`
   off, reasoning entries measure to height 0 and selection skips them.
   """
@@ -47,6 +49,7 @@ defmodule YachTui.Transcript do
         }
 
   @result_lines 200
+  @collapsed_result_lines 5
   @dim %Style{modifiers: [:dim]}
 
   # Truecolor backgrounds tuned for dark terminal themes.
@@ -434,12 +437,14 @@ defmodule YachTui.Transcript do
   defp widget_for(%Entry{kind: :compaction, text: text}, _width),
     do: %Paragraph{text: "▾ context compacted\n" <> text, style: @dim, wrap: true}
 
-  defp widget_for(%Entry{kind: :tool, expanded?: false} = e, width),
-    do: %Paragraph{
-      text: truncate("▸ " <> tool_header(e), width - 2),
+  defp widget_for(%Entry{kind: :tool, expanded?: false} = e, width) do
+    %Paragraph{
+      text: truncate("▸ " <> tool_header(e), width - 2) <> result_preview(e.result, width),
       style: tool_style(e),
-      block: @padded
+      block: @padded,
+      wrap: true
     }
+  end
 
   defp widget_for(%Entry{kind: :tool} = e, _width) do
     args = Enum.map(e.tool_call.arguments, fn {k, v} -> "#{k}: #{format_arg(v)}" end)
@@ -489,6 +494,21 @@ defmodule YachTui.Transcript do
 
   defp format_arg(value) when is_binary(value), do: value
   defp format_arg(value), do: inspect(value)
+
+  defp result_preview(result, width) when is_binary(result) do
+    case result |> String.trim_trailing() |> String.split("\n") do
+      [""] ->
+        ""
+
+      lines ->
+        hidden = length(lines) - @collapsed_result_lines
+        kept = lines |> Enum.take(-@collapsed_result_lines) |> Enum.map(&truncate(&1, width - 2))
+        hint = if hidden > 0, do: ["… #{hidden} earlier lines"], else: []
+        "\n" <> Enum.join(hint ++ kept, "\n")
+    end
+  end
+
+  defp result_preview(_result, _width), do: ""
 
   defp result_lines(nil), do: []
 

@@ -346,7 +346,11 @@ defmodule YachTui.TranscriptTest do
       |> Transcript.tool_started(@read)
       |> Transcript.tool_finished(@read, {:ok, output})
 
-    assert [%{height: 3}] = t.entries
+    assert [%{height: 9}] = t.entries
+    [{collapsed, _height}] = Transcript.items(t)
+    assert collapsed.text =~ "\u2026 495 earlier lines"
+    assert collapsed.text =~ "line 500"
+    refute collapsed.text =~ "\nline 495"
 
     t = t |> Transcript.select(:up) |> Transcript.toggle_selected()
     [{widget, height}] = Transcript.items(t)
