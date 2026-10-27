@@ -28,7 +28,7 @@ defmodule Yach.Toolchain do
 
     links =
       [
-        {Path.join(release_root(), "bin"), Path.join(root, "bin")},
+        {Path.join(to_string(:code.root_dir()), "bin"), Path.join(root, "bin")},
         {erts, Path.join(root, Path.basename(erts))}
       ] ++
         for app <- @apps, dir = app_dir(app) do
@@ -73,8 +73,6 @@ defmodule Yach.Toolchain do
         dir |> to_string() |> Path.expand()
     end
   end
-
-  defp release_root, do: System.get_env("RELEASE_ROOT") || to_string(:code.root_dir())
 
   @doc "The `erts-VSN/bin` directory of the running VM."
   @spec erts_bin() :: Path.t()

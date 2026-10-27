@@ -2,11 +2,20 @@ defmodule Yach.Application do
   @moduledoc """
   Starts the persistent headless runtime after applying migrations and loading
   API keys stored in the OS keychain (`Yach.Auth.ApiKey.load/0`).
+
+  Before anything else it removes the variables exported by the `erl` launcher
+  and the release script (`ROOTDIR`, `BINDIR`, `EMU`, `PROGNAME`, `RELEASE_*`)
+  from the OS environment. In releases it also removes the release's `bin` and
+  `erts-VSN/bin` entries from `PATH`, leaving the user's paths in their order.
+  Every process Yach spawns inherits that environment,
+  and those values point at Yach's install, which breaks `erl`, `mix` and
+  releases in the user's projects (and would expose `RELEASE_COOKIE`).
   """
   use Application
 
   @impl true
   def start(_type, _args) do
+    drop_launcher_env()
     config = Application.fetch_env!(:yach, Yach.Repo)
     File.mkdir_p!(Path.dirname(Keyword.fetch!(config, :database)))
 
@@ -37,6 +46,24 @@ defmodule Yach.Application do
       strategy: :one_for_one,
       name: Yach.Supervisor
     )
+  end
+
+  defp drop_launcher_env do
+    if root = System.get_env("RELEASE_ROOT") do
+      bins = [
+        Path.join(root, "bin"),
+        Path.join(root, "erts-#{:erlang.system_info(:version)}/bin")
+      ]
+
+      if path = System.get_env("PATH") do
+        path = path |> String.split(":") |> Enum.reject(&(&1 in bins)) |> Enum.join(":")
+        System.put_env("PATH", path)
+      end
+    end
+
+    for {name, _} <- System.get_env(),
+        name in ~w(ROOTDIR BINDIR EMU PROGNAME) or String.starts_with?(name, "RELEASE_"),
+        do: System.delete_env(name)
   end
 
   if Mix.env() == :dev do
