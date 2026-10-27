@@ -1,10 +1,10 @@
 defmodule Yach.Commands.Mode do
-  @moduledoc "`/mode [ask|auto|yolo]`: sets the permission mode, or cycles it with no argument."
+  @moduledoc "`/permissions-mode [ask|auto|yolo]`: sets the permission mode, or cycles it with no argument."
   @behaviour Yach.Command
   alias Yach.Permissions.Mode
 
   @impl true
-  def name, do: "mode"
+  def name, do: "permissions-mode"
 
   @impl true
   def description, do: "set the permission mode: ask, auto or yolo"

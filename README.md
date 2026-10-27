@@ -35,7 +35,7 @@ A new session reuses the model of the most recently used session; the first run 
 - **Prompt:** type and press Enter. Shift-Enter or Alt-Enter inserts a newline; pasting multi-line text works. Try `add a @doc to Yach.Session.status/1` and watch the `read` and `edit` calls appear, then check `git diff`.
 - **Follow-ups:** prompts sent while a turn runs are queued above the input and start in order when it finishes.
 - **Focus:** Tab moves from the input to the transcript (Up/Down/PageUp/PageDown select, Enter expands a tool call or reasoning block), then to the queue when it is not empty (Delete or Backspace removes the selected prompt), then back to the input. Esc returns to the input.
-- **Permission mode:** Shift-Tab or `/mode` cycles ask (dim), auto (yellow) and yolo (red) in the status line; `/mode auto` sets one directly. Start with `--mode`, or set `YACH_MODE` for fresh sessions. `/new` and `/fork` inherit the mode.
+- **Permission mode:** Shift-Tab or `/permissions-mode` cycles ask (dim), auto (yellow) and yolo (red) in the status line; `/permissions-mode auto` sets one directly. Start with `--mode`, or set `YACH_MODE` for fresh sessions. `/new` and `/fork` inherit the mode.
 - **Cancel:** Esc in the input cancels the running turn; queued prompts are kept.
 - **Questions:** the model's `ask_user_question` calls open one panel per question right below the input box, shrinking the transcript instead of covering it. Up/Down move, Space toggles an option in a multi-select, Enter answers, the last row lets you type your own answer and Esc cancels the tool call.
 - **Reasoning:** model thinking stays in the transcript (also when resuming) as a collapsed block. Ctrl-T or `/thinking` hides or shows all of it; the status line says `thinking hidden` while it is off.
@@ -62,7 +62,7 @@ Every effective tool call passes through Cedar permission rules after plugin hoo
 - **auto**: calls that would ask go to a read-only reviewer. A denial returns its rationale and an instruction not to work around it. Three consecutive denials, or ten in the last fifty reviews, stop the turn with `review_breaker`; a new prompt resets the counters. Reviewer failure falls back to the dialog within the same 120-second hook budget.
 - **yolo**: bypasses all permission checks, including explicit forbids and protected-file prompts. Use only when you intend unrestricted tool execution.
 
-Set a mode with `mix yach --mode auto`, `YACH_MODE=auto`, `/mode auto`, or cycle with `/mode` or Shift-Tab. Modes persist on resume; `--resume ID --mode ask` overrides the saved mode. `/new` and `/fork` inherit it.
+Set a mode with `mix yach --mode auto`, `YACH_MODE=auto`, `/permissions-mode auto`, or cycle with `/permissions-mode` or Shift-Tab. Modes persist on resume; `--resume ID --mode ask` overrides the saved mode. `/new` and `/fork` inherit it.
 
 ### Rules and trust
 

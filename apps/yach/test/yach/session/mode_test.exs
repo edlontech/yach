@@ -75,11 +75,11 @@ defmodule Yach.Session.ModeTest do
     :ok = Sessions.stop(id)
     {:ok, ^id} = Sessions.resume(id)
     assert Session.info(id).permission_mode == :auto
-    :ok = Session.command(id, "mode", "")
+    :ok = Session.command(id, "permissions-mode", "")
     assert_receive %Yach.Event{type: :mode_changed, data: %{mode: :yolo}}, 1_000
-    :ok = Session.command(id, "mode", "ask")
+    :ok = Session.command(id, "permissions-mode", "ask")
     assert_receive %Yach.Event{type: :mode_changed, data: %{mode: :ask}}, 1_000
-    :ok = Session.command(id, "mode", "nope")
+    :ok = Session.command(id, "permissions-mode", "nope")
     assert_receive %Yach.Event{type: :command_finished, data: %{result: {:error, _}}}, 1_000
   end
 end
