@@ -39,7 +39,7 @@ import_config "db.exs"
 import_config "observability.exs"
 
 if config_env() == :test do
-  config :yach, plugins_home: Path.join(System.tmp_dir!(), "yach_test_home")
-  config :yach, auth_dir: Path.join(System.tmp_dir!(), "yach_test_auth")
+  config :yach, plugins_home: Path.join(System.tmp_dir!(), "yach_test_home_#{System.pid()}")
+  config :yach, auth_dir: Path.join(System.tmp_dir!(), "yach_test_auth_#{System.pid()}")
   config :yach, load_api_keys: false
 end
