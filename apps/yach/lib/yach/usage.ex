@@ -6,8 +6,12 @@ defmodule Yach.Usage do
   attributed to the call's kind, session and working directory. Model specs
   starting with `chatgpt:` are covered by the ChatGPT plan, so their cost is
   kept apart from real spend.
+
+  `report/1` aggregates the history for a period. Days are local calendar
+  days, computed by SQLite from the stored UTC timestamps.
   """
 
+  import Ecto.Query
   require Logger
 
   alias Yach.Repo
@@ -16,6 +20,28 @@ defmodule Yach.Usage do
 
   @type kind :: :turn | :compaction | :review
   @type attribution :: %{kind: kind(), session_id: String.t() | nil, cwd: Path.t()}
+  @type period :: :today | :week | :month | :all
+
+  @typedoc """
+  Aggregated usage. `cost` is real spend and `plan_cost` the cost of plan
+  calls; `unpriced` counts non-plan calls that reported no cost.
+  """
+  @type total :: %{
+          tokens: non_neg_integer(),
+          cost: float(),
+          plan_cost: float(),
+          unpriced: non_neg_integer(),
+          requests: non_neg_integer()
+        }
+
+  @type report :: %{
+          period: period(),
+          first_recorded: DateTime.t() | nil,
+          totals: total(),
+          by_day: [{Date.t(), total()}],
+          by_model: [{String.t(), total()}],
+          by_project: [{Path.t(), total()}]
+        }
 
   @doc """
   Stores one call's usage map (`Yach.Provider` metadata, string keys) under
@@ -56,6 +82,79 @@ defmodule Yach.Usage do
     kind, _reason ->
       Logger.warning("usage not recorded: #{kind}")
       :ok
+  end
+
+  @doc """
+  Aggregates usage over `period`: today, the last 7 or 30 local days
+  including today, or all time. Days are listed newest first; models and
+  projects by cost, then tokens. `first_recorded` ignores the period.
+  """
+  @spec report(period()) :: report()
+  def report(period) do
+    scoped = scoped(period)
+
+    %{
+      period: period,
+      first_recorded: Repo.one(from u in UsageRecord, select: min(u.inserted_at)),
+      totals: scoped |> aggregate() |> Repo.one() |> total(),
+      by_day:
+        scoped
+        |> group_by([u], fragment("date(?, 'localtime')", u.inserted_at))
+        |> grouped(dynamic([u], fragment("date(?, 'localtime')", u.inserted_at)))
+        |> Enum.map(fn {day, total} -> {Date.from_iso8601!(day), total} end)
+        |> Enum.sort_by(&elem(&1, 0), {:desc, Date}),
+      by_model: scoped |> group_by([u], u.model) |> grouped(dynamic([u], u.model)) |> by_cost(),
+      by_project: scoped |> group_by([u], u.cwd) |> grouped(dynamic([u], u.cwd)) |> by_cost()
+    }
+  end
+
+  defp scoped(:all), do: UsageRecord
+
+  defp scoped(period) do
+    where(
+      UsageRecord,
+      [u],
+      fragment(
+        "date(?, 'localtime') >= date('now', 'localtime', ?)",
+        u.inserted_at,
+        ^offset(period)
+      )
+    )
+  end
+
+  defp offset(:today), do: "-0 days"
+  defp offset(:week), do: "-6 days"
+  defp offset(:month), do: "-29 days"
+
+  defp aggregate(query) do
+    select(query, [u], %{
+      tokens: sum(u.input_tokens + u.output_tokens),
+      cost: fragment("sum(CASE WHEN ? THEN 0 ELSE ? END)", u.plan, u.cost),
+      plan_cost: fragment("sum(CASE WHEN ? THEN ? ELSE 0 END)", u.plan, u.cost),
+      unpriced: fragment("sum(CASE WHEN NOT ? AND ? IS NULL THEN 1 ELSE 0 END)", u.plan, u.cost),
+      requests: count(u.id)
+    })
+  end
+
+  defp grouped(query, key) do
+    query
+    |> aggregate()
+    |> select_merge(^%{key: key})
+    |> Repo.all()
+    |> Enum.map(&{&1.key, total(&1)})
+  end
+
+  defp by_cost(rows), do: Enum.sort_by(rows, fn {_key, t} -> {t.cost, t.tokens} end, :desc)
+
+  # SQLite returns NULL sums over no rows and integer sums when no float is involved.
+  defp total(row) do
+    %{
+      tokens: row.tokens || 0,
+      cost: (row.cost || 0) / 1,
+      plan_cost: (row.plan_cost || 0) / 1,
+      unpriced: row.unpriced || 0,
+      requests: row.requests
+    }
   end
 
   defp cost(value) when is_number(value), do: value / 1
