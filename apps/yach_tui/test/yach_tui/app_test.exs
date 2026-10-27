@@ -144,6 +144,24 @@ defmodule YachTui.AppTest do
     assert_screen(pid, "bash:")
   end
 
+  test "streamed deltas are measured while runtime messages stay queued" do
+    id = start_session()
+    {:ok, model} = YachTui.App.mount(session_id: id, test_mode: {100, 30})
+
+    # The local runtime always keeps its next :poll queued behind the message it handles.
+    send(self(), :poll)
+
+    model =
+      [status_changed: %{status: :generating}, reasoning_delta: %{text: "one\ntwo\nthree"}]
+      |> Enum.reduce(model, fn {type, data}, model ->
+        event = %Yach.Event{session_id: id, type: type, data: data}
+        {:noreply, model} = YachTui.App.handle_info(event, model)
+        model
+      end)
+
+    refute List.last(model.transcript.entries).dirty?
+  end
+
   defp start_app(opts \\ []) do
     id = start_session(opts)
     :ok = Session.subscribe(id)

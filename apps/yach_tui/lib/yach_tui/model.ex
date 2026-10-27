@@ -153,8 +153,8 @@ defmodule YachTui.Model do
   end
 
   @doc """
-  Applies a session event. `quiet?` tells whether the caller's mailbox is
-  empty; deferred transcript measurement runs only then. Events from any
+  Applies a session event. `quiet?` tells whether this event ends a burst;
+  deferred transcript measurement runs only then. Events from any
   session other than the attached one (left in the mailbox after a switch)
   are ignored.
   """

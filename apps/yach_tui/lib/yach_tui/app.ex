@@ -25,6 +25,8 @@ defmodule YachTui.App do
   alias YachTui.Model
   alias YachTui.View
 
+  @event_batch 100
+
   @impl true
   def mount(opts) do
     {width, height} = Keyword.get(opts, :test_mode) || terminal_size()
@@ -60,11 +62,8 @@ defmodule YachTui.App do
   def handle_event(_event, model), do: {:noreply, model}
 
   @impl true
-  def handle_info(%Yach.Event{} = event, model) do
-    quiet? = Process.info(self(), :message_queue_len) == {:message_queue_len, 0}
-    {model, effects} = Model.apply_event(model, event, quiet?)
-    {:noreply, run(model, effects)}
-  end
+  def handle_info(%Yach.Event{} = event, model),
+    do: {:noreply, apply_events(model, event, @event_batch)}
 
   def handle_info(:tick, model), do: {:noreply, Model.tick(model)}
 
@@ -74,6 +73,23 @@ defmodule YachTui.App do
   end
 
   def handle_info(_message, model), do: {:noreply, model}
+
+  # Applies `event` and up to `budget - 1` session events queued behind it,
+  # measuring the transcript once at the end of the burst. Mailbox length can't
+  # mark the end: the local runtime always keeps its next `:poll` queued.
+  defp apply_events(model, event, budget) do
+    receive do
+      %Yach.Event{} = next when budget > 1 ->
+        model |> apply_event(event, false) |> apply_events(next, budget - 1)
+    after
+      0 -> apply_event(model, event, true)
+    end
+  end
+
+  defp apply_event(model, event, measure?) do
+    {model, effects} = Model.apply_event(model, event, measure?)
+    run(model, effects)
+  end
 
   defp run(model, []), do: model
 
