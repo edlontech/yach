@@ -16,6 +16,11 @@ defmodule Yach.ModelsTest do
     refute Enum.any?(Models.available(), &String.starts_with?(&1.spec, "anthropic:"))
   end
 
+  test "any_configured? is true when a provider key is set" do
+    System.put_env(@key, "x")
+    assert Models.any_configured?()
+  end
+
   test "lists tool-capable chat models only for providers with credentials" do
     System.delete_env(@key)
     refute Enum.any?(Models.available(), &String.starts_with?(&1.spec, "anthropic:"))

@@ -17,14 +17,23 @@ defmodule Yach.Models do
     api_models =
       for provider <- LLMDB.providers(),
           configured?(provider.id),
-          {_provider, id} <-
-            LLMDB.candidates(require: [chat: true, tools: true], scope: provider.id),
+          {_provider, id} <- candidates(provider.id),
           {:ok, model} <- [LLMDB.model(provider.id, id)],
           "#{provider.id}:#{id}" != "openai:codex-auto-review" do
         %{spec: "#{provider.id}:#{id}", name: model.name || id}
       end
 
     api_models ++ chat_gpt_models()
+  end
+
+  @doc """
+  Whether any provider has credentials. Unlike `available/0` it never lists
+  ChatGPT account models, so it makes no network call.
+  """
+  @spec any_configured?() :: boolean()
+  def any_configured? do
+    chat_gpt_plan?() or
+      Enum.any?(LLMDB.providers(), &(configured?(&1.id) and candidates(&1.id) != []))
   end
 
   @doc "Maps ChatGPT plan specs to their OpenAI LLMDB catalog specs."
@@ -42,19 +51,16 @@ defmodule Yach.Models do
   end
 
   defp chat_gpt_models do
-    case ChatGPT.status() do
-      {:signed_in, %{plan_usage?: true}} ->
-        eligible_chat_gpt_models()
-
-      _ ->
-        []
-    end
+    if chat_gpt_plan?(), do: eligible_chat_gpt_models(), else: []
   end
 
+  defp chat_gpt_plan?, do: match?({:signed_in, %{plan_usage?: true}}, ChatGPT.status())
+
+  defp candidates(provider),
+    do: LLMDB.candidates(require: [chat: true, tools: true], scope: provider)
+
   defp eligible_chat_gpt_models do
-    eligible =
-      LLMDB.candidates(require: [chat: true, tools: true], scope: :openai)
-      |> MapSet.new(fn {_provider, slug} -> slug end)
+    eligible = MapSet.new(candidates(:openai), fn {_provider, slug} -> slug end)
 
     Enum.flat_map(ChatGPT.models(), fn %{slug: slug, display_name: name} ->
       if MapSet.member?(eligible, slug) do

@@ -30,7 +30,7 @@ defmodule YachTui.CLI do
 
     YachTui.Logging.redirect_to_file!()
 
-    {:ok, pid} = YachTui.App.start_link(session_id: id, login: Yach.Models.available() == [])
+    {:ok, pid} = YachTui.App.start_link(session_id: id, login: not Yach.Models.any_configured?())
     ref = Process.monitor(pid)
 
     receive do

@@ -12,6 +12,13 @@ defmodule Yach.ModelsChatGPTTest do
     end
   end
 
+  test "any_configured? counts a plan-usage ChatGPT sign-in without listing models" do
+    Mimic.expect(Yach.Auth.ChatGPT, :status, fn -> {:signed_in, %{plan_usage?: true}} end)
+    Mimic.reject(Yach.Auth.ChatGPT, :models, 0)
+
+    assert Models.any_configured?()
+  end
+
   test "an eligible account with no models adds no entries" do
     Mimic.expect(Yach.Auth.ChatGPT, :status, fn -> {:signed_in, %{plan_usage?: true}} end)
     Mimic.expect(Yach.Auth.ChatGPT, :models, fn -> [] end)
