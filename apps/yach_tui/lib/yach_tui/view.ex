@@ -25,6 +25,7 @@ defmodule YachTui.View do
   alias YachTui.Model
   alias YachTui.Question
   alias YachTui.StatusLine
+  alias YachTui.TodoView
   alias YachTui.Transcript
   alias YachTui.UsageView
 
@@ -200,8 +201,17 @@ defmodule YachTui.View do
     end)
   end
 
-  defp widget_rows(model, area),
-    do: [{%Paragraph{text: model |> Model.widget_lines() |> Enum.join("\n")}, area}]
+  defp widget_rows(model, area) do
+    lines =
+      for {{source, key}, lines} <- Model.widgets(model),
+          line <- lines,
+          do: widget_line(source, key, line)
+
+    [{%Paragraph{text: lines}, area}]
+  end
+
+  defp widget_line("core", "todo", text), do: TodoView.line(text)
+  defp widget_line(_source, _key, text), do: Line.new([Span.new(text)])
 
   defp question_rows(%Model{dialogs: [%{kind: :select} = request | _]}, area) do
     case Question.widget(request, area.width, area.height) do

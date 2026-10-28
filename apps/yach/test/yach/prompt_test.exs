@@ -46,6 +46,17 @@ defmodule Yach.PromptTest do
                "<instructions path=\"/home/me/.yach/AGENTS.md\">\nbe nice\n</instructions>\n\n# Skills"
     end
 
+    test "adds codemode guidance only when the codemode tool is advertised" do
+      refute Prompt.system("base", "/work", [], [], ["bash", "read"]) =~ "# Codemode"
+
+      text = Prompt.system("base", "/work", [@skill], [{"/a/AGENTS.md", "x"}], ["codemode"])
+
+      assert String.starts_with?(text, "base\n\n# Codemode\n\n")
+      assert text =~ "Tools.many/1"
+      assert text =~ "Tools.many()\n|> Enum.map"
+      assert text =~ "```\n\n# Instructions"
+    end
+
     test "escapes markup in names and descriptions" do
       text = Prompt.system(nil, "/work", [%{@skill | description: "a <b> & c"}])
       assert text =~ "<description>a &lt;b&gt; &amp; c</description>"

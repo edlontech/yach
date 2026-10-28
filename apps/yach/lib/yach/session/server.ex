@@ -41,6 +41,9 @@ defmodule Yach.Session.Server do
       listeners: [],
       prepared: %{},
       permissions: %{},
+      nested: %{},
+      nested_audit: %{},
+      nested_seq: 0,
       queue: :queue.new()
     ]
   end
@@ -328,20 +331,49 @@ defmodule Yach.Session.Server do
 
   def running_tools({:call, from}, {:prompt, text}, data), do: enqueue(from, text, data)
 
+  # A codemode script asks for a nested tool call. It runs like a direct call,
+  # under the id `parent/seq`, and its result goes back to the script instead
+  # of the history.
+  def running_tools({:call, from}, {:nested_tool, parent_id, name, arguments}, data) do
+    cond do
+      name == "codemode" ->
+        {:keep_state, data, [{:reply, from, {:error, "a script cannot run codemode"}}]}
+
+      not Enum.any?(data.pending, fn {_, {call, _}} -> call.id == parent_id end) ->
+        {:keep_state, data, [{:reply, from, {:error, "no running script #{parent_id}"}}]}
+
+      true ->
+        seq = data.nested_seq + 1
+        id = "#{parent_id}/#{seq}"
+        call = %Sycophant.ToolCall{id: id, name: name, arguments: arguments}
+        nested = Map.put(data.nested, id, %{from: from, parent: parent_id})
+        data = %{data | nested_seq: seq, nested: nested}
+        {data, actions} = start_tools(data, [call])
+        {:keep_state, data, actions}
+    end
+  end
+
   def running_tools({:call, from}, :cancel, data) do
     {data, actions} =
       Enum.reduce(data.pending, {data, []}, fn {ref, {call, pid}}, {acc, actions} ->
         Task.Supervisor.terminate_child(acc.tasks, pid)
         Process.demonitor(ref, [:flush])
-        acc = persist(acc, interrupted_result(call), false)
+        error = %Yach.Error.Tool.Interrupted{name: call.name}
 
-        tool_finished(acc, call, {:error, %Yach.Error.Tool.Interrupted{name: call.name}})
+        acc =
+          if Map.has_key?(acc.nested, call.id) do
+            reply_nested(acc, call, {:error, error}, nil)
+          else
+            acc = persist(acc, interrupted_result(call), false)
+            broadcast(acc, :message, %{message: List.last(acc.history)})
+            acc
+          end
 
-        broadcast(acc, :message, %{message: List.last(acc.history)})
+        tool_finished(acc, call, {:error, error})
         {acc, [{{:timeout, call.id}, :cancel} | actions]}
       end)
 
-    {:next_state, :idle, %{data | pending: %{}},
+    {:next_state, :idle, %{data | pending: %{}, nested: %{}, nested_audit: %{}},
      [{:reply, from, :ok}, {:next_event, :internal, {:turn_finished, :cancelled}} | actions]}
   end
 
@@ -850,17 +882,17 @@ defmodule Yach.Session.Server do
   end
 
   defp prepare_request(base, rows, model, stream, context, effort, kind, extra \\ []) do
-    system_prompt =
-      Yach.Prompt.system(
-        base,
-        context.cwd,
-        # `enabled/2` drops blacklisted skills, so the listing never offers one.
-        Yach.Skills.enabled(context.cwd),
-        Yach.Instructions.list(context.cwd)
-      )
-
     with {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
          specs = Enum.map(snapshot.tools, & &1.spec),
+         system_prompt =
+           Yach.Prompt.system(
+             base,
+             context.cwd,
+             # `enabled/2` drops blacklisted skills, so the listing never offers one.
+             Yach.Skills.enabled(context.cwd),
+             Yach.Instructions.list(context.cwd),
+             Enum.map(specs, & &1.name)
+           ),
          payload = Yach.Plugin.Payload.model_payload(system_prompt, rows, model, specs),
          {:ok, %{system_prompt: prompt, context: blocks}} <-
            Yach.Hooks.before_model(snapshot, payload, context) do
@@ -944,7 +976,7 @@ defmodule Yach.Session.Server do
       end)
 
     actions = for call <- calls, do: {{:timeout, call.id}, timeout, {:tool_timeout, timeout}}
-    {%{data | pending: pending}, actions}
+    {%{data | pending: Map.merge(data.pending, pending)}, actions}
   end
 
   defp fail_tools(data, calls, error) do
@@ -953,7 +985,7 @@ defmodule Yach.Session.Server do
     refs = Enum.map(calls, &{make_ref(), &1})
     pending = Map.new(refs, fn {ref, call} -> {ref, {call, nil}} end)
     actions = for {ref, _call} <- refs, do: {:next_event, :info, {ref, {{:error, error}, audit}}}
-    {%{data | pending: pending}, actions}
+    {%{data | pending: Map.merge(data.pending, pending)}, actions}
   end
 
   defp run_tool(call, context, snapshot) do
@@ -1020,26 +1052,83 @@ defmodule Yach.Session.Server do
       if permission, do: Map.put(audit_metadata, "permission", permission), else: audit_metadata
 
     result = normalize(call, result)
-
-    data =
-      persist(
-        %{data | prepared: prepared_rest, permissions: permissions},
-        tool_result_message(call, result, audit_metadata),
-        false
-      )
-
-    tool_finished(data, call, result)
-    broadcast(data, :message, %{message: List.last(data.history)})
-    effective = audit_metadata["effective_arguments"] || call.arguments
-    maybe_skill_loaded(data, %{call | arguments: effective}, result)
-    data = %{data | pending: pending}
+    data = %{data | prepared: prepared_rest, permissions: permissions, pending: pending}
     actions = [{{:timeout, call.id}, :cancel}]
 
-    if pending == %{} do
-      next_request(data, actions)
-    else
+    if Map.has_key?(data.nested, call.id) do
+      data = reply_nested(data, call, result, audit.policy)
+      tool_finished(data, call, result)
       {:keep_state, data, actions}
+    else
+      {data, actions} = interrupt_children(data, call.id, actions)
+      {nested_calls, nested_audit} = Map.pop(data.nested_audit, call.id, [])
+
+      audit_metadata =
+        if nested_calls == [],
+          do: audit_metadata,
+          else: Map.put(audit_metadata, "nested_calls", nested_calls)
+
+      data =
+        persist(
+          %{data | nested_audit: nested_audit},
+          tool_result_message(call, result, audit_metadata),
+          false
+        )
+
+      tool_finished(data, call, result)
+      broadcast(data, :message, %{message: List.last(data.history)})
+      effective = audit_metadata["effective_arguments"] || call.arguments
+      maybe_skill_loaded(data, %{call | arguments: effective}, result)
+
+      if data.pending == %{} do
+        next_request(data, actions)
+      else
+        {:keep_state, data, actions}
+      end
     end
+  end
+
+  # Answers the script waiting on a nested call and records the call for the
+  # parent's audit metadata, since no message of its own is persisted.
+  defp reply_nested(data, call, result, policy) do
+    {%{from: from, parent: parent}, nested} = Map.pop(data.nested, call.id)
+
+    {reply, status} =
+      case result do
+        {:ok, text} ->
+          {{:ok, text}, "ok"}
+
+        {:error, %Yach.Error.Tool.Interrupted{} = e} ->
+          {{:error, Exception.message(e)}, "interrupted"}
+
+        {:error, e} ->
+          {{:error, Exception.message(e)}, "error"}
+      end
+
+    GenServer.reply(from, reply)
+    entry = %{"id" => call.id, "tool" => call.name, "status" => status, "policy" => policy}
+    audit = Map.update(data.nested_audit, parent, [entry], &(&1 ++ [entry]))
+    %{data | nested: nested, nested_audit: audit}
+  end
+
+  # A script that ended (timed out, crashed, was denied) cannot receive the
+  # results of nested calls still running, so they are interrupted.
+  defp interrupt_children(data, parent_id, actions) do
+    prefix = parent_id <> "/"
+
+    data.pending
+    |> Enum.filter(fn {_, {call, _}} -> String.starts_with?(call.id, prefix) end)
+    |> Enum.reduce({data, actions}, fn {ref, {call, pid}}, {acc, actions} ->
+      Task.Supervisor.terminate_child(acc.tasks, pid)
+      Process.demonitor(ref, [:flush])
+      error = %Yach.Error.Tool.Interrupted{name: call.name}
+
+      acc =
+        reply_nested(%{acc | pending: Map.delete(acc.pending, ref)}, call, {:error, error}, nil)
+
+      tool_finished(acc, call, {:error, error})
+      {acc, [{{:timeout, call.id}, :cancel} | actions]}
+    end)
   end
 
   defp maybe_skill_loaded(data, %{name: "read", arguments: %{"path" => path}}, {:ok, _})

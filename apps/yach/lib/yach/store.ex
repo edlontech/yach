@@ -184,6 +184,21 @@ defmodule Yach.Store do
     :ok
   end
 
+  @doc "A global setting, or `nil` when never set."
+  @spec setting(String.t()) :: String.t() | nil
+  def setting(key), do: Repo.one(from(s in "settings", where: s.key == ^key, select: s.value))
+
+  @doc "Stores a global setting."
+  @spec put_setting(String.t(), String.t()) :: :ok
+  def put_setting(key, value) do
+    Repo.insert_all("settings", [%{key: key, value: value}],
+      on_conflict: {:replace, [:value]},
+      conflict_target: :key
+    )
+
+    :ok
+  end
+
   @doc "Blacklisted skill names."
   @spec list_disabled_skills() :: [String.t()]
   def list_disabled_skills, do: Repo.all(from(s in "disabled_skills", select: s.name))

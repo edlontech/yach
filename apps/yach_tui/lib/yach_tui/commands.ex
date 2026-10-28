@@ -37,7 +37,8 @@ defmodule YachTui.Commands do
 
   @doc """
   Input starting with `/` is a command named by its first word; anything else
-  is text. For runtime commands `name` is the word without its slash and `args`
+  is text. A first word with another `/` in it, such as a pasted absolute
+  path, is text too, since command names never contain a slash. For runtime commands `name` is the word without its slash and `args`
   the trimmed remainder of the line. `/login` keeps its trimmed remainder too,
   as `{:login, args}`, so a pasted redirect URL reaches the Model.
   """
@@ -45,16 +46,20 @@ defmodule YachTui.Commands do
   def parse(input) do
     case input |> String.trim() |> String.split(~r/\s+/, parts: 2) do
       ["/" <> name = word | rest] ->
-        args = rest |> List.first("") |> String.trim()
-
-        case List.keyfind(@commands, word, 0) do
-          {_word, :login, _description} -> {:command, {:login, args}}
-          {_word, command, _description} -> {:command, command}
-          nil -> {:runtime, name, args}
-        end
+        if String.contains?(name, "/"), do: :text, else: command(word, name, rest)
 
       _ ->
         :text
+    end
+  end
+
+  defp command(word, name, rest) do
+    args = rest |> List.first("") |> String.trim()
+
+    case List.keyfind(@commands, word, 0) do
+      {_word, :login, _description} -> {:command, {:login, args}}
+      {_word, command, _description} -> {:command, command}
+      nil -> {:runtime, name, args}
     end
   end
 

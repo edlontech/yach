@@ -34,6 +34,11 @@ defmodule YachTui.CommandsTest do
     assert Commands.parse("") == :text
   end
 
+  test "treats input starting with an absolute path as text" do
+    assert Commands.parse("/Users/me/Library/Mobile Documents/notes.md read this") == :text
+    assert Commands.parse("/tmp/file.txt") == :text
+  end
+
   test "lists client-local commands with descriptions for /help" do
     assert [{"/new", "start a fresh session"} | _] = Commands.list()
     assert length(Commands.list()) == 11

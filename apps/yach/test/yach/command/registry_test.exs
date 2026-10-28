@@ -37,7 +37,7 @@ defmodule Yach.Command.RegistryTest do
   end
 
   test "rejects names the TUI could never route to" do
-    for name <- ["", "/tools", "my tool", "tools\n"] do
+    for name <- ["", "/tools", "my tool", "tools\n", "a/b"] do
       entry = %Entry{name: name, description: "bad", dispatch: {Echo, :call, []}}
       assert {:error, {:invalid_name, ^name}} = Registry.register(entry, :test_command_registry)
     end

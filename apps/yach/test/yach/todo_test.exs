@@ -133,6 +133,19 @@ defmodule Yach.TodoTest do
            ]
   end
 
+  test "widget lines show completed tasks after the pending ones" do
+    todo =
+      with_tasks(["a", "b", "c"])
+      |> run(%{"action" => "update", "id" => 1, "status" => "completed"})
+
+    assert Todo.widget_lines(todo) == [
+             "tasks 1/3 done",
+             "\u25CB #2 b",
+             "\u25CB #3 c",
+             "\u2713 #1 a"
+           ]
+  end
+
   test "from_history takes the last snapshot on the branch" do
     first = with_tasks(["a"])
     second = with_tasks(["a", "b"])

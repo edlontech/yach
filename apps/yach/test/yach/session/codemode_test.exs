@@ -1,0 +1,214 @@
+defmodule Yach.Session.CodemodeTest do
+  use Yach.DataCase
+
+  alias Yach.Session
+  alias Yach.Sessions
+
+  setup do
+    Mimic.set_mimic_global()
+    :ok = Yach.Tools.set_codemode(true)
+    on_exit(fn -> Yach.Tools.set_codemode(false) end)
+    :ok
+  end
+
+  defp start_session(opts) do
+    {:ok, id} = Sessions.start(Keyword.merge([model: "fake:m"], opts))
+    on_exit(fn -> Sessions.stop(id) end)
+    Session.subscribe(id)
+    on_exit(fn -> Session.unsubscribe(id) end)
+    id
+  end
+
+  defp response(model, messages, text, calls \\ []) do
+    assistant = %Sycophant.Message{role: :assistant, content: text, tool_calls: calls}
+
+    {:ok,
+     %Sycophant.Response{
+       model: model,
+       text: text,
+       tool_calls: calls,
+       finish_reason: if(calls == [], do: :stop, else: :tool_use),
+       usage: %Sycophant.Usage{input_tokens: 1, output_tokens: 1},
+       context: %Sycophant.Context{messages: messages ++ [assistant]}
+     }}
+  end
+
+  defp script_turn(code, cwd, opts \\ []) do
+    call = %Sycophant.ToolCall{id: "cm-call", name: "codemode", arguments: %{"code" => code}}
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
+      if List.last(messages).role == :user,
+        do: response(model, messages, nil, [call]),
+        else: response(model, messages, "done")
+    end)
+
+    id = start_session([cwd: cwd] ++ opts)
+    assert :ok = Session.prompt(id, "script")
+    assert_receive %Yach.Event{type: :tool_call_started, data: %{tool_call: ^call}}
+    id
+  end
+
+  @tag :tmp_dir
+  test "nested calls run through the session and only the script output is persisted", %{
+    tmp_dir: cwd
+  } do
+    File.write!(Path.join(cwd, "a.txt"), "a first line\n")
+
+    id =
+      script_turn(
+        ~S"""
+        Tools.call("read", %{"path" => "a.txt"}) |> String.upcase()
+        """,
+        cwd
+      )
+
+    assert_receive %Yach.Event{
+      type: :tool_call_started,
+      data: %{tool_call: %{id: "cm-call/1", name: "read", arguments: %{"path" => "a.txt"}}}
+    }
+
+    assert_receive %Yach.Event{
+      type: :tool_call_finished,
+      data: %{tool_call: %{id: "cm-call/1"}, result: {:ok, "a first line\n"}}
+    }
+
+    assert_receive %Yach.Event{
+      type: :tool_call_finished,
+      data: %{tool_call: %{id: "cm-call"}, result: {:ok, "=> \"A FIRST LINE\\n\""}}
+    }
+
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+
+    [result] = for %{message: %{role: :tool_result} = m} <- Session.history(id), do: m
+    assert result.tool_call_id == "cm-call"
+
+    assert result.metadata["nested_calls"] == [
+             %{"id" => "cm-call/1", "tool" => "read", "status" => "ok", "policy" => "allowed"}
+           ]
+  end
+
+  @tag :tmp_dir
+  test "a nested call that needs permission asks the user and records the decision", %{
+    tmp_dir: cwd
+  } do
+    File.mkdir_p!(Path.join(cwd, ".yach"))
+    File.write!(Path.join(cwd, ".yach/plugins.exs"), "%{plugins: []}")
+    :ok = Yach.ProjectTrust.grant(cwd)
+    Mimic.stub(Yach.Tools.Bash, :call, fn %{"command" => command}, _ -> {:ok, command} end)
+
+    code = ~S"""
+    Tools.call("bash", %{"command" => "echo nested"}) |> String.upcase()
+    """
+
+    call = %Sycophant.ToolCall{id: "cm-call", name: "codemode", arguments: %{"code" => code}}
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
+      if List.last(messages).role == :user,
+        do: response(model, messages, nil, [call]),
+        else: response(model, messages, "done")
+    end)
+
+    id = start_session(cwd: cwd, mode: :ask)
+    {:ok, _} = Session.attach_client(id)
+    assert :ok = Session.prompt(id, "script")
+
+    assert_receive %Yach.Event{type: :ui_request, data: request}, 2_000
+    assert request.prompt =~ "echo nested"
+    refute_received %Yach.Event{type: :tool_call_finished, data: %{tool_call: %{id: "cm-call/1"}}}
+    :ok = Session.ui_reply(id, request.request_id, {:ok, ["Allow once"]})
+
+    assert_receive %Yach.Event{
+                     type: :tool_call_finished,
+                     data: %{tool_call: %{id: "cm-call"}, result: {:ok, "=> \"ECHO NESTED\""}}
+                   },
+                   2_000
+
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+    [result] = for %{message: %{role: :tool_result} = m} <- Session.history(id), do: m
+    assert [%{"id" => "cm-call/1", "status" => "ok"}] = result.metadata["nested_calls"]
+  end
+
+  @tag :tmp_dir
+  test "a script cannot start another script", %{tmp_dir: cwd} do
+    script_turn(
+      ~S"""
+      Tools.call("codemode", %{"code" => "1"})
+      """,
+      cwd
+    )
+
+    assert_receive %Yach.Event{
+      type: :tool_call_finished,
+      data: %{tool_call: %{id: "cm-call"}, result: {:error, error}}
+    }
+
+    assert Exception.message(error) =~ "codemode"
+    refute_receive %Yach.Event{type: :tool_call_started, data: %{tool_call: %{id: "cm-call/1"}}}
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+  end
+
+  @tag :tmp_dir
+  test "cancelling the turn interrupts the script and its nested call", %{tmp_dir: cwd} do
+    id =
+      script_turn(
+        ~S"""
+        Tools.call("bash", %{"command" => "sleep 30"})
+        """,
+        cwd
+      )
+
+    assert_receive %Yach.Event{
+      type: :tool_call_started,
+      data: %{tool_call: %{id: "cm-call/1", name: "bash"}}
+    }
+
+    assert :ok = Session.cancel(id)
+
+    assert_receive %Yach.Event{
+      type: :tool_call_finished,
+      data: %{tool_call: %{id: "cm-call/1"}, result: {:error, %Yach.Error.Tool.Interrupted{}}}
+    }
+
+    assert_receive %Yach.Event{
+      type: :tool_call_finished,
+      data: %{tool_call: %{id: "cm-call"}, result: {:error, %Yach.Error.Tool.Interrupted{}}}
+    }
+
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :cancelled}}, 1_000
+    assert [_] = for(%{message: %{role: :tool_result} = m} <- Session.history(id), do: m)
+  end
+
+  @tag :tmp_dir
+  test "a script that times out takes its running nested call down with it", %{tmp_dir: cwd} do
+    id =
+      script_turn(
+        ~S"""
+        Tools.call("bash", %{"command" => "sleep 30"})
+        """,
+        cwd,
+        tool_timeout: 300
+      )
+
+    assert_receive %Yach.Event{
+      type: :tool_call_started,
+      data: %{tool_call: %{id: "cm-call/1", name: "bash"}}
+    }
+
+    assert_receive %Yach.Event{
+                     type: :tool_call_finished,
+                     data: %{
+                       tool_call: %{id: "cm-call"},
+                       result: {:error, %Yach.Error.Tool.Timeout{}}
+                     }
+                   },
+                   1_000
+
+    assert_receive %Yach.Event{
+      type: :tool_call_finished,
+      data: %{tool_call: %{id: "cm-call/1"}, result: {:error, %Yach.Error.Tool.Interrupted{}}}
+    }
+
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+    assert [_] = for(%{message: %{role: :tool_result} = m} <- Session.history(id), do: m)
+  end
+end

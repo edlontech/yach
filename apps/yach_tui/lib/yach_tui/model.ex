@@ -949,10 +949,13 @@ defmodule YachTui.Model do
 
   defp question_rows(_model, _budget), do: 0
 
+  @doc "The widgets as `{source, key}` to lines pairs, ordered by source then key."
+  @spec widgets(t()) :: [{{String.t(), String.t()}, [String.t()]}]
+  def widgets(model), do: Enum.sort_by(model.widgets, &elem(&1, 0))
+
   @doc "Every widget line, ordered by source then key."
   @spec widget_lines(t()) :: [String.t()]
-  def widget_lines(model),
-    do: model.widgets |> Enum.sort_by(&elem(&1, 0)) |> Enum.flat_map(&elem(&1, 1))
+  def widget_lines(model), do: model |> widgets() |> Enum.flat_map(&elem(&1, 1))
 
   defp sync(m) do
     rows = rows(m)

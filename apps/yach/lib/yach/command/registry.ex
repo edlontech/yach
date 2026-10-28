@@ -28,7 +28,7 @@ defmodule Yach.Command.Registry do
   @doc """
   Registers a built-in `entry` under the calling process.
 
-  Fails when the name is taken, reserved, or when it is empty, starts with a
+  Fails when the name is taken, reserved, or when it is empty, contains a
   slash, or contains whitespace, since no client could route a typed word to it.
   """
   @spec register(Entry.t(), Registry.registry()) ::
@@ -54,7 +54,7 @@ defmodule Yach.Command.Registry do
       name in @reserved ->
         {:error, {:reserved_name, name}}
 
-      not (name =~ ~r/\A[^\/\s]\S*\z/u) ->
+      not (name =~ ~r/\A[^\/\s]+\z/u) ->
         {:error, {:invalid_name, name}}
 
       true ->

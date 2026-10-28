@@ -44,6 +44,10 @@ defmodule Yach.Tool.Registry do
 
   defp name(spec), do: Map.get(spec, :name) || Map.get(spec, "name")
 
+  @doc "Removes the built-in entry `name` registered by the calling process."
+  @spec unregister(String.t(), Registry.registry()) :: :ok
+  def unregister(name, registry \\ __MODULE__), do: Registry.unregister(registry, name)
+
   @doc "Finds a built-in entry by name."
   @spec lookup(String.t(), Registry.registry()) :: {:ok, Entry.t()} | :error
   def lookup(name, registry \\ __MODULE__) do

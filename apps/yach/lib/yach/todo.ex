@@ -124,9 +124,9 @@ defmodule Yach.Todo do
   end
 
   @doc """
-  Up to five widget lines: a progress header, tasks in progress, then pending
-  tasks that are not blocked. `nil` when no task is left, which removes the
-  widget.
+  Up to five widget lines: a progress header, tasks in progress, pending tasks
+  that are not blocked, then completed tasks. `nil` when no task is left, which
+  removes the widget.
   """
   @spec widget_lines(t()) :: [String.t()] | nil
   def widget_lines(todo) do
@@ -150,7 +150,15 @@ defmodule Yach.Todo do
               open_blockers(t, tasks) == [],
               do: "\u25CB ##{t["id"]} #{t["subject"]}"
 
-        Enum.take(["tasks #{done}/#{length(live)} done" | active ++ next], @widget_rows)
+        finished =
+          for t <- live,
+              t["status"] == "completed",
+              do: "\u2713 ##{t["id"]} #{t["subject"]}"
+
+        Enum.take(
+          ["tasks #{done}/#{length(live)} done" | active ++ next ++ finished],
+          @widget_rows
+        )
     end
   end
 

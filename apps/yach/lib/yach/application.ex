@@ -34,6 +34,7 @@ defmodule Yach.Application do
         Yach.Auth.ChatGPT,
         Yach.MCP.OAuth,
         Yach.Tool.Registry,
+        {Registry, keys: :unique, name: Yach.Codemode.Registry},
         Yach.Tools,
         Yach.Command.Registry,
         Yach.Commands,

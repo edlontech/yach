@@ -15,6 +15,27 @@ defmodule Yach.Prompt do
   folder.
   """
 
+  @codemode """
+  # Codemode
+
+  The `codemode` tool runs an Elixir script that calls the other tools with \
+  `Tools.call/2` and `Tools.many/1`. Only what the script prints and its last value \
+  reach you. Prefer it over separate tool calls when:
+  - a step needs another call's output (list files, then read the matching ones)
+  - you only need part of a large output (filter, count or extract with Enum, String, Regex)
+  - you would make several similar calls (run them together with `Tools.many/1`)
+
+  Use direct calls for a single simple action and for edits you want to see one by one.
+
+  ```elixir
+  Tools.call("bash", %{"command" => "rg -l 'def handle_call' lib"})
+  |> String.split("\\n", trim: true)
+  |> Enum.map(&{"read", %{"path" => &1}})
+  |> Tools.many()
+  |> Enum.map(fn {:ok, text} -> length(String.split(text, "\\n")); {:error, e} -> e end)
+  ```
+  """
+
   @instructions_intro """
   # Instructions
 
@@ -24,14 +45,21 @@ defmodule Yach.Prompt do
 
   @doc """
   The system prompt: `base` when given, otherwise a short default naming
-  `cwd`, followed by the `{path, text}` `instructions` (AGENTS.md files) and
-  an `<available_skills>` listing when `skills` is not empty.
+  `cwd`, followed by guidance on when to use `codemode` when `tools` (the
+  advertised tool names) include it, the `{path, text}` `instructions`
+  (AGENTS.md files) and an `<available_skills>` listing when `skills` is not
+  empty.
   """
-  @spec system(String.t() | nil, Path.t(), [Skill.t()], [{Path.t(), String.t()}]) ::
-          String.t()
-  def system(base, cwd, skills, instructions \\ []) do
+  @spec system(
+          String.t() | nil,
+          Path.t(),
+          [Skill.t()],
+          [{Path.t(), String.t()}],
+          [String.t()]
+        ) :: String.t()
+  def system(base, cwd, skills, instructions \\ [], tools \\ []) do
     base = if is_binary(base) and base != "", do: base, else: default(cwd)
-    base = base <> instructions(instructions)
+    base = base <> codemode(tools) <> instructions(instructions)
 
     case skills do
       [] -> base
@@ -81,6 +109,8 @@ defmodule Yach.Prompt do
     - Never edit existing tests to make them pass without asking.
     - Ask before destructive or hard-to-reverse commands (rm -rf, git push --force, \
     git reset --hard, dropping data).
+    - On multi-step work keep the `todo` list current: mark the task you are starting \
+    in_progress before you start it and the task you finished completed before you move on.
     - Run the project's tests, formatter or linter after changes when they are cheap to run.
     - Call independent tools in parallel; wait on results only when a later call depends on them.
     - Lead replies with the outcome, then the supporting details. Skip filler and restating \
@@ -88,6 +118,9 @@ defmodule Yach.Prompt do
     </rules>\
     """
   end
+
+  defp codemode(tools),
+    do: if("codemode" in tools, do: "\n\n" <> String.trim_trailing(@codemode), else: "")
 
   defp instructions([]), do: ""
 

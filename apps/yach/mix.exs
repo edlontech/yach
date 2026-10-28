@@ -43,6 +43,7 @@ defmodule Yach.MixProject do
       {:yaml_elixir, "~> 2.12"},
       {:anubis_mcp, "~> 2.1"},
       {:assent, "~> 0.3"},
+      {:dune, "~> 0.3.18"},
       {:mimic, "~> 2.0", only: :test}
     ]
   end

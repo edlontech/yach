@@ -14,15 +14,24 @@ defmodule Yach.Tools.Todo do
   @impl true
   def spec do
     ids = %{"type" => "array", "items" => %{"type" => "integer"}}
-    status = %{"type" => "string", "enum" => ~w(pending in_progress completed deleted)}
+
+    status = %{
+      "type" => "string",
+      "enum" => ~w(pending in_progress completed deleted),
+      "description" =>
+        "in_progress while you work on the task, completed the moment it is finished"
+    }
 
     %Sycophant.Tool{
       name: "todo",
       description:
-        "Track a task list for this session. Use it for work with three or more steps: " <>
-          "create the plan up front (parallel create calls are fine), mark a task " <>
-          "in_progress before starting it and completed as soon as it is done, usually one " <>
-          "in progress at a time. blockedBy names tasks that must finish first. Actions: " <>
+        "Track this session's task list and keep it current. Use it for work with three or " <>
+          "more steps: create the plan up front (parallel create calls are fine). Before you " <>
+          "start a task, mark it in_progress with an activeForm naming what you are doing; " <>
+          "that line is what the user watches. The moment a task is finished, mark it " <>
+          "completed, in the same turn, so no task is left in_progress or pending once its " <>
+          "work is done. Keep at most one task in_progress, and never work on a task that is " <>
+          "still pending or blocked. blockedBy names tasks that must finish first. Actions: " <>
           "create (subject, description, activeForm, blockedBy, metadata), update (id plus " <>
           "any of subject, description, activeForm, status, addBlockedBy, removeBlockedBy, " <>
           "metadata; a null metadata value deletes that key), list (status, includeDeleted), " <>
