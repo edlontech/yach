@@ -44,6 +44,9 @@ defmodule Yach.Session.Server do
       nested: %{},
       nested_audit: %{},
       nested_seq: 0,
+      jobs: %{},
+      notices: [],
+      closed: %{},
       queue: :queue.new()
     ]
   end
@@ -53,6 +56,7 @@ defmodule Yach.Session.Server do
   @segment_max 40
   @vcs_interval 3_000
   @vcs_priority 95
+  @jobs_priority 90
 
   def start_link(opts) do
     session = Keyword.fetch!(opts, :session)
@@ -159,8 +163,12 @@ defmodule Yach.Session.Server do
   end
 
   def idle(:internal, :drain_queue, data), do: drain_queue(data)
+  def idle(:info, :drain_notices, data), do: drain_queue(data)
 
   def idle(event, content, data), do: handle_common(:idle, event, content, data)
+
+  defp drain_queue(%{notices: [_ | _]} = data),
+    do: data |> start_runtime_turn() |> next_request()
 
   defp drain_queue(data) do
     case :queue.out(data.queue) do
@@ -373,7 +381,7 @@ defmodule Yach.Session.Server do
         {acc, [{{:timeout, call.id}, :cancel} | actions]}
       end)
 
-    {:next_state, :idle, %{data | pending: %{}, nested: %{}, nested_audit: %{}},
+    {:next_state, :idle, %{data | pending: %{}, nested: %{}, nested_audit: %{}, closed: %{}},
      [{:reply, from, :ok}, {:next_event, :internal, {:turn_finished, :cancelled}} | actions]}
   end
 
@@ -407,7 +415,30 @@ defmodule Yach.Session.Server do
     data
   end
 
+  # A turn the user did not prompt, started to deliver held job notices.
+  defp start_runtime_turn(data) do
+    turn_id = Ecto.UUID.generate()
+    data = %{data | turn_id: turn_id, turn_started_at: System.monotonic_time()}
+    broadcast(data, :turn_started, %{turn_id: turn_id})
+
+    :telemetry.execute(
+      [:yach, :turn, :start],
+      %{system_time: System.system_time()},
+      %{session_id: data.session.id, turn_id: turn_id}
+    )
+
+    data
+  end
+
+  defp flush_notices(data) do
+    data.notices
+    |> Enum.reverse()
+    |> Enum.reduce(%{data | notices: []}, &persist(&2, &1))
+  end
+
   defp next_request(data, actions \\ []) do
+    data = flush_notices(data)
+
     with true <- Compaction.due?(data.history, data.session.model),
          {:ok, data} <- start_compaction(data, :auto, :request, nil) do
       {:next_state, :compacting, data, actions}
@@ -416,7 +447,8 @@ defmodule Yach.Session.Server do
     end
   end
 
-  defp resume(data, :request), do: {:next_state, :generating, request_model(data)}
+  defp resume(data, :request),
+    do: {:next_state, :generating, data |> flush_notices() |> request_model()}
 
   defp resume(data, :idle),
     do: {:next_state, :idle, data, [{:next_event, :internal, :drain_queue}]}
@@ -853,6 +885,29 @@ defmodule Yach.Session.Server do
   defp handle_common(_state, :info, {:plugins, :changed}, data),
     do: {:keep_state, refresh_listeners(data)}
 
+  defp handle_common(_state, :info, {:job, :started, id, call_id}, data),
+    do: {:keep_state, apply_jobs_segment(%{data | jobs: Map.put(data.jobs, id, call_id)})}
+
+  defp handle_common(state, :info, {:job, :finished, job}, data) do
+    data = %{
+      data
+      | notices: [job_notice(job) | data.notices],
+        jobs: Map.delete(data.jobs, job.id)
+    }
+
+    data = apply_jobs_segment(data)
+
+    # A message instead of a next_event, so finishes already in the mailbox
+    # join the same turn.
+    if state == :idle, do: send(self(), :drain_notices)
+    {:keep_state, data}
+  end
+
+  defp handle_common(_state, :info, {:job, :closed, id, call_id}, data) do
+    data = %{data | jobs: Map.delete(data.jobs, id), closed: Map.put(data.closed, call_id, id)}
+    {:keep_state, apply_jobs_segment(data)}
+  end
+
   defp handle_common(_state, :info, _message, data), do: {:keep_state, data}
 
   defp handle_common(_state, {:call, from}, _request, data) do
@@ -1051,8 +1106,24 @@ defmodule Yach.Session.Server do
     audit_metadata =
       if permission, do: Map.put(audit_metadata, "permission", permission), else: audit_metadata
 
+    {closed, closed_rest} = Map.pop(data.closed, call.id)
+    job = Enum.find_value(data.jobs, fn {id, cid} -> cid == call.id && id end)
+
+    audit_metadata = if job, do: Map.put(audit_metadata, "job", job), else: audit_metadata
+
+    audit_metadata =
+      if closed, do: Map.put(audit_metadata, "job_closed", closed), else: audit_metadata
+
     result = normalize(call, result)
-    data = %{data | prepared: prepared_rest, permissions: permissions, pending: pending}
+
+    data = %{
+      data
+      | prepared: prepared_rest,
+        permissions: permissions,
+        pending: pending,
+        closed: closed_rest
+    }
+
     actions = [{{:timeout, call.id}, :cancel}]
 
     if Map.has_key?(data.nested, call.id) do
@@ -1302,6 +1373,37 @@ defmodule Yach.Session.Server do
       broadcast(data, :vcs_changed, %{vcs: vcs})
       %{data | vcs: vcs, segments: segments}
     end
+  end
+
+  defp apply_jobs_segment(data) do
+    segment =
+      case map_size(data.jobs) do
+        0 -> nil
+        n -> %{text: "jobs #{n}", color: :cyan, align: :left, priority: @jobs_priority}
+      end
+
+    segments =
+      if segment,
+        do: Map.put(data.segments, {"core", "jobs"}, segment),
+        else: Map.delete(data.segments, {"core", "jobs"})
+
+    broadcast(data, :ui_segment, %{source: "core", key: "jobs", segment: segment})
+    %{data | segments: segments}
+  end
+
+  defp job_notice(job) do
+    status = Yach.Tools.Jobs.status_text(job.status)
+    truncated = if job.truncated?, do: "[output truncated]\n", else: ""
+
+    text =
+      "[job #{job.id} finished: #{status}]\n" <> truncated <> Yach.Tool.Output.tail(job.output)
+
+    kind = Atom.to_string(job.kind)
+
+    %{
+      Sycophant.Message.user(text)
+      | metadata: %{"job" => %{"id" => job.id, "kind" => kind, "status" => status}}
+    }
   end
 
   defp vcs_segment(vcs) do
