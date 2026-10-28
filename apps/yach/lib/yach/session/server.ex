@@ -158,8 +158,8 @@ defmodule Yach.Session.Server do
         overflow_retried?: false,
         request_ref: nil,
         request_pid: nil,
-        pending: %{},
-        prepared: %{},
+        pending: Map.filter(data.pending, fn {_, {call, _}} -> job_nested?(data, call.id) end),
+        prepared: Map.filter(data.prepared, fn {id, _} -> job_nested?(data, id) end),
         stamps: %{}
     }
 
@@ -315,59 +315,15 @@ defmodule Yach.Session.Server do
   def running_tools(:enter, _old_state, data),
     do: {:keep_state, status(data, :running_tools)}
 
-  def running_tools(:info, {ref, {result, audit}}, %{pending: pending} = data)
-      when is_map_key(pending, ref) do
-    Process.demonitor(ref, [:flush])
-    finish_tool(data, ref, result, audit)
-  end
-
-  def running_tools(:info, {:DOWN, ref, :process, _pid, reason}, %{pending: pending} = data)
-      when is_map_key(pending, ref) do
-    {call, _} = Map.fetch!(pending, ref)
-    crashed = %Yach.Error.Tool.Crashed{name: call.name, reason: reason}
-    finish_tool(data, ref, {:error, crashed}, nil)
-  end
-
-  def running_tools({:timeout, call_id}, {:tool_timeout, timeout}, data) do
-    case Enum.find(data.pending, fn {_, {call, _}} -> call.id == call_id end) do
-      {ref, {call, pid}} ->
-        Task.Supervisor.terminate_child(data.tasks, pid)
-        Process.demonitor(ref, [:flush])
-        error = %Yach.Error.Tool.Timeout{name: call.name, timeout: timeout}
-        finish_tool(data, ref, {:error, error}, nil)
-
-      nil ->
-        {:keep_state, data}
-    end
-  end
-
   def running_tools({:call, from}, {:prompt, text}, data), do: enqueue(from, text, data)
 
-  # A codemode script asks for a nested tool call. It runs like a direct call,
-  # under the id `parent/seq`, and its result goes back to the script instead
-  # of the history.
-  def running_tools({:call, from}, {:nested_tool, parent_id, name, arguments}, data) do
-    cond do
-      name == "codemode" ->
-        {:keep_state, data, [{:reply, from, {:error, "a script cannot run codemode"}}]}
-
-      not Enum.any?(data.pending, fn {_, {call, _}} -> call.id == parent_id end) ->
-        {:keep_state, data, [{:reply, from, {:error, "no running script #{parent_id}"}}]}
-
-      true ->
-        seq = data.nested_seq + 1
-        id = "#{parent_id}/#{seq}"
-        call = %Sycophant.ToolCall{id: id, name: name, arguments: arguments}
-        nested = Map.put(data.nested, id, %{from: from, parent: parent_id})
-        data = %{data | nested_seq: seq, nested: nested}
-        {data, actions} = start_tools(data, [call])
-        {:keep_state, data, actions}
-    end
-  end
-
+  # Calls nested under a background job outlive the turn, so cancel leaves them.
   def running_tools({:call, from}, :cancel, data) do
+    {kept, cancelled} =
+      Enum.split_with(data.pending, fn {_, {call, _}} -> job_nested?(data, call.id) end)
+
     {data, actions} =
-      Enum.reduce(data.pending, {data, []}, fn {ref, {call, pid}}, {acc, actions} ->
+      Enum.reduce(cancelled, {data, []}, fn {ref, {call, pid}}, {acc, actions} ->
         Task.Supervisor.terminate_child(acc.tasks, pid)
         Process.demonitor(ref, [:flush])
         error = %Yach.Error.Tool.Interrupted{name: call.name}
@@ -385,7 +341,14 @@ defmodule Yach.Session.Server do
         {acc, [{{:timeout, call.id}, :cancel} | actions]}
       end)
 
-    {:next_state, :idle, %{data | pending: %{}, nested: %{}, nested_audit: %{}, stamps: %{}},
+    data = %{
+      data
+      | pending: Map.new(kept),
+        nested_audit: Map.take(data.nested_audit, Map.keys(data.jobs)),
+        stamps: %{}
+    }
+
+    {:next_state, :idle, data,
      [{:reply, from, :ok}, {:next_event, :internal, {:turn_finished, :cancelled}} | actions]}
   end
 
@@ -872,6 +835,60 @@ defmodule Yach.Session.Server do
     {:keep_state, Enum.reduce(stale, data, &close_request(&2, &1, {:error, :cancelled}))}
   end
 
+  defp handle_common(_state, :info, {ref, {result, audit}}, %{pending: pending} = data)
+       when is_map_key(pending, ref) do
+    Process.demonitor(ref, [:flush])
+    finish_tool(data, ref, result, audit)
+  end
+
+  defp handle_common(
+         _state,
+         :info,
+         {:DOWN, ref, :process, _pid, reason},
+         %{pending: pending} = data
+       )
+       when is_map_key(pending, ref) do
+    {call, _} = Map.fetch!(pending, ref)
+    crashed = %Yach.Error.Tool.Crashed{name: call.name, reason: reason}
+    finish_tool(data, ref, {:error, crashed}, nil)
+  end
+
+  defp handle_common(_state, {:timeout, call_id}, {:tool_timeout, timeout}, data) do
+    case Enum.find(data.pending, fn {_, {call, _}} -> call.id == call_id end) do
+      {ref, {call, pid}} ->
+        Task.Supervisor.terminate_child(data.tasks, pid)
+        Process.demonitor(ref, [:flush])
+        error = %Yach.Error.Tool.Timeout{name: call.name, timeout: timeout}
+        finish_tool(data, ref, {:error, error}, nil)
+
+      nil ->
+        {:keep_state, data}
+    end
+  end
+
+  # A codemode script, in the foreground or as a background job, asks for a
+  # nested tool call. It runs like a direct call, under the id `parent/seq`,
+  # and its result goes back to the script instead of the history.
+  defp handle_common(_state, {:call, from}, {:nested_tool, parent_id, name, arguments}, data) do
+    cond do
+      name == "codemode" ->
+        {:keep_state, data, [{:reply, from, {:error, "a script cannot run codemode"}}]}
+
+      not is_map_key(data.jobs, parent_id) and
+          not Enum.any?(data.pending, fn {_, {call, _}} -> call.id == parent_id end) ->
+        {:keep_state, data, [{:reply, from, {:error, "no running job #{parent_id}"}}]}
+
+      true ->
+        seq = data.nested_seq + 1
+        id = "#{parent_id}/#{seq}"
+        call = %Sycophant.ToolCall{id: id, name: name, arguments: arguments}
+        nested = Map.put(data.nested, id, %{from: from, parent: parent_id})
+        data = %{data | nested_seq: seq, nested: nested}
+        {data, actions} = start_tools(data, [call])
+        {:keep_state, data, actions}
+    end
+  end
+
   defp handle_common(_state, :info, {:DOWN, ref, :process, pid, _reason}, data) do
     cond do
       Enum.any?(data.clients, &(&1.ref == ref)) ->
@@ -911,10 +928,14 @@ defmodule Yach.Session.Server do
   end
 
   defp handle_common(state, :info, {:job, :finished, job}, data) do
+    {data, actions} = interrupt_children(data, job.id, [])
+    {nested_calls, nested_audit} = Map.pop(data.nested_audit, job.id, [])
+
     data = %{
       data
-      | notices: [job_notice(job) | data.notices],
-        jobs: Map.delete(data.jobs, job.id)
+      | notices: [job_notice(job, nested_calls) | data.notices],
+        jobs: Map.delete(data.jobs, job.id),
+        nested_audit: nested_audit
     }
 
     data = apply_jobs_segment(data)
@@ -922,17 +943,20 @@ defmodule Yach.Session.Server do
     # A message instead of a next_event, so finishes already in the mailbox
     # join the same turn.
     if state == :idle, do: send(self(), :drain_notices)
-    {:keep_state, data}
+    {:keep_state, data, actions}
   end
 
   defp handle_common(_state, :info, {:job, :closed, id, call_id}, data) do
+    {data, actions} = interrupt_children(data, id, [])
+
     data = %{
       data
       | jobs: Map.delete(data.jobs, id),
+        nested_audit: Map.delete(data.nested_audit, id),
         stamps: Map.put(data.stamps, call_id, {"job_closed", id})
     }
 
-    {:keep_state, apply_jobs_segment(data)}
+    {:keep_state, apply_jobs_segment(data), actions}
   end
 
   defp handle_common(_state, :info, _message, data), do: {:keep_state, data}
@@ -1161,10 +1185,7 @@ defmodule Yach.Session.Server do
       {data, actions} = interrupt_children(data, call.id, actions)
       {nested_calls, nested_audit} = Map.pop(data.nested_audit, call.id, [])
 
-      audit_metadata =
-        if nested_calls == [],
-          do: audit_metadata,
-          else: Map.put(audit_metadata, "nested_calls", nested_calls)
+      audit_metadata = put_nested_calls(audit_metadata, nested_calls)
 
       data =
         persist(
@@ -1178,11 +1199,19 @@ defmodule Yach.Session.Server do
       effective = audit_metadata["effective_arguments"] || call.arguments
       maybe_skill_loaded(data, %{call | arguments: effective}, result)
 
-      if data.pending == %{} do
-        next_request(data, actions)
-      else
-        {:keep_state, data, actions}
-      end
+      if turn_pending?(data),
+        do: {:keep_state, data, actions},
+        else: next_request(data, actions)
+    end
+  end
+
+  defp turn_pending?(data),
+    do: Enum.any?(data.pending, fn {_, {call, _}} -> not job_nested?(data, call.id) end)
+
+  defp job_nested?(data, id) do
+    case data.nested do
+      %{^id => %{parent: parent}} -> is_map_key(data.jobs, parent)
+      _ -> false
     end
   end
 
@@ -1418,20 +1447,19 @@ defmodule Yach.Session.Server do
     %{data | segments: segments}
   end
 
-  defp job_notice(job) do
+  defp job_notice(job, nested_calls) do
     status = Yach.Tools.Jobs.status_text(job.status)
     truncated = if job.truncated?, do: "[output truncated]\n", else: ""
 
     text =
       "[job #{job.id} finished: #{status}]\n" <> truncated <> Yach.Tool.Output.tail(job.output)
 
-    kind = Atom.to_string(job.kind)
-
-    %{
-      Sycophant.Message.user(text)
-      | metadata: %{"job" => %{"id" => job.id, "kind" => kind, "status" => status}}
-    }
+    meta = %{"id" => job.id, "kind" => Atom.to_string(job.kind), "status" => status}
+    %{Sycophant.Message.user(text) | metadata: put_nested_calls(%{"job" => meta}, nested_calls)}
   end
+
+  defp put_nested_calls(metadata, []), do: metadata
+  defp put_nested_calls(metadata, calls), do: Map.put(metadata, "nested_calls", calls)
 
   defp vcs_segment(vcs) do
     case Yach.VCS.badge(vcs) do

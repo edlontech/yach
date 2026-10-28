@@ -9,8 +9,8 @@ defmodule Yach.Session.JobsFlowTest do
     :ok
   end
 
-  defp start_session(cwd) do
-    {:ok, id} = Sessions.start(model: "fake:m", cwd: cwd)
+  defp start_session(cwd, opts \\ []) do
+    {:ok, id} = Sessions.start([model: "fake:m", cwd: cwd] ++ opts)
     on_exit(fn -> Sessions.stop(id) end)
     Session.subscribe(id)
     on_exit(fn -> Session.unsubscribe(id) end)
@@ -268,6 +268,144 @@ defmodule Yach.Session.JobsFlowTest do
     assert %{role: :user, content: "[job j1 interrupted: " <> _} = last.message
     assert last.message.metadata["job"]["status"] == "interrupted"
     wait_until(fn -> not alive?(sleep) end)
+  end
+
+  @tag :tmp_dir
+  test "runs a job-nested call while idle", %{tmp_dir: cwd} do
+    File.write!(Path.join(cwd, "a.txt"), "contents\n")
+    server = start_job(start_session(cwd))
+
+    assert {:ok, text} = nested(server, "read", %{"path" => "a.txt"})
+    assert text =~ "contents"
+    assert {:idle, _} = :sys.get_state(server)
+  end
+
+  @tag :tmp_dir
+  test "job-nested calls go through permissions", %{tmp_dir: cwd} do
+    File.mkdir_p!(Path.join(cwd, ".yach"))
+    File.write!(Path.join(cwd, ".yach/plugins.exs"), "%{plugins: []}")
+    :ok = Yach.ProjectTrust.grant(cwd)
+    id = start_session(cwd, mode: :ask)
+    {:ok, _} = Session.attach_client(id)
+    server = start_job(id)
+
+    call = Task.async(fn -> nested(server, "bash", %{"command" => "echo nested"}) end)
+    assert_receive %Yach.Event{type: :ui_request, data: request}, 2_000
+    assert request.prompt =~ "echo nested"
+    :ok = Session.ui_reply(id, request.request_id, {:ok, ["Allow once"]})
+    assert {:ok, "nested" <> _} = Task.await(call)
+  end
+
+  @tag :tmp_dir
+  test "a turn does not wait for job-nested calls", %{tmp_dir: cwd} do
+    File.write!(Path.join(cwd, "a.txt"), "contents\n")
+    read = %Sycophant.ToolCall{id: "r", name: "read", arguments: %{"path" => "a.txt"}}
+
+    stub_model(fn
+      %{role: :user, content: "go"} -> [read]
+      _ -> []
+    end)
+
+    id = start_session(cwd)
+    server = start_job(id)
+    call = Task.async(fn -> nested(server, "bash", %{"command" => "sleep 1"}) end)
+    assert_receive %Yach.Event{type: :tool_call_started, data: %{tool_call: %{id: "j1/1"}}}
+
+    assert :ok = Session.prompt(id, "go")
+    assert_receive %Yach.Event{type: :tool_call_finished, data: %{tool_call: %{id: "r"}}}
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}
+    assert Task.yield(call, 0) == nil
+    assert {:ok, _} = Task.await(call, 3_000)
+  end
+
+  @tag :tmp_dir
+  test "cancel leaves job-nested calls running", %{tmp_dir: cwd} do
+    stub_blocking_sleep()
+
+    stub_model(fn
+      %{role: :user, content: "go"} -> [bash("fg", "sleep 5", false)]
+      _ -> []
+    end)
+
+    id = start_session(cwd)
+    server = start_job(id)
+    call = Task.async(fn -> nested(server, "bash", %{"command" => "sleep 1"}) end)
+    assert :ok = Session.prompt(id, "go")
+    assert_receive %Yach.Event{type: :tool_call_started, data: %{tool_call: %{id: "fg"}}}
+
+    assert :ok = Session.cancel(id)
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :cancelled}}
+    assert {:ok, _} = Task.await(call, 3_000)
+  end
+
+  @tag :tmp_dir
+  test "refuses nested calls for a finished job", %{tmp_dir: cwd} do
+    stub_model(fn _ -> [] end)
+    server = start_job(start_session(cwd))
+    send(server, {:job, :finished, finished_job()})
+
+    assert {:error, "no running job j1"} = nested(server, "read", %{"path" => "a.txt"})
+    assert {_state, %{pending: pending}} = :sys.get_state(server)
+    assert pending == %{}
+    assert_receive %Yach.Event{type: :turn_finished}
+  end
+
+  @tag :tmp_dir
+  test "interrupts nested calls when the job ends", %{tmp_dir: cwd} do
+    stub_blocking_sleep()
+    stub_model(fn _ -> [] end)
+    server = start_job(start_session(cwd))
+    call = Task.async(fn -> nested(server, "bash", %{"command" => "sleep 5"}) end)
+    assert_receive %Yach.Event{type: :tool_call_started, data: %{tool_call: %{id: "j1/1"}}}
+
+    send(server, {:job, :finished, finished_job()})
+    message = Exception.message(%Yach.Error.Tool.Interrupted{name: "bash"})
+    assert {:error, ^message} = Task.await(call)
+
+    assert_receive {:request, %{content: "[job j1 finished" <> _} = notice, _}
+
+    assert [%{"id" => "j1/1", "tool" => "bash", "status" => "interrupted"}] =
+             notice.metadata["nested_calls"]
+
+    assert_receive %Yach.Event{type: :turn_finished}
+  end
+
+  @tag :tmp_dir
+  test "interrupts nested calls when the job is closed", %{tmp_dir: cwd} do
+    stub_blocking_sleep()
+    server = start_job(start_session(cwd))
+    call = Task.async(fn -> nested(server, "bash", %{"command" => "sleep 5"}) end)
+    assert_receive %Yach.Event{type: :tool_call_started, data: %{tool_call: %{id: "j1/1"}}}
+
+    send(server, {:job, :closed, "j1", "c1"})
+    assert {:error, _} = Task.await(call)
+    assert {:idle, %{pending: pending, nested_audit: audit}} = :sys.get_state(server)
+    assert pending == %{} and audit == %{}
+  end
+
+  defp nested(server, name, arguments),
+    do: GenServer.call(server, {:nested_tool, "j1", name, arguments}, 10_000)
+
+  defp finished_job,
+    do: %{id: "j1", kind: :codemode, status: {:exit, 0}, output: "", truncated?: false}
+
+  # `sleep 5` blocks in the BEAM instead of the shell, so killing the call
+  # leaves no OS process behind.
+  defp stub_blocking_sleep do
+    Mimic.stub(Yach.Tools.Bash, :call, fn
+      %{"command" => "sleep 5"}, _context ->
+        Process.sleep(5_000)
+        {:ok, ""}
+
+      arguments, context ->
+        Mimic.call_original(Yach.Tools.Bash, :call, [arguments, context])
+    end)
+  end
+
+  defp start_job(id) do
+    server = Yach.Session.Registry.whereis({:server, id})
+    send(server, {:job, :started, "j1", "c1"})
+    server
   end
 
   defp sleep_pid(os_pid) do
