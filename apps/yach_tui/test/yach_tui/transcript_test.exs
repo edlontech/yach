@@ -59,6 +59,39 @@ defmodule YachTui.TranscriptTest do
       assert [%{kind: :user, text: "[skill: ponytail] simplify"}] = live.entries
     end
 
+    test "renders a job notice as a notice entry" do
+      for {id, status, header} <- [
+            {"j1", "exit 0", "job j1 finished: exit 0"},
+            {"j3", "interrupted",
+             "job j3 interrupted: the session restarted while it was running"}
+          ] do
+        message = %{
+          Message.user("[#{header}]\nout")
+          | metadata: %{"job" => %{"id" => id, "status" => status}}
+        }
+
+        notice = row("notice", message)
+        history = Transcript.from_history([notice], 80, 20, true)
+        live = Transcript.replace_open(Transcript.from_history([], 80, 20, true), notice)
+
+        for t <- [history, live] do
+          assert [%{kind: :notice, text: ^header, row_id: "notice"}] = t.entries
+          assert [{%{text: ^header}, 1}] = Transcript.items(t)
+        end
+      end
+    end
+
+    test "keeps a user row without job metadata as a user entry" do
+      user = row("u1", Message.user("[job j1 finished: exit 0]\nout"))
+      history = Transcript.from_history([user], 80, 20, true)
+      live = Transcript.replace_open(Transcript.from_history([], 80, 20, true), user)
+
+      for t <- [history, live] do
+        assert [%{kind: :user, text: "[job j1 finished: exit 0]\nout", row_id: "u1"}] =
+                 t.entries
+      end
+    end
+
     test "shows persisted thinking before the answer and hides redacted thinking" do
       rows = [
         row("u1", Message.user("go")),

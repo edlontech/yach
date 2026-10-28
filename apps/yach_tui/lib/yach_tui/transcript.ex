@@ -301,6 +301,14 @@ defmodule YachTui.Transcript do
     end
   end
 
+  defp user_entry(%{id: id, message: %{metadata: %{"job" => job}} = message})
+       when is_map(job) do
+    header =
+      message.content |> first_line() |> String.trim_leading("[") |> String.trim_trailing("]")
+
+    new(:notice, header, row_id: id)
+  end
+
   defp user_entry(%{id: id, message: message} = row) do
     if Compaction.marker?(row) do
       %{"reason" => reason, "tokens_before" => tokens} = message.metadata["compaction"]
