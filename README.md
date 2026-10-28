@@ -137,6 +137,7 @@ Yach reads MCP servers from two files per scope: `~/.yach/mcp.exs` and `~/.confi
 - **`direct_tools`:** tools listed here are also registered on their own, so the model can call them without searching. They show up in `/tools`.
 - **`confirm`:** `:destructive` (default) asks before a tool unless the server marks it read-only or non-destructive; `:all` always asks; `:none` never does.
 - **`lifecycle`:** servers start on their first call and stop after `idle_timeout` (default 10 minutes); `:keep_alive` keeps one running. Tool lists are cached in SQLite, so search works with nothing running. Other options: `call_timeout` (60 s), `start_timeout` (30 s), both capped by the session's tool timeout.
+- **Server diagnostics:** stdio servers append stderr to `~/.yach/logs/mcp.log` instead of printing over the terminal UI. Stdout remains the MCP protocol stream; connection failures still appear in `/mcp`.
 - **`/mcp`:** opens a filterable popup showing each server's scope, status, tool count and warnings without adding list output to the transcript (Esc or Enter closes it); `ctrl+r` reconnects the selected server and `ctrl+l` signs in to or out of it. `/mcp reconnect <id>` restarts one and re-reads its tools.
 
 ### OAuth
