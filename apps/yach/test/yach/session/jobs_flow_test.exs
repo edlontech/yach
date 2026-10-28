@@ -306,21 +306,24 @@ defmodule Yach.Session.JobsFlowTest do
       _ -> []
     end)
 
+    stub_blocking_bash()
     id = start_session(cwd)
     server = start_job(id)
-    call = Task.async(fn -> nested(server, "bash", %{"command" => "sleep 1"}) end)
+    call = Task.async(fn -> nested(server, "bash", %{"command" => "block"}) end)
     assert_receive %Yach.Event{type: :tool_call_started, data: %{tool_call: %{id: "j1/1"}}}
+    assert_receive {:blocked, blocked}
 
     assert :ok = Session.prompt(id, "go")
     assert_receive %Yach.Event{type: :tool_call_finished, data: %{tool_call: %{id: "r"}}}
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}
     assert Task.yield(call, 0) == nil
-    assert {:ok, _} = Task.await(call, 3_000)
+    send(blocked, :release)
+    assert {:ok, "released"} = Task.await(call)
   end
 
   @tag :tmp_dir
   test "cancel leaves job-nested calls running", %{tmp_dir: cwd} do
-    stub_blocking_sleep()
+    stub_blocking_bash()
 
     stub_model(fn
       %{role: :user, content: "go"} -> [bash("fg", "sleep 5", false)]
@@ -329,13 +332,17 @@ defmodule Yach.Session.JobsFlowTest do
 
     id = start_session(cwd)
     server = start_job(id)
-    call = Task.async(fn -> nested(server, "bash", %{"command" => "sleep 1"}) end)
+    call = Task.async(fn -> nested(server, "bash", %{"command" => "block"}) end)
+    assert_receive %Yach.Event{type: :tool_call_started, data: %{tool_call: %{id: "j1/1"}}}
+    assert_receive {:blocked, blocked}
     assert :ok = Session.prompt(id, "go")
     assert_receive %Yach.Event{type: :tool_call_started, data: %{tool_call: %{id: "fg"}}}
 
     assert :ok = Session.cancel(id)
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :cancelled}}
-    assert {:ok, _} = Task.await(call, 3_000)
+    assert Task.yield(call, 0) == nil
+    send(blocked, :release)
+    assert {:ok, "released"} = Task.await(call)
   end
 
   @tag :tmp_dir
@@ -352,7 +359,7 @@ defmodule Yach.Session.JobsFlowTest do
 
   @tag :tmp_dir
   test "interrupts nested calls when the job ends", %{tmp_dir: cwd} do
-    stub_blocking_sleep()
+    stub_blocking_bash()
     stub_model(fn _ -> [] end)
     server = start_job(start_session(cwd))
     call = Task.async(fn -> nested(server, "bash", %{"command" => "sleep 5"}) end)
@@ -372,15 +379,85 @@ defmodule Yach.Session.JobsFlowTest do
 
   @tag :tmp_dir
   test "interrupts nested calls when the job is closed", %{tmp_dir: cwd} do
-    stub_blocking_sleep()
+    stub_blocking_bash()
     server = start_job(start_session(cwd))
     call = Task.async(fn -> nested(server, "bash", %{"command" => "sleep 5"}) end)
     assert_receive %Yach.Event{type: :tool_call_started, data: %{tool_call: %{id: "j1/1"}}}
 
     send(server, {:job, :closed, "j1", "c1"})
-    assert {:error, _} = Task.await(call)
+    message = Exception.message(%Yach.Error.Tool.Interrupted{name: "bash"})
+    assert {:error, ^message} = Task.await(call)
     assert {:idle, %{pending: pending, nested_audit: audit}} = :sys.get_state(server)
     assert pending == %{} and audit == %{}
+  end
+
+  @tag :tmp_dir
+  test "a background script's nested bash asks for permission", %{tmp_dir: cwd} do
+    enable_codemode()
+    File.mkdir_p!(Path.join(cwd, ".yach"))
+    File.write!(Path.join(cwd, ".yach/plugins.exs"), "%{plugins: []}")
+    :ok = Yach.ProjectTrust.grant(cwd)
+
+    stub_model(fn
+      %{role: :user, content: "go"} ->
+        [script("bg", ~S|Tools.call("bash", %{"command" => "echo nested"})|)]
+
+      _ ->
+        []
+    end)
+
+    id = start_session(cwd, mode: :ask)
+    {:ok, _} = Session.attach_client(id)
+    assert :ok = Session.prompt(id, "go")
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 2_000
+    assert_receive %Yach.Event{type: :ui_request, data: request}, 2_000
+    assert request.prompt =~ "echo nested"
+    assert :idle = Session.status(id)
+    :ok = Session.ui_reply(id, request.request_id, {:ok, ["Allow once"]})
+
+    assert_receive {:request, %{role: :user, content: "[job j1 finished" <> _} = notice, _},
+                   2_000
+
+    assert notice.content == ~s|[job j1 finished: exit 0]\n=> "nested\\n"|
+    assert [%{"tool" => "bash", "status" => "ok"}] = notice.metadata["nested_calls"]
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}
+  end
+
+  @tag :tmp_dir
+  test "a script can start and wait on a background bash job", %{tmp_dir: cwd} do
+    enable_codemode()
+
+    code = ~S"""
+    Tools.call("bash", %{"command" => "sleep 0.2; echo x", "background" => true})
+    Tools.call("jobs", %{"action" => "wait", "id" => "j2"})
+    """
+
+    stub_model(fn
+      %{role: :user, content: "go"} -> [script("bg", code)]
+      _ -> []
+    end)
+
+    id = start_session(cwd)
+    assert :ok = Session.prompt(id, "go")
+
+    assert_receive {:request, %{role: :user, content: "[job j1 finished: exit 0]\n" <> body}, _},
+                   3_000
+
+    assert body =~ "[job j2 finished: exit 0]\\nx\\n"
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}
+    refute_receive {:request, %{role: :user, content: "[job j2" <> _}, _}, 300
+  end
+
+  defp script(id, code),
+    do: %Sycophant.ToolCall{
+      id: id,
+      name: "codemode",
+      arguments: %{"code" => code, "background" => true}
+    }
+
+  defp enable_codemode do
+    :ok = Yach.Tools.set_codemode(true)
+    on_exit(fn -> Yach.Tools.set_codemode(false) end)
   end
 
   defp nested(server, name, arguments),
@@ -390,12 +467,21 @@ defmodule Yach.Session.JobsFlowTest do
     do: %{id: "j1", kind: :codemode, status: {:exit, 0}, output: "", truncated?: false}
 
   # `sleep 5` blocks in the BEAM instead of the shell, so killing the call
-  # leaves no OS process behind.
-  defp stub_blocking_sleep do
+  # leaves no OS process behind; `block` waits until the test sends `:release`.
+  defp stub_blocking_bash do
+    owner = self()
+
     Mimic.stub(Yach.Tools.Bash, :call, fn
       %{"command" => "sleep 5"}, _context ->
         Process.sleep(5_000)
         {:ok, ""}
+
+      %{"command" => "block"}, _context ->
+        send(owner, {:blocked, self()})
+
+        receive do
+          :release -> {:ok, "released"}
+        end
 
       arguments, context ->
         Mimic.call_original(Yach.Tools.Bash, :call, [arguments, context])

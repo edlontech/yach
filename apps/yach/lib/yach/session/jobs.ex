@@ -3,11 +3,13 @@ defmodule Yach.Session.Jobs do
   Runs a session's background jobs and keeps their output.
 
   A shell job runs `sh -c` through a port with stdin closed and stderr merged
-  into stdout. This process sends the session server `{:job, :started, id,
-  call_id}` and, when a job ends with no live waiter, `{:job, :finished, job}`,
-  so the two arrive in order; a killed job sends no `:finished`. Running jobs
-  end after `job_timeout` and are killed when this process stops. The last
-  20 finished jobs are kept.
+  into stdout. A script job runs `Yach.Tools.Codemode.run/3` in a session
+  task, with the job id as the parent of its nested calls. This process sends
+  the session server `{:job, :started, id, call_id}` and, when a job ends with
+  no live waiter, `{:job, :finished, job}`, so the two arrive in order;
+  `:started` also precedes a script's first nested call. A killed job sends
+  no `:finished`. Running jobs end after `job_timeout` and are killed when
+  this process stops. The last 20 finished jobs are kept.
   """
   use GenServer
 
@@ -40,6 +42,11 @@ defmodule Yach.Session.Jobs do
   def start_shell(context, command),
     do: GenServer.call(via(context.session_id), {:shell, context, command})
 
+  @doc "Runs codemode `code` in the background; `context.server` receives `{:job, :started, id, call_id}`."
+  @spec start_script(Yach.Tool.context(), String.t()) :: {:ok, String.t()}
+  def start_script(context, code),
+    do: GenServer.call(via(context.session_id), {:script, context, code})
+
   @spec list(String.t()) :: [job()]
   def list(session_id), do: GenServer.call(via(session_id), :list)
 
@@ -59,13 +66,15 @@ defmodule Yach.Session.Jobs do
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
+    session = Keyword.fetch!(opts, :session)
 
     {:ok,
      %{
        job_timeout: Keyword.get(opts, :job_timeout, 1_800_000),
+       tasks: Registry.via({:tasks, session.id}),
        next: 1,
        jobs: %{},
-       ports: %{},
+       handles: %{},
        waiters: %{},
        finished: []
      }}
@@ -73,8 +82,6 @@ defmodule Yach.Session.Jobs do
 
   @impl true
   def handle_call({:shell, context, command}, _from, state) do
-    id = "j#{state.next}"
-
     port =
       Port.open({:spawn_executable, System.find_executable("sh")}, [
         :binary,
@@ -92,30 +99,22 @@ defmodule Yach.Session.Jobs do
         nil -> nil
       end
 
-    job = %{
-      id: id,
-      kind: :bash,
-      summary: command |> String.split("\n", parts: 2) |> hd() |> String.slice(0, 80),
-      status: :running,
-      output: "",
-      truncated?: false,
-      started_at: System.monotonic_time(:millisecond),
-      call_id: context.tool_call_id,
-      server: context.server,
-      port: port,
-      os_pid: os_pid,
-      timer: Process.send_after(self(), {:job_timeout, id}, state.job_timeout)
-    }
+    id = announce(state, context)
+    register(state, context, id, :bash, command, %{port: port, os_pid: os_pid})
+  end
 
-    state = %{
-      state
-      | next: state.next + 1,
-        jobs: Map.put(state.jobs, id, job),
-        ports: Map.put(state.ports, port, id)
-    }
+  # Dune's own timeout is a second longer, so the job timer ends an overrun.
+  def handle_call({:script, context, code}, _from, state) do
+    id = announce(state, context)
+    deadline = System.monotonic_time(:millisecond) + state.job_timeout
+    target = %{server: context.server, parent_id: id, deadline_ms: deadline}
 
-    send(context.server, {:job, :started, id, context.tool_call_id})
-    {:reply, {:ok, id}, state}
+    task =
+      Task.Supervisor.async_nolink(state.tasks, fn ->
+        Yach.Tools.Codemode.run(code, target, state.job_timeout + 1_000)
+      end)
+
+    register(state, context, id, :codemode, code, %{task: task})
   end
 
   def handle_call(:list, _from, state) do
@@ -152,7 +151,7 @@ defmodule Yach.Session.Jobs do
   def handle_call({:kill, id}, _from, state) do
     case state.jobs do
       %{^id => %{status: :running} = job} ->
-        stop_os_process(job)
+        stop(job, state)
         {:reply, :ok, finish(state, id, :killed, false)}
 
       %{^id => _job} ->
@@ -164,19 +163,39 @@ defmodule Yach.Session.Jobs do
   end
 
   @impl true
-  def handle_info({port, {:data, chunk}}, state) when is_map_key(state.ports, port) do
-    id = state.ports[port]
+  def handle_info({port, {:data, chunk}}, state) when is_map_key(state.handles, port) do
+    id = state.handles[port]
     {:noreply, update_in(state.jobs[id], &cut(%{&1 | output: &1.output <> chunk}, @buffer_limit))}
   end
 
-  def handle_info({port, {:exit_status, code}}, state) when is_map_key(state.ports, port) do
-    {:noreply, finish(state, state.ports[port], {:exit, code}, true)}
+  def handle_info({port, {:exit_status, code}}, state) when is_map_key(state.handles, port) do
+    {:noreply, finish(state, state.handles[port], {:exit, code}, true)}
+  end
+
+  def handle_info({ref, result}, state) when is_map_key(state.handles, ref) do
+    id = state.handles[ref]
+
+    {status, text} =
+      case result do
+        {:ok, text} -> {{:exit, 0}, text}
+        {:error, text} -> {:error, text}
+      end
+
+    state = put_in(state.jobs[id].output, text)
+    {:noreply, finish(state, id, status, true)}
+  end
+
+  def handle_info({:DOWN, ref, :process, _pid, reason}, state)
+      when is_map_key(state.handles, ref) do
+    id = state.handles[ref]
+    state = put_in(state.jobs[id].output, inspect(reason))
+    {:noreply, finish(state, id, :error, true)}
   end
 
   def handle_info({:job_timeout, id}, state) do
     case state.jobs do
       %{^id => %{status: :running} = job} ->
-        stop_os_process(job)
+        stop(job, state)
         {:noreply, finish(state, id, :timeout, true)}
 
       _ ->
@@ -196,16 +215,54 @@ defmodule Yach.Session.Jobs do
   end
 
   def handle_info({port, _message}, state) when is_port(port), do: {:noreply, state}
+  def handle_info({ref, _result}, state) when is_reference(ref), do: {:noreply, state}
   def handle_info({:EXIT, port, _reason}, state) when is_port(port), do: {:noreply, state}
 
   @impl true
   def terminate(_reason, state) do
-    for {_id, %{status: :running} = job} <- state.jobs, do: stop_os_process(job)
+    for {_id, %{status: :running} = job} <- state.jobs, do: stop(job, state)
   end
+
+  # Sent before a script starts, so it reaches the server ahead of the
+  # script's first nested call.
+  defp announce(state, context) do
+    id = "j#{state.next}"
+    send(context.server, {:job, :started, id, context.tool_call_id})
+    id
+  end
+
+  defp register(state, context, id, kind, source, fields) do
+    job =
+      Map.merge(fields, %{
+        id: id,
+        kind: kind,
+        summary: source |> String.split("\n", parts: 2) |> hd() |> String.slice(0, 80),
+        status: :running,
+        output: "",
+        truncated?: false,
+        started_at: System.monotonic_time(:millisecond),
+        call_id: context.tool_call_id,
+        server: context.server,
+        timer: Process.send_after(self(), {:job_timeout, id}, state.job_timeout)
+      })
+
+    state = %{
+      state
+      | next: state.next + 1,
+        jobs: Map.put(state.jobs, id, job),
+        handles: Map.put(state.handles, handle(job), id)
+    }
+
+    {:reply, {:ok, id}, state}
+  end
+
+  defp handle(%{port: port}), do: port
+  defp handle(%{task: task}), do: task.ref
 
   defp finish(state, id, status, notify?) do
     job = state.jobs[id]
     Process.cancel_timer(job.timer)
+    if is_map_key(job, :task), do: Process.demonitor(job.task.ref, [:flush])
     job = cut(%{job | status: status}, @buffer_keep)
     {waiters, all_waiters} = Map.pop(state.waiters, id, [])
     live = Enum.filter(waiters, fn {pid, _tag} -> Process.alive?(pid) end)
@@ -219,13 +276,23 @@ defmodule Yach.Session.Jobs do
     %{
       state
       | jobs: state.jobs |> Map.put(id, job) |> Map.drop(dropped),
-        ports: Map.delete(state.ports, job.port),
+        handles: Map.delete(state.handles, handle(job)),
         waiters: all_waiters,
         finished: kept
     }
   end
 
-  # NOTE: processes that detach (setsid, nohup &) leave the tree and can survive.
+  # A task supervisor that already stopped took its tasks with it.
+  defp stop(%{task: task}, state) do
+    Task.Supervisor.terminate_child(state.tasks, task.pid)
+  catch
+    :exit, _reason -> :ok
+  end
+
+  defp stop(job, _state), do: stop_os_process(job)
+
+  # NOTE: processes that detach (setsid, nohup &) leave the tree and can survive,
+  # and a command that ignores SIGTERM keeps running while the job is :killed.
   defp stop_os_process(job) do
     if job.os_pid != nil do
       pids = job.os_pid |> tree() |> Enum.map(&Integer.to_string/1)

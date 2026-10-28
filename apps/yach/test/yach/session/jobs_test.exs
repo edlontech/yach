@@ -8,6 +8,7 @@ defmodule Yach.Session.JobsTest do
   setup %{tmp_dir: cwd} = tags do
     session_id = "jobs-#{System.unique_integer([:positive])}"
     opts = [session: %{id: session_id}] ++ Map.get(tags, :jobs_opts, [])
+    start_supervised!({Task.Supervisor, name: Yach.Session.Registry.via({:tasks, session_id})})
     jobs = start_supervised!({Jobs, opts})
     context = %{session_id: session_id, cwd: cwd, server: self(), tool_call_id: "c1"}
     %{id: session_id, jobs: jobs, context: context}
@@ -97,12 +98,90 @@ defmodule Yach.Session.JobsTest do
     assert {:error, :unknown} = Jobs.output(id, "j9")
   end
 
+  test "runs a script job", %{context: context} do
+    assert {:ok, "j1"} = Jobs.start_script(context, ~S|IO.puts("hi"); 1 + 1|)
+
+    assert {:job, :started, "j1", "c1"} = next_job_message()
+
+    assert {:job, :finished, %{kind: :codemode, status: {:exit, 0}, output: "hi\n=> 2"}} =
+             next_job_message()
+  end
+
+  test "a script's first nested call follows the started notice", %{context: context} do
+    {:ok, job_id} = Jobs.start_script(context, ~S|Tools.call("jobs", %{"action" => "list"})|)
+
+    assert {:job, :started, ^job_id, "c1"} = next_message()
+    assert {:"$gen_call", from, {:nested_tool, ^job_id, "jobs", _arguments}} = next_message()
+    GenServer.reply(from, {:ok, "none"})
+  end
+
+  @tag jobs_opts: [job_timeout: 100]
+  test "a script that overruns ends in timeout", %{context: context} do
+    {:ok, job_id} = Jobs.start_script(context, ~S|Enum.reduce(1..100_000_000, 0, &+/2)|)
+
+    assert_receive {:job, :finished, %{id: ^job_id, status: :timeout}}, 1_000
+  end
+
+  test "a failing script ends in error", %{context: context} do
+    {:ok, job_id} = Jobs.start_script(context, ~S|raise "boom"|)
+
+    assert_receive {:job, :finished, %{id: ^job_id, status: :error, output: output}}
+    assert output =~ "boom"
+  end
+
+  test "kill stops a script", %{id: id, jobs: jobs, context: context} do
+    code = ~S"""
+    for _ <- 1..1_000_000, do: Tools.call("jobs", %{"action" => "list"})
+    """
+
+    {:ok, job_id} = Jobs.start_script(context, code)
+
+    for _ <- 1..2 do
+      assert_receive {:"$gen_call", from, {:nested_tool, ^job_id, "jobs", arguments}}, 1_000
+      GenServer.reply(from, Yach.Tools.Jobs.call(arguments, context))
+    end
+
+    %{pid: pid} = :sys.get_state(jobs).jobs[job_id].task
+    ref = Process.monitor(pid)
+    assert :ok = Jobs.kill(id, job_id)
+    assert_receive {:DOWN, ^ref, :process, ^pid, _reason}
+    assert {:ok, %{status: :killed}} = Jobs.output(id, job_id)
+    refute_receive {:job, :finished, _}
+  end
+
+  test "job timeout stops a script", %{jobs: jobs, context: context} do
+    {:ok, job_id} = Jobs.start_script(context, ~S|Tools.call("jobs", %{"action" => "list"})|)
+    %{pid: pid} = :sys.get_state(jobs).jobs[job_id].task
+    ref = Process.monitor(pid)
+
+    send(jobs, {:job_timeout, job_id})
+    assert_receive {:job, :finished, %{id: ^job_id, status: :timeout}}
+    assert_receive {:DOWN, ^ref, :process, ^pid, _reason}
+  end
+
+  test "terminate kills running scripts", %{jobs: jobs, context: context} do
+    {:ok, job_id} = Jobs.start_script(context, ~S|Tools.call("jobs", %{"action" => "list"})|)
+    %{pid: pid} = :sys.get_state(jobs).jobs[job_id].task
+    ref = Process.monitor(pid)
+
+    :ok = GenServer.stop(jobs)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :shutdown}
+  end
+
   defp next_job_message do
     receive do
       {:job, _, _} = message -> message
       {:job, _, _, _} = message -> message
     after
       1_000 -> flunk("no job message")
+    end
+  end
+
+  defp next_message do
+    receive do
+      message -> message
+    after
+      1_000 -> flunk("no message")
     end
   end
 

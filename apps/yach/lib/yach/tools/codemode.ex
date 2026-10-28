@@ -6,7 +6,8 @@ defmodule Yach.Tools.Codemode do
   what the script prints and its last value, so a script can chain calls and
   filter large output before it reaches the context.
 
-  The script runs with the deadline of the tool call. Dune checks the
+  The script runs with the deadline of the tool call, or as a background job
+  (`Yach.Session.Jobs.start_script/2`) with the job timeout. Dune checks the
   reduction limit in a busy loop for the whole evaluation, so a script
   blocked on a long nested call keeps one scheduler spinning; the tool is
   opt-in (`/codemode`) for that reason among others.
@@ -29,11 +30,16 @@ defmodule Yach.Tools.Codemode do
       `Tools.call("name", %{"arg" => value})` runs a tool and returns its text output; it raises and ends the script if the tool fails. \
       `Tools.many([{"name", args}, ...])` runs several at once and returns `[{:ok, text} | {:error, message}]` in order. \
       Arguments must be maps with string keys. Nested calls obey the same permissions as direct calls and cannot run codemode. \
-      You receive the script's stdout followed by `=> <last value>`, limited to the last #{max_lines} lines / 50KB.\
+      You receive the script's stdout followed by `=> <last value>`, limited to the last #{max_lines} lines / 50KB. \
+      Set background: true to run the script as a background job; you are notified when it finishes. \
+      For a long command, start `bash` with `background: true` and use `jobs` `wait` instead of a long nested `bash` call.\
       """,
       parameters: %{
         "type" => "object",
-        "properties" => %{"code" => %{"type" => "string", "description" => "Elixir source"}},
+        "properties" => %{
+          "code" => %{"type" => "string", "description" => "Elixir source"},
+          "background" => %{"type" => "boolean"}
+        },
         "required" => ["code"]
       },
       function: nil
@@ -41,17 +47,38 @@ defmodule Yach.Tools.Codemode do
   end
 
   @impl true
+  def call(%{"code" => code, "background" => true}, context) when is_binary(code) do
+    {:ok, id} = Yach.Session.Jobs.start_script(context, code)
+    {:ok, %{summary: summary}} = Yach.Session.Jobs.output(context.session_id, id)
+
+    {:ok,
+     "job #{id} started (codemode): #{summary}. Use the jobs tool to check it; you will be notified when it finishes."}
+  end
+
   def call(%{"code" => code}, context) when is_binary(code) do
-    token = Base.url_encode64(:crypto.strong_rand_bytes(12))
-    deadline = Map.get(context, :deadline_ms) || System.monotonic_time(:millisecond) + 120_000
+    now = System.monotonic_time(:millisecond)
+    deadline = Map.get(context, :deadline_ms) || now + 120_000
     target = %{server: context.server, parent_id: context.tool_call_id, deadline_ms: deadline}
+    run(code, target, max(deadline - now, 1))
+  end
+
+  def call(_, _), do: {:error, "missing code"}
+
+  @doc """
+  Runs `code` with `target` as the parent of its nested calls, for at most
+  `timeout_ms`, and returns the script's output.
+  """
+  @spec run(String.t(), Yach.Codemode.Bridge.target(), pos_integer()) ::
+          {:ok, String.t()} | {:error, String.t()}
+  def run(code, target, timeout_ms) do
+    token = Base.url_encode64(:crypto.strong_rand_bytes(12))
     {:ok, _owner} = Registry.register(Yach.Codemode.Registry, token, target)
 
     try do
       (prelude(token) <> code)
       |> Dune.eval_string(
         allowlist: Yach.Codemode.Allowlist,
-        timeout: max(deadline - System.monotonic_time(:millisecond), 1),
+        timeout: timeout_ms,
         max_length: @max_length + byte_size(prelude(token)),
         max_reductions: @max_reductions,
         max_heap_size: @max_heap_words
@@ -61,8 +88,6 @@ defmodule Yach.Tools.Codemode do
       Registry.unregister(Yach.Codemode.Registry, token)
     end
   end
-
-  def call(_, _), do: {:error, "missing code"}
 
   # A Dune fake module on one line, so the script calls `Tools.call/2` without
   # the token and its line numbers are off by one at most.
