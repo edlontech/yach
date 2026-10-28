@@ -48,4 +48,28 @@ defmodule Yach.Session.HistoryTest do
              assistant.([reused])
            ]) == [reused]
   end
+
+  test "finds background jobs without a notice" do
+    start = fn call_id, metadata ->
+      call = %Sycophant.ToolCall{id: call_id, name: "bash", arguments: %{}}
+      message = Sycophant.Message.tool_result(call, "started")
+      %{message: %{message | metadata: Map.merge(message.metadata, metadata)}}
+    end
+
+    notice = fn id ->
+      message = Sycophant.Message.user("[job #{id} finished: exit 0]")
+      %{message: %{message | metadata: %{"job" => %{"id" => id, "status" => "exit 0"}}}}
+    end
+
+    rows = [
+      start.("c1", %{"job" => "j1"}),
+      start.("c2", %{"job" => "j2"}),
+      start.("c3", %{"job" => "j3"}),
+      %{message: Sycophant.Message.user("hi")},
+      notice.("j1"),
+      start.("c4", %{"job_closed" => "j3"})
+    ]
+
+    assert History.orphaned_jobs(rows) == ["j2"]
+  end
 end

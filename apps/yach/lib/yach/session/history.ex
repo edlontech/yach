@@ -42,4 +42,23 @@ defmodule Yach.Session.History do
 
     orphans ++ open
   end
+
+  @doc "Ids of background jobs started in `rows` that never got a notice or a closing `jobs` call."
+  @spec orphaned_jobs([Message.t()]) :: [String.t()]
+  def orphaned_jobs(rows) do
+    Enum.reduce(rows, [], fn
+      %{message: %{role: :tool_result, metadata: %{"job" => id}}}, open when is_binary(id) ->
+        open ++ [id]
+
+      %{message: %{role: :tool_result, metadata: %{"job_closed" => id}}}, open
+      when is_binary(id) ->
+        List.delete(open, id)
+
+      %{message: %{role: :user, metadata: %{"job" => %{"id" => id}}}}, open ->
+        List.delete(open, id)
+
+      _row, open ->
+        open
+    end)
+  end
 end

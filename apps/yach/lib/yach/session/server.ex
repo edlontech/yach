@@ -46,7 +46,7 @@ defmodule Yach.Session.Server do
       nested_seq: 0,
       jobs: %{},
       notices: [],
-      closed: %{},
+      stamps: %{},
       queue: :queue.new()
     ]
   end
@@ -86,6 +86,9 @@ defmodule Yach.Session.Server do
       )
 
     data = Enum.reduce(orphans, data, &persist(&2, interrupted_result(&1)))
+
+    data =
+      Enum.reduce(History.orphaned_jobs(data.history), data, &persist(&2, interrupted_notice(&1)))
 
     :telemetry.execute(
       [:yach, :session, :start],
@@ -156,7 +159,8 @@ defmodule Yach.Session.Server do
         request_ref: nil,
         request_pid: nil,
         pending: %{},
-        prepared: %{}
+        prepared: %{},
+        stamps: %{}
     }
 
     drain_queue(data)
@@ -381,7 +385,7 @@ defmodule Yach.Session.Server do
         {acc, [{{:timeout, call.id}, :cancel} | actions]}
       end)
 
-    {:next_state, :idle, %{data | pending: %{}, nested: %{}, nested_audit: %{}, closed: %{}},
+    {:next_state, :idle, %{data | pending: %{}, nested: %{}, nested_audit: %{}, stamps: %{}},
      [{:reply, from, :ok}, {:next_event, :internal, {:turn_finished, :cancelled}} | actions]}
   end
 
@@ -537,6 +541,15 @@ defmodule Yach.Session.Server do
   defp interrupted_result(call) do
     result = Sycophant.Message.tool_result(call, "interrupted")
     %{result | metadata: Map.put(result.metadata, "status", "interrupted")}
+  end
+
+  defp interrupted_notice(id) do
+    %{
+      Sycophant.Message.user(
+        "[job #{id} interrupted: the session restarted while it was running]"
+      )
+      | metadata: %{"job" => %{"id" => id, "kind" => "unknown", "status" => "interrupted"}}
+    }
   end
 
   defp enqueue(from, text, data) do
@@ -885,8 +898,17 @@ defmodule Yach.Session.Server do
   defp handle_common(_state, :info, {:plugins, :changed}, data),
     do: {:keep_state, refresh_listeners(data)}
 
-  defp handle_common(_state, :info, {:job, :started, id, call_id}, data),
-    do: {:keep_state, apply_jobs_segment(%{data | jobs: Map.put(data.jobs, id, call_id)})}
+  # The stamp is kept apart from `jobs`, since a fast job can finish before
+  # the result of the call that started it.
+  defp handle_common(_state, :info, {:job, :started, id, call_id}, data) do
+    data = %{
+      data
+      | jobs: Map.put(data.jobs, id, call_id),
+        stamps: Map.put(data.stamps, call_id, {"job", id})
+    }
+
+    {:keep_state, apply_jobs_segment(data)}
+  end
 
   defp handle_common(state, :info, {:job, :finished, job}, data) do
     data = %{
@@ -904,7 +926,12 @@ defmodule Yach.Session.Server do
   end
 
   defp handle_common(_state, :info, {:job, :closed, id, call_id}, data) do
-    data = %{data | jobs: Map.delete(data.jobs, id), closed: Map.put(data.closed, call_id, id)}
+    data = %{
+      data
+      | jobs: Map.delete(data.jobs, id),
+        stamps: Map.put(data.stamps, call_id, {"job_closed", id})
+    }
+
     {:keep_state, apply_jobs_segment(data)}
   end
 
@@ -1106,13 +1133,13 @@ defmodule Yach.Session.Server do
     audit_metadata =
       if permission, do: Map.put(audit_metadata, "permission", permission), else: audit_metadata
 
-    {closed, closed_rest} = Map.pop(data.closed, call.id)
-    job = Enum.find_value(data.jobs, fn {id, cid} -> cid == call.id && id end)
-
-    audit_metadata = if job, do: Map.put(audit_metadata, "job", job), else: audit_metadata
+    {stamp, stamps} = Map.pop(data.stamps, call.id)
 
     audit_metadata =
-      if closed, do: Map.put(audit_metadata, "job_closed", closed), else: audit_metadata
+      case stamp do
+        {key, id} -> Map.put(audit_metadata, key, id)
+        nil -> audit_metadata
+      end
 
     result = normalize(call, result)
 
@@ -1121,7 +1148,7 @@ defmodule Yach.Session.Server do
       | prepared: prepared_rest,
         permissions: permissions,
         pending: pending,
-        closed: closed_rest
+        stamps: stamps
     }
 
     actions = [{{:timeout, call.id}, :cancel}]

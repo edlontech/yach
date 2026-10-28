@@ -99,7 +99,7 @@ Decisions are recorded in tool-result `metadata["permission"]` (`outcome`, `by`,
 
 ## Background jobs
 
-Set `"background": true` on a `bash` call to start a shell command without blocking. The result gives a session-local job id and the session is notified when it finishes. Use the `jobs` tool with `"action": "list"`, or `"output"`, `"wait"` or `"kill"` with an `"id"` such as `"j1"`. `wait` returns before the call's deadline even if the job is still running; output is capped like foreground `bash` output. Commands expected to take longer than a minute should run in the background. Background calls use the same hooks, permission rules and project trust checks as foreground calls; they are not sandboxed.
+Set `"background": true` on a `bash` call to start a shell command without blocking. The result gives a session-local job id and the session is notified when it finishes. Use the `jobs` tool with `"action": "list"`, or `"output"`, `"wait"` or `"kill"` with an `"id"` such as `"j1"`. `wait` returns before the call's deadline even if the job is still running; output is capped like foreground `bash` output. Commands expected to take longer than a minute should run in the background. Background calls use the same hooks, permission rules and project trust checks as foreground calls; they are not sandboxed. Jobs do not survive a session restart, which kills their processes; a resumed or forked session records a `[job <id> interrupted: ...]` message for each job that was still running.
 
 ## Codemode
 
