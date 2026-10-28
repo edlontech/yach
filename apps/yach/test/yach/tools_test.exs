@@ -10,6 +10,11 @@ defmodule Yach.ToolsTest do
     :ok
   end
 
+  test "jobs is a built-in tool" do
+    assert Yach.Tools.Jobs in Yach.Tools.builtins()
+    assert {:ok, %{spec: %{name: "jobs"}}} = Registry.lookup("jobs")
+  end
+
   test "codemode is off by default and the toggle registers and unregisters it" do
     refute Yach.Tools.codemode?()
     assert Registry.lookup("codemode") == :error

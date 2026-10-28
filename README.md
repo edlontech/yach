@@ -97,6 +97,10 @@ The reviewer receives a compacted untrusted transcript and the pending action, m
 
 Decisions are recorded in tool-result `metadata["permission"]` (`outcome`, `by`, `policies`, `rationale`) and the `[:yach, :permissions, :decide]` telemetry span, without tool arguments in telemetry. `safety: false` in `plugins.exs` still removes the core permission hook entirely so a plugin can replace it.
 
+## Background jobs
+
+Set `"background": true` on a `bash` call to start a shell command without blocking. The result gives a session-local job id and the session is notified when it finishes. Use the `jobs` tool with `"action": "list"`, or `"output"`, `"wait"` or `"kill"` with an `"id"` such as `"j1"`. `wait` returns before the call's deadline even if the job is still running; output is capped like foreground `bash` output. Commands expected to take longer than a minute should run in the background. Background calls use the same hooks, permission rules and project trust checks as foreground calls; they are not sandboxed.
+
 ## Codemode
 
 `/codemode on` adds a `codemode` tool that lets the model write an Elixir script which calls the other tools, so it can chain calls and filter large output before any of it reaches the context. While it is on, the system prompt tells the model when to prefer it over direct calls (dependent calls, large output to filter, several similar calls) with a short example. It is off by default, the choice is persisted for every session, `/codemode off` removes the tool from the next request and bare `/codemode` toggles it.

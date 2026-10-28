@@ -93,12 +93,14 @@ defmodule Yach.Prompt do
     <tools>
     - read: read file contents; use it instead of cat, sed or head
     - bash: run shell commands (ls, rg, find, mix, tests); output is truncated, so filter it
+    - jobs: list, read, wait for or kill background jobs
     - edit: precise text replacement; batch all changes to one file into a single call
     - write: create a new file or fully rewrite one
     - mcp: search, describe and call tools from connected MCP servers
     </tools>
 
     <rules>
+    - Start commands that take longer than a minute with background: true and keep working; you are told when they finish.
     - Read code before changing it. Infer intent from the codebase and proceed; ask only when \
     different readings of the request would lead to materially different work.
     - Make the smallest change that fully solves the task. Avoid new abstractions, speculative \

@@ -36,10 +36,41 @@ defmodule Yach.Tools.BashTest do
     assert output =~ "a.txt"
   end
 
+  @tag :tmp_dir
+  test "starts a background job", %{tmp_dir: cwd} do
+    id = "bash-#{System.unique_integer([:positive])}"
+    start_supervised!({Yach.Session.Jobs, session: %{id: id}})
+    ctx = %{session_id: id, tool_call_id: "c", cwd: cwd, server: self()}
+    started = System.monotonic_time(:millisecond)
+
+    assert {:ok, "job j1 started (bash): sleep 1. Use the jobs tool" <> _} =
+             Bash.call(%{"command" => "sleep 1", "background" => true}, ctx)
+
+    assert System.monotonic_time(:millisecond) - started < 500
+    assert [%{status: :running}] = Yach.Session.Jobs.list(id)
+    assert_receive {:job, :started, "j1", "c"}
+    refute_receive {:job, :started, _, _}
+  end
+
+  @tag :tmp_dir
+  test "uses the job's first-line summary capped at 80 characters", %{tmp_dir: cwd} do
+    id = "bash-summary-#{System.unique_integer([:positive])}"
+    start_supervised!({Yach.Session.Jobs, session: %{id: id}})
+    ctx = %{session_id: id, tool_call_id: "c", cwd: cwd, server: self()}
+    command = "#" <> String.duplicate("x", 100) <> "\necho hi"
+    assert {:ok, text} = Bash.call(%{"command" => command, "background" => true}, ctx)
+    {:ok, job} = Yach.Session.Jobs.output(id, "j1")
+    assert String.length(job.summary) == 80
+
+    assert text ==
+             "job j1 started (bash): #{job.summary}. Use the jobs tool to check it; you will be notified when it finishes."
+  end
+
   test "exposes a manual tool with string-keyed schema" do
     spec = Bash.spec()
     assert spec.function == nil
     assert spec.parameters["required"] == ["command"]
     assert Map.has_key?(spec.parameters["properties"], "command")
+    assert spec.parameters["properties"]["background"] == %{"type" => "boolean"}
   end
 end

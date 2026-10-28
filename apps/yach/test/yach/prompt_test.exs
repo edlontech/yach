@@ -23,7 +23,12 @@ defmodule Yach.PromptTest do
 
       assert text =~ "<tools>"
       assert text =~ "- edit:"
+      assert text =~ "- jobs: list, read, wait for or kill background jobs"
       assert text =~ "<rules>"
+
+      assert text =~
+               "- Start commands that take longer than a minute with background: true and keep working; you are told when they finish."
+
       refute text =~ "<available_skills>"
     end
 
