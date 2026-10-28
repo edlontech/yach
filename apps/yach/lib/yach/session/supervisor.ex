@@ -1,5 +1,5 @@
 defmodule Yach.Session.Supervisor do
-  @moduledoc "Restarts a session server and its isolated tasks together."
+  @moduledoc "Restarts a session server, its isolated tasks and its background jobs together."
   use Supervisor
 
   alias Yach.Session.Registry
@@ -17,6 +17,7 @@ defmodule Yach.Session.Supervisor do
 
     children = [
       {Task.Supervisor, name: Registry.via({:tasks, session.id})},
+      {Yach.Session.Jobs, opts},
       {Yach.Session.Server, opts}
     ]
 

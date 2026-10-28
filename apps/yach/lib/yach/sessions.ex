@@ -104,7 +104,8 @@ defmodule Yach.Sessions do
     case DynamicSupervisor.start_child(
            __MODULE__,
            {Yach.Session.Supervisor,
-            [session: session] ++ Keyword.take(opts, [:tool_timeout, :command_timeout])}
+            [session: session] ++
+              Keyword.take(opts, [:tool_timeout, :command_timeout, :job_timeout])}
          ) do
       {:ok, _pid} -> {:ok, session.id}
       {:error, {:already_started, _pid}} -> {:ok, session.id}
