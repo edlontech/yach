@@ -8,7 +8,9 @@ defmodule YachTui.Model do
   thing touched here is the `Textarea` NIF reference.
 
   Status is set only from `:status_changed` events and from attach; it is
-  never inferred from other events.
+  never inferred from other events. Each change to a busy status restarts the
+  elapsed clock, so the status line times the current activity rather than the
+  whole turn.
 
   While a dialog request is current (a confirm addressed to this client or
   the local project trust prompt) it takes every key except Ctrl-C; session
@@ -239,7 +241,13 @@ defmodule YachTui.Model do
   defp event(m, :error, %{error: error}),
     do: {transcript(m, &Transcript.notice(&1, message(error))), []}
 
-  defp event(m, :status_changed, %{status: status}), do: {%{m | status: status}, []}
+  defp event(m, :status_changed, %{status: status}) do
+    if status != :idle and status != m.status do
+      {%{m | status: status, turn_started_at: now(), elapsed: 0}, []}
+    else
+      {%{m | status: status}, []}
+    end
+  end
 
   defp event(m, :prompt_queued, item), do: {add_queued(m, item), []}
 

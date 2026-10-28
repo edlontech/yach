@@ -205,6 +205,22 @@ defmodule YachTui.ModelTest do
       assert {%{timer: nil}, []} = Model.effect_result(timed, {:timer, :stop}, :ok)
     end
 
+    test "each activity change restarts the elapsed clock", %{m: m} do
+      {m, _} = event(m, :status_changed, %{status: :generating})
+      m = %{m | elapsed: 42, turn_started_at: System.monotonic_time(:millisecond) - 42_000}
+
+      {tools, _} = event(m, :status_changed, %{status: :running_tools})
+      assert tools.elapsed == 0
+      assert tools.turn_started_at > m.turn_started_at
+
+      {same, []} = event(tools, :status_changed, %{status: :running_tools})
+      assert same.turn_started_at == tools.turn_started_at
+
+      {idle, []} = event(same, :status_changed, %{status: :idle})
+      assert idle.status == :idle
+      assert idle.turn_started_at == tools.turn_started_at
+    end
+
     test "tick advances elapsed seconds only during a turn", %{m: m} do
       assert Model.tick(m).elapsed == 0
       m = %{m | turn_started_at: System.monotonic_time(:millisecond) - 3_500}
