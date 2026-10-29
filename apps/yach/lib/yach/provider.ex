@@ -23,6 +23,9 @@ defmodule Yach.Provider do
   output limit, since the thinking budget must fit below it and Sycophant
   defaults to 4096.
 
+  `tool_choice:` optionally controls tool selection without changing the
+  advertised tools. When nil or omitted, the provider's default applies.
+
   `usage:` attributes the call in the usage history: each successful call
   that reports usage is stored through `Yach.Usage.record/3` under the
   requested model spec. Without it nothing is recorded.
@@ -33,6 +36,7 @@ defmodule Yach.Provider do
           [Sycophant.Message.t()],
           (Sycophant.StreamChunk.t() -> any()),
           tools: [Yach.Tool.specification()],
+          tool_choice: :auto | :none | :any | {:tool, String.t()} | nil,
           session: String.t() | nil,
           reasoning_effort: Yach.Session.reasoning_effort() | nil,
           usage: Yach.Usage.attribution() | nil
@@ -69,6 +73,7 @@ defmodule Yach.Provider do
 
     opts =
       [tools: tools, stream: stream] ++
+        tool_choice(opts[:tool_choice]) ++
         cache_key(opts[:session]) ++ effort(model, opts[:reasoning_effort]) ++ extra
 
     case Sycophant.generate_text(model, messages, opts) do
@@ -88,6 +93,9 @@ defmodule Yach.Provider do
         {:error, %RequestFailed{cause: cause}}
     end
   end
+
+  defp tool_choice(nil), do: []
+  defp tool_choice(choice), do: [tool_choice: choice]
 
   defp cache_key(nil), do: []
   defp cache_key(session), do: [cache_key: session]

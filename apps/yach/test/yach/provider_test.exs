@@ -83,6 +83,69 @@ defmodule Yach.ProviderTest do
     assert_receive {:chunk, %Sycophant.StreamChunk{type: :failed}}
   end
 
+  describe "tool_choice" do
+    setup do
+      caller = self()
+
+      Mimic.stub(Sycophant, :generate_text, fn model, messages, opts ->
+        send(caller, {:request, model, opts})
+
+        {:ok,
+         %Sycophant.Response{
+           model: model,
+           context: %Sycophant.Context{messages: messages ++ [Sycophant.Message.assistant("ok")]}
+         }}
+      end)
+
+      :ok
+    end
+
+    test "disables tool use without changing the advertised tools" do
+      specs = [Yach.Tool.normalize_spec!(Yach.Tools.Read.spec())]
+      stream = fn _ -> :ok end
+
+      assert {:ok, _} = Yach.Provider.request("fake:model", nil, [], stream, tools: specs)
+      assert_receive {:request, "fake:model", default_opts}
+      refute Keyword.has_key?(default_opts, :tool_choice)
+
+      assert {:ok, _} =
+               Yach.Provider.request("fake:model", nil, [], stream,
+                 tools: specs,
+                 tool_choice: :none
+               )
+
+      assert_receive {:request, "fake:model", opts}
+      assert opts[:tool_choice] == :none
+      assert opts[:tools] == default_opts[:tools]
+      assert [%Sycophant.Tool{name: "read"}] = opts[:tools]
+    end
+
+    test "omits an explicitly nil choice" do
+      assert {:ok, _} =
+               Yach.Provider.request("fake:model", nil, [], fn _ -> :ok end,
+                 tools: [],
+                 tool_choice: nil
+               )
+
+      assert_receive {:request, "fake:model", opts}
+      refute Keyword.has_key?(opts, :tool_choice)
+    end
+
+    test "forwards the choice through the ChatGPT dispatch path" do
+      Mimic.expect(Yach.Auth.ChatGPT, :access_token, fn -> {:ok, "test-token"} end)
+
+      assert {:ok, _} =
+               Yach.Provider.request("chatgpt:gpt-5", nil, [], fn _ -> :ok end,
+                 tools: [],
+                 tool_choice: :none
+               )
+
+      assert_receive {:request, "openai:gpt-5", opts}
+      assert opts[:tool_choice] == :none
+      assert opts[:credentials] == %{access_token: "test-token"}
+    end
+  end
+
   describe "reasoning_effort" do
     setup do
       caller = self()
