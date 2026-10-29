@@ -129,6 +129,39 @@ defmodule Yach.Plugin.BuildTest do
              run(ctx.declaration, ctx.home)
   end
 
+  test "copies skills and agents to separate artifact directories", ctx do
+    File.mkdir_p!(Path.join(ctx.plugin, "agents"))
+    File.write!(Path.join(ctx.plugin, "agents/helper.md"), "agent prompt")
+    manifest = Map.put(@manifest, "agents", ["agents"])
+
+    assert {:ok, result} =
+             run(ctx.declaration, ctx.home,
+               boot: fn _ -> {:ok, bootstrap(%{"manifest" => manifest})} end
+             )
+
+    artifact = Path.join(Build.artifacts_dir(ctx.home), result.digest)
+    assert result.manifest == manifest
+    assert File.regular?(Path.join(artifact, "resources/0/s/SKILL.md"))
+    assert File.read!(Path.join(artifact, "resources/agents/0/helper.md")) == "agent prompt"
+  end
+
+  test "refuses agent directories outside the source and symlinked agents", ctx do
+    File.mkdir_p!(Path.join(ctx.plugin, "agents"))
+    File.ln_s!(ctx.home, Path.join(ctx.plugin, "agents/out"))
+
+    for {path, expected} <- [
+          {"../outside", "agent path ../outside escapes the plugin source"},
+          {"agents", "agent path agents contains a symlink"}
+        ] do
+      manifest = Map.put(@manifest, "agents", [path])
+
+      assert {:error, {:validate, ^expected}} =
+               run(ctx.declaration, ctx.home,
+                 boot: fn _ -> {:ok, bootstrap(%{"manifest" => manifest})} end
+               )
+    end
+  end
+
   test "git housekeeping and a deps ancestor do not disturb the fingerprint", ctx do
     assert {:ok, first} = run(ctx.declaration, ctx.home)
     File.mkdir_p!(Path.join(ctx.plugin, ".git"))

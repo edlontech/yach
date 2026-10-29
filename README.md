@@ -60,6 +60,7 @@ The TUI shows `session recovered` and the next prompt works without restarting. 
 
 `Yach.Agents.list/2` discovers `*.md` files in `<project>/.yach/agents`,
 `<project>/.agents/agents`, `~/.yach/agents`, then `~/.agents/agents`.
+Ready plugins may list source-relative folders under manifest `"agents"`; their definitions come after home folders, just like plugin skills.
 Project folders are included only after trust is granted. The first definition
 with a given frontmatter `name` wins, regardless of filename. Definitions are
 re-read on each lookup; invalid files are skipped with a warning naming the path

@@ -143,6 +143,77 @@ defmodule Yach.PluginsTest do
     assert File.regular?(Path.join(dir, "s/SKILL.md"))
   end
 
+  test "ready plugins contribute copied agents after home definitions", ctx do
+    source = Path.join(ctx.cwd, "agent_source")
+    agents = Path.join(source, "agents")
+    File.mkdir_p!(agents)
+
+    for name <- ["helper", "same"] do
+      File.write!(
+        Path.join(agents, "#{name}.md"),
+        "---\nname: #{name}\ndescription: plugin\n---\nPrompt\n"
+      )
+    end
+
+    declare(ctx.cwd, ~s|%{plugins: [{:yach_fixture, path: "#{source}"}]}|)
+    assert :ok = Plugins.reload(ctx.cwd)
+    assert Plugins.agent_dirs(ctx.cwd) == []
+
+    mix = fn
+      _dir, ["deps.get"] ->
+        {:ok, ""}
+
+      dir, ["compile"] ->
+        lib = Path.join(dir, "_build/prod/lib")
+        ebin = Path.join(lib, "yach_fixture/ebin")
+        File.mkdir_p!(ebin)
+
+        for dep <- ~w(yach_sdk splode telemetry) do
+          File.ln_s!(Path.join([artifact!(), "_build/prod/lib", dep]), Path.join(lib, dep))
+        end
+
+        File.write!(Path.join(ebin, "yach_fixture.app"), """
+        {application, yach_fixture,
+         [{description, "agent fixture"}, {vsn, "0.0.0"}, {modules, []}, {registered, []},
+          {applications, [kernel, stdlib, yach_sdk]},
+          {env, [{yach_plugin, 'Elixir.Yach.SDK.AgentFixturePlugin'}]}]}.
+        """)
+
+        {:ok, ""}
+    end
+
+    build = fn declaration, opts -> Build.run(declaration, opts ++ [mix: mix]) end
+    assert {:ok, [{"yach_fixture", :ok}]} = Plugins.install(ctx.cwd, build: build)
+    [%{artifact_digest: digest}] = Store.list_plugin_installs([ctx.scope])
+    artifact = Path.join(Build.artifacts_dir(home()), digest)
+    on_exit(fn -> File.rm_rf(artifact) end)
+
+    assert await_status(ctx.cwd, :ready) == :ready
+    assert [{"yach_fixture", dir}] = Plugins.agent_dirs(ctx.cwd)
+    assert File.regular?(Path.join(dir, "helper.md"))
+    assert Plugins.skill_dirs(ctx.cwd) == []
+    assert Plugins.agent_dirs(Path.join(ctx.cwd, "untrusted")) == []
+    File.rm_rf!(source)
+
+    agent_home = Path.join(ctx.cwd, "agent_home")
+    home_dir = Path.join(agent_home, ".agents/agents")
+    File.mkdir_p!(home_dir)
+    File.write!(Path.join(home_dir, "same.md"), "---\nname: same\ndescription: home\n---\nHome\n")
+
+    assert [
+             %{name: "same", scope: :home_agents, plugin: nil},
+             %{name: "helper", scope: :plugin, plugin: "yach_fixture", description: "plugin"}
+           ] = Yach.Agents.list(ctx.cwd, home: agent_home)
+  end
+
+  test "plugins without agent folders contribute none", ctx do
+    declare(ctx.cwd)
+    install_row(ctx.scope)
+    assert :ok = Plugins.reload(ctx.cwd)
+    assert await_status(ctx.cwd, :ready) == :ready
+    assert Plugins.agent_dirs(ctx.cwd) == []
+  end
+
   test "three crashes within ten seconds end in failed, and restart recovers", ctx do
     declare(ctx.cwd)
     install_row(ctx.scope)

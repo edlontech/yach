@@ -9,8 +9,8 @@ defmodule Yach.Plugin.Build do
   under `~/.yach/plugins/artifacts/<digest>/`. The digest covers the inputs
   (Yach, toolchain, platform, lock and source fingerprint), so a matching
   artifact built by another run is reused as is. The manifest is kept exactly
-  as reported; the directory of its skill at index `i` is copied to
-  `resource_path(i)` inside the artifact.
+  as reported; skill and agent directories at index `i` are copied to
+  `resource_path(i)` and `agent_resource_path(i)` inside the artifact.
 
   Options for `run/2`: `home:` (required), `into:` (streams Mix output), and
   the test seams `mix:` and `boot:`.
@@ -125,7 +125,8 @@ defmodule Yach.Plugin.Build do
     with :ok <- sdk_version(bootstrap["sdk_version"]),
          :ok <- wire_version(bootstrap["wire_version"]),
          {:ok, manifest} <- manifest(bootstrap["manifest"]),
-         :ok <- skills_inside(manifest["skills"], source) do
+         :ok <- paths_inside(manifest["skills"], source, "skill"),
+         :ok <- paths_inside(Map.get(manifest, "agents", []), source, "agent") do
       :ok
     else
       {:error, message} -> {:error, {:validate, message}}
@@ -156,16 +157,16 @@ defmodule Yach.Plugin.Build do
     end
   end
 
-  defp skills_inside(skills, source) do
-    Enum.find_value(skills, :ok, fn skill ->
-      dir = Path.expand(skill, source)
+  defp paths_inside(paths, source, kind) do
+    Enum.find_value(paths, :ok, fn path ->
+      dir = Path.expand(path, source)
 
       cond do
         not Yach.Path.within?(dir, source) ->
-          {:error, "skill path #{skill} escapes the plugin source"}
+          {:error, "#{kind} path #{path} escapes the plugin source"}
 
         symlink_inside?(dir) ->
-          {:error, "skill path #{skill} contains a symlink"}
+          {:error, "#{kind} path #{path} contains a symlink"}
 
         true ->
           nil
@@ -190,11 +191,22 @@ defmodule Yach.Plugin.Build do
     source = source_dir(declaration, workspace)
     File.mkdir_p!(Path.join(workspace, "resources"))
 
-    manifest["skills"]
-    |> Enum.with_index()
-    |> Enum.find_value(:ok, fn {skill, index} ->
-      case File.cp_r(Path.join(source, skill), Path.join(workspace, resource_path(index))) do
-        {:ok, _} -> nil
+    skills =
+      for {path, index} <- Enum.with_index(manifest["skills"]),
+          do: {path, resource_path(index)}
+
+    agents =
+      for {path, index} <- Enum.with_index(Map.get(manifest, "agents", [])),
+          do: {path, agent_resource_path(index)}
+
+    Enum.find_value(skills ++ agents, :ok, fn {path, destination} ->
+      destination = Path.join(workspace, destination)
+
+      with :ok <- File.mkdir_p(Path.dirname(destination)),
+           {:ok, _} <- File.cp_r(Path.join(source, path), destination) do
+        nil
+      else
+        {:error, reason} -> {:error, {:resources, "#{reason}: #{destination}"}}
         {:error, reason, file} -> {:error, {:resources, "#{reason}: #{file}"}}
       end
     end)
@@ -203,6 +215,10 @@ defmodule Yach.Plugin.Build do
   @doc "Where the skill directory at `index` of the manifest lives inside an artifact."
   @spec resource_path(non_neg_integer()) :: Path.t()
   def resource_path(index), do: Path.join("resources", Integer.to_string(index))
+
+  @doc "Where the agent directory at `index` of the manifest lives inside an artifact."
+  @spec agent_resource_path(non_neg_integer()) :: Path.t()
+  def agent_resource_path(index), do: Path.join(["resources", "agents", Integer.to_string(index)])
 
   defp digest(declaration, lock) do
     inputs = %{

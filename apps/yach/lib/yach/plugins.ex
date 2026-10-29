@@ -126,6 +126,10 @@ defmodule Yach.Plugins do
   @spec skill_dirs(Path.t()) :: [{String.t(), Path.t()}]
   def skill_dirs(cwd), do: call({:skill_dirs, scope_keys(cwd)}, [])
 
+  @doc "Agent directories of ready plugins visible from `cwd`, in effective order."
+  @spec agent_dirs(Path.t()) :: [{String.t(), Path.t()}]
+  def agent_dirs(cwd), do: call({:agent_dirs, scope_keys(cwd)}, [])
+
   @doc "Listeners of ready plugins visible from `cwd`, in effective order."
   @spec listeners(Path.t()) :: [listener_ref()]
   def listeners(cwd), do: call({:listeners, scope_keys(cwd)}, [])
@@ -272,6 +276,17 @@ defmodule Yach.Plugins do
           artifact = Path.join(Build.artifacts_dir(state.home), install.artifact_digest),
           {_skill, index} <- Enum.with_index(install.manifest["skills"]),
           do: {id, Path.join(artifact, Build.resource_path(index))}
+
+    {:reply, dirs, state}
+  end
+
+  def handle_call({:agent_dirs, scope_keys}, _from, state) do
+    dirs =
+      for %{status: :ready, install: install, declaration: %{id: id}} <-
+            visible(state, scope_keys),
+          artifact = Path.join(Build.artifacts_dir(state.home), install.artifact_digest),
+          {_agent, index} <- Enum.with_index(Map.get(install.manifest, "agents", [])),
+          do: {id, Path.join(artifact, Build.agent_resource_path(index))}
 
     {:reply, dirs, state}
   end

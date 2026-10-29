@@ -10,7 +10,7 @@ defmodule Yach.Agents do
 
   `trusted?:` (default `Yach.ProjectTrust.trusted?/1`) decides whether the
   project folders are included; `plugin_dirs:` (default
-  `[]`) are appended. Entries are `{scope, dir, plugin_id}`,
+  `Yach.Plugins.agent_dirs(cwd)`) are appended. Entries are `{scope, dir, plugin_id}`,
   where `plugin_id` is `nil` outside plugins.
   """
   @spec dirs(Path.t(), Path.t(), keyword()) :: [{Agent.scope(), Path.t(), String.t() | nil}]
@@ -26,7 +26,7 @@ defmodule Yach.Agents do
         ],
         else: []
 
-    plugins = Keyword.get(opts, :plugin_dirs, [])
+    plugins = Keyword.get_lazy(opts, :plugin_dirs, fn -> Yach.Plugins.agent_dirs(cwd) end)
 
     project ++
       [

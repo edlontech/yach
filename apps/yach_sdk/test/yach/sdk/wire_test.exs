@@ -61,6 +61,18 @@ defmodule Yach.SDK.WireTest do
     Wire.export_manifest(Bad)
   end
 
+  test "exports optional agent directories and validates their wire shape" do
+    assert {:ok, wire, %{}} = export(%{agents: ["agents"]})
+    assert wire["agents"] == ["agents"]
+    assert Wire.validate_manifest(wire) == {:ok, wire}
+
+    assert {:error, ["manifest agents must be a list"]} = export(%{agents: "agents"})
+    assert {:error, ["manifest agents must be strings"]} = export(%{agents: [1]})
+    assert {:error, [_]} = Wire.validate_manifest(Map.put(wire, "agents", "agents"))
+    assert {:error, [_]} = Wire.validate_manifest(Map.put(wire, "agents", [1]))
+    assert {:error, [_]} = Wire.validate_manifest(Map.put(wire, "agents", nil))
+  end
+
   test "rejects duplicate hook ids, unknown events and unknown keys" do
     hook = %{id: "a", event: "before_tool_call", module: FixturePlugin.Policy}
     assert {:error, ["duplicate hook id"]} = export(%{hooks: [hook, hook]})

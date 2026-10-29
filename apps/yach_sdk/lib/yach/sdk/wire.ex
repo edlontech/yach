@@ -20,12 +20,18 @@ defmodule Yach.SDK.Wire do
   def export_manifest(module) do
     manifest = module.manifest()
 
-    with :ok <- known_keys(manifest, [:tools, :commands, :hooks, :listeners, :skills], "manifest"),
+    with :ok <-
+           known_keys(
+             manifest,
+             [:tools, :commands, :hooks, :listeners, :skills, :agents],
+             "manifest"
+           ),
          {:ok, tools} <- export_tools(Map.get(manifest, :tools, [])),
          {:ok, commands} <- export_commands(Map.get(manifest, :commands, [])),
          {:ok, hooks} <- export_hooks(Map.get(manifest, :hooks, [])),
          {:ok, listeners} <- export_listeners(Map.get(manifest, :listeners, [])),
-         {:ok, skills} <- export_skills(Map.get(manifest, :skills, [])) do
+         {:ok, skills} <- export_paths(Map.get(manifest, :skills, []), "skills"),
+         {:ok, agents} <- export_paths(Map.get(manifest, :agents, []), "agents") do
       wire = %{
         "tools" => Enum.map(tools, &elem(&1, 0)),
         "commands" => Enum.map(commands, &elem(&1, 0)),
@@ -33,6 +39,8 @@ defmodule Yach.SDK.Wire do
         "listeners" => Enum.map(listeners, &elem(&1, 0)),
         "skills" => skills
       }
+
+      wire = if Map.has_key?(manifest, :agents), do: Map.put(wire, "agents", agents), else: wire
 
       callbacks =
         Map.new(tools ++ commands ++ hooks ++ listeners, fn {_entry, key, mod} -> {key, mod} end)
@@ -45,12 +53,17 @@ defmodule Yach.SDK.Wire do
 
   @doc """
   Host-side check of a decoded manifest: the exact exported shape with every
-  key present, holding only binaries, integers, booleans, lists and maps.
+  required key present and optional agent directories, holding only binaries,
+  integers, booleans, lists and maps.
   """
   @spec validate_manifest(term()) :: {:ok, map()} | {:error, [String.t()]}
   def validate_manifest(%{} = manifest) do
     with :ok <-
-           known_keys(manifest, ["tools", "commands", "hooks", "listeners", "skills"], "manifest"),
+           known_keys(
+             manifest,
+             ["tools", "commands", "hooks", "listeners", "skills", "agents"],
+             "manifest"
+           ),
          :ok <-
            each(
              manifest,
@@ -85,6 +98,12 @@ defmodule Yach.SDK.Wire do
              manifest,
              "skills",
              &if(is_binary(&1), do: :ok, else: {:error, "skill path must be a string"})
+           ),
+         :ok <-
+           each(
+             Map.put_new(manifest, "agents", []),
+             "agents",
+             &if(is_binary(&1), do: :ok, else: {:error, "agent path must be a string"})
            ),
          true <-
            Enum.all?(manifest["hooks"], &(&1["event"] in Yach.Hook.events())) ||
@@ -278,13 +297,13 @@ defmodule Yach.SDK.Wire do
 
   defp export_listener(listener), do: {:error, "invalid listener #{inspect(listener)}"}
 
-  defp export_skills(skills) when is_list(skills) do
-    if Enum.all?(skills, &is_binary/1),
-      do: {:ok, skills},
-      else: {:error, "manifest skills must be strings"}
+  defp export_paths(paths, kind) when is_list(paths) do
+    if Enum.all?(paths, &is_binary/1),
+      do: {:ok, paths},
+      else: {:error, "manifest #{kind} must be strings"}
   end
 
-  defp export_skills(_), do: {:error, "manifest skills must be a list"}
+  defp export_paths(_, kind), do: {:error, "manifest #{kind} must be a list"}
 
   @doc "A tool spec as plain wire data, `strict` defaulting to false."
   @spec tool_spec(Yach.Tool.specification()) :: map()

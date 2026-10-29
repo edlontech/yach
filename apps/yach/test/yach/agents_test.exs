@@ -22,7 +22,7 @@ defmodule Yach.AgentsTest do
       write_agent(root, folder, String.replace(label, " ", "-"), "description: unique\n")
     end
 
-    opts = [home: home, trusted?: true]
+    opts = [home: home, trusted?: true, plugin_dirs: []]
     assert {:ok, agent} = Agents.fetch(cwd, "same", opts)
     assert agent.description == "project yach"
     assert agent.scope == :project_yach
@@ -37,16 +37,20 @@ defmodule Yach.AgentsTest do
              [:project_yach, :project_yach, :project_agents, :home_yach, :home_agents]
 
     assert {:ok, %{description: "home yach"}} =
-             Agents.fetch(cwd, "same", home: home, trusted?: false)
+             Agents.fetch(cwd, "same", home: home, trusted?: false, plugin_dirs: [])
 
     assert Enum.all?(
-             Agents.list(cwd, home: home, trusted?: false),
+             Agents.list(cwd, home: home, trusted?: false, plugin_dirs: []),
              &(&1.scope in [:home_yach, :home_agents])
            )
 
     assert :error = Agents.fetch(cwd, "missing", opts)
 
-    assert Agents.list(Path.join(cwd, "empty"), home: Path.join(home, "empty"), trusted?: false) ==
+    assert Agents.list(Path.join(cwd, "empty"),
+             home: Path.join(home, "empty"),
+             trusted?: false,
+             plugin_dirs: []
+           ) ==
              []
   end
 
@@ -67,7 +71,9 @@ defmodule Yach.AgentsTest do
     unknown: ignored
     """)
 
-    assert {:ok, agent} = Agents.fetch(cwd, "configured", home: home, trusted?: true)
+    assert {:ok, agent} =
+             Agents.fetch(cwd, "configured", home: home, trusted?: true, plugin_dirs: [])
+
     assert agent.display_name == "Researcher"
     assert agent.color == :cyan
     assert agent.model == "anthropic:claude"
@@ -88,7 +94,7 @@ defmodule Yach.AgentsTest do
         "description: d\nidle_timeout: #{duration}\ntools: [\" read \"]\nallowed_subagents: ' a, b '\n"
       )
 
-      assert {:ok, parsed} = Agents.fetch(cwd, name, home: home, trusted?: true)
+      assert {:ok, parsed} = Agents.fetch(cwd, name, home: home, trusted?: true, plugin_dirs: [])
       assert parsed.idle_timeout == expected
       assert parsed.tools == ["read"]
       assert parsed.allowed_subagents == ["a", "b"]
@@ -127,7 +133,7 @@ defmodule Yach.AgentsTest do
 
     log =
       capture_log(fn ->
-        assert [%{name: "valid"}] = Agents.list(cwd, home: home, trusted?: true)
+        assert [%{name: "valid"}] = Agents.list(cwd, home: home, trusted?: true, plugin_dirs: [])
       end)
 
     for {field, path} <- paths do
@@ -136,6 +142,29 @@ defmodule Yach.AgentsTest do
 
     assert log =~ missing
     assert log =~ "[warning]"
+  end
+
+  test "plugin directory overrides follow both home folders", %{cwd: cwd, home: home} do
+    plugin = Path.join(cwd, "plugin")
+    write_agent(home, ".agents/agents", "same", "description: home\n")
+    write_agent(plugin, "agents", "same", "description: plugin\n")
+    write_agent(plugin, "agents", "helper", "description: helper\n")
+    dir = Path.join(plugin, "agents")
+    opts = [home: home, trusted?: false, plugin_dirs: [{"example", dir}]]
+
+    assert Agents.dirs(cwd, home, opts) == [
+             {:home_yach, Path.join(home, ".yach/agents"), nil},
+             {:home_agents, Path.join(home, ".agents/agents"), nil},
+             {:plugin, dir, "example"}
+           ]
+
+    assert [
+             %{name: "same", scope: :home_agents, plugin: nil},
+             %{name: "helper", scope: :plugin, plugin: "example"}
+           ] = Agents.list(cwd, opts)
+
+    assert [%{name: "same"}] =
+             Agents.list(cwd, home: home, trusted?: false, plugin_dirs: [])
   end
 
   defp write_agent(root, folder, name, fields) do
