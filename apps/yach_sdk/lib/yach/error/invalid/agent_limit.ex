@@ -2,7 +2,7 @@ defmodule Yach.Error.Invalid.AgentLimit do
   @moduledoc """
   A spawn was refused: the new agent would exceed the team's depth (`:depth`)
   or live (`:live`) cap, the caller may not spawn that agent (`:not_allowed`),
-  or it needs an isolated workspace the project cannot provide
+  or it needs workspace isolation, which is not available yet
   (`:isolation_unavailable`).
   """
   use Splode.Error, fields: [:reason], class: :invalid
@@ -12,5 +12,5 @@ defmodule Yach.Error.Invalid.AgentLimit do
   def message(%{reason: :not_allowed}), do: "Agent limit: this agent may not spawn that agent"
 
   def message(%{reason: :isolation_unavailable}),
-    do: "Agent limit: the project supports neither jj nor git workspaces"
+    do: "Agent limit: workspace isolation is not available yet (milestone 3)"
 end

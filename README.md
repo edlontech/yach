@@ -94,7 +94,9 @@ or comma-separated strings; entries are trimmed. `model` uses `provider:id`;
 `max_turns` is a positive integer, `isolation` is `none` (default) or `workspace`,
 `idle_timeout` is a positive integer followed by `s`, `m` or `h` (parsed to
 milliseconds), and `budget_warning` is a float strictly between 0 and 1.
-Omitted scalar options remain `nil`.
+Omitted scalar options remain `nil`. `isolation: workspace` is accepted in
+definitions, but spawning such an agent is refused until workspace isolation
+ships. `idle_timeout` is reserved for team messaging and has no effect yet.
 
 Use `/agent <name> <task>`, for example `/agent engineer fix the flaky test`,
 to spawn from the current session and receive its handle. The model uses the
@@ -103,6 +105,7 @@ default, or `fork` to inherit history); `list` shows descendants; `wait` takes a
 non-empty `handles` list and returns results or still-running handles before the
 call deadline; `stop` takes a `handle` and stops it and its descendants. Handles
 are scoped to the team, and callers can only list, wait for or stop descendants.
+The `agents` tool is hidden from agents whose `allowed_subagents` is empty.
 A session resumed after its agents died before reporting (for example with the
 VM) gets one `[<handle> interrupted: resume it from /agents]` notice per agent.
 A resumed agent rejoins its running team, idle, and stops with its root.
@@ -115,7 +118,7 @@ view an agent, the status line starts with a `root › <handle>` breadcrumb, its
 transcript replaces the root's, and prompts you send steer that agent; Ctrl-B
 returns to the root. Agent questions still reach you while you view any
 session, labeled `[handle]`. Leaving the team with `/new`, `/resume` or `/fork`
-while agents are running never blocks, but the switch notice warns
+while agents are running never blocks; after switching, a transcript line warns
 `N agents still running in the previous team; their questions will fail until you return`.
 
 Team limits live in application config, not settings:
@@ -132,9 +135,10 @@ config :yach, Yach.Team,
 ```
 
 The root is depth 1; live caps agents per team, and generating caps simultaneous
-agent model requests (the root never takes a slot). Frontmatter may lower limits
-where applicable, never raise them. The default workspaces directory is
-`~/.yach/workspaces`.
+agent model requests (the root never takes a slot). `max_hops`, `sends_per_turn`
+and `idle_timeout` are reserved for team messaging and are not active yet.
+`max_turns` and `budget_warning` are per-agent settings; an agent's
+`budget_warning` may be higher or lower than the 0.8 default.
 
 `max_turns` counts model requests per task. Each request gets a step line; at
 `budget_warning` the agent is told to wrap up, and its final step has tools

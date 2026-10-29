@@ -192,6 +192,41 @@ defmodule Yach.Session.AgentSessionTest do
     assert Session.history(child.id) == []
   end
 
+  test "an agent's command opens its dialogs on the root's client", %{tmp_dir: cwd} do
+    owner = self()
+    name = "confirm_#{System.unique_integer([:positive])}"
+
+    :ok =
+      Yach.Command.Registry.register(%Yach.Command.Entry{
+        name: name,
+        description: "t",
+        dispatch: {__MODULE__, :confirm_command, [owner]}
+      })
+
+    root = start_root(cwd)
+    child = start_agent(root, :fresh)
+    :ok = Session.subscribe(root.id)
+    {:ok, client_id} = Session.attach_client(root.id)
+
+    assert :ok = Session.command(child.id, name, "")
+
+    root_id = root.id
+
+    assert_receive %Yach.Event{
+      session_id: ^root_id,
+      type: :ui_request,
+      data: %{request_id: ref, client_id: ^client_id, kind: :confirm, agent: "engineer-1"}
+    }
+
+    assert :ok = Session.ui_reply(root.id, ref, {:ok, true})
+    assert_receive {:confirm_result, {:ok, true}}
+  end
+
+  def confirm_command(owner, _args, ctx) do
+    send(owner, {:confirm_result, Yach.UI.confirm(ctx, "Proceed?", timeout: 1_000)})
+    :ok
+  end
+
   test "only operator sessions reload plugins on start", %{tmp_dir: cwd} do
     owner = self()
 

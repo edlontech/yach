@@ -186,6 +186,35 @@ defmodule Yach.TeamSlotsTest do
     assert agent_results(engineer) == []
   end
 
+  test "a quiet agent whose cancel ended no turn reports a later cancel", %{tmp_dir: cwd} do
+    root = start_root(cwd)
+    assert {:ok, "engineer-1"} = Team.spawn(root, "engineer", "block engineer")
+    assert_receive {:blocked, "block engineer", _}
+    engineer = child_id(root, "engineer-1")
+    assert {:ok, "scout-1"} = Team.spawn(engineer, "scout", "block scout")
+    assert_receive {:blocked, "block scout", _}
+    scout = child_id(root, "scout-1")
+    Session.subscribe(scout)
+
+    server = Registry.whereis({:server, scout})
+    Process.exit(server, :kill)
+    assert_receive %Event{type: :session_started, session_id: ^scout}
+    team = :sys.get_state(Registry.whereis({:team, root}))
+    assert team.members[scout].awaiting?
+
+    assert :ok = Team.cancel_descendants(root)
+    wait_until(fn -> agent_results(root) != [] end)
+    wait_until(fn -> Session.status(engineer) == :idle end)
+
+    assert :ok = Session.prompt(scout, "block again")
+    assert_receive {:blocked, "block again", _}
+    assert :ok = Session.cancel(scout)
+
+    wait_until(fn -> agent_results(engineer) != [] end)
+    assert agent_results(engineer) == [%{"handle" => "scout-1", "status" => "cancelled"}]
+    settle(root)
+  end
+
   test "shows the team in the root's agents widget", %{tmp_dir: cwd} do
     root = start_root(cwd)
     Session.subscribe(root)

@@ -77,6 +77,38 @@ defmodule Yach.Session.BudgetTest do
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :budget_exhausted}}, 2_000
   end
 
+  test "an overflow retry on the final step never counts past the budget", ctx do
+    owner = self()
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, opts ->
+      cond do
+        List.last(messages).content =~ "Write a markdown summary" ->
+          text = "SUMMARY"
+          assistant = Sycophant.Message.assistant(text)
+          context = %Sycophant.Context{messages: messages ++ [assistant]}
+          {:ok, %Sycophant.Response{model: model, text: text, context: context}}
+
+        Enum.any?(messages, &(is_binary(&1.content) and &1.content =~ "<summary>")) ->
+          send(owner, {:request, messages, opts})
+          assistant = Sycophant.Message.assistant("done")
+          context = %Sycophant.Context{messages: messages ++ [assistant]}
+          {:ok, %Sycophant.Response{model: model, text: "done", context: context}}
+
+        true ->
+          send(owner, {:request, messages, opts})
+
+          {:error, %Sycophant.Error.Provider.BadRequest{status: 400, body: "prompt is too long"}}
+      end
+    end)
+
+    child = start_child(start_root(ctx), max_turns: 1)
+    :ok = Session.prompt(child.id, "work")
+
+    assert_step(1, "final step 1 of 1, tools disabled: report now", :none)
+    assert_step(2, "final step 1 of 1, tools disabled: report now", :none)
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 2_000
+  end
+
   test "agents without max_turns and roots send no budget line", ctx do
     script(fn n, _opts -> if n == 1, do: [bash(n)], else: [] end)
     root = start_root(ctx)

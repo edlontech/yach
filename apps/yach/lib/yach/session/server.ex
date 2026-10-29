@@ -720,7 +720,14 @@ defmodule Yach.Session.Server do
 
     case Enum.find(Yach.Plugins.entries(cwd).commands, &(&1.name == name)) do
       %Yach.Command.Entry{} = entry ->
-        context = %{session_id: session_id, cwd: cwd, model: model, server: self()}
+        context =
+          Map.merge(agent_label(data.session), %{
+            session_id: session_id,
+            cwd: cwd,
+            model: model,
+            server: self(),
+            ui_server: ui_server(data.session)
+          })
 
         task =
           Task.Supervisor.async_nolink(data.tasks, fn -> run_command(entry, args, context) end)
@@ -1054,7 +1061,16 @@ defmodule Yach.Session.Server do
     rows = Compaction.model_view(data.history)
     %{id: session_id, model: model, cwd: cwd} = session = data.session
     metadata = %{session_id: session_id, model: model}
-    context = %{session_id: session_id, cwd: cwd, model: model, server: server, source: "core"}
+
+    context = %{
+      session_id: session_id,
+      cwd: cwd,
+      model: model,
+      server: server,
+      ui_server: ui_server(session),
+      source: "core"
+    }
+
     opts = [effort: effort(data.session), kind: :turn, extra: extra, tool_choice: tool_choice]
 
     task =
@@ -1153,7 +1169,8 @@ defmodule Yach.Session.Server do
 
   # Agents with `max_turns` see where they stand on every request: a plain
   # step line, a wrap-up instruction from the warning threshold, and on the
-  # final step an order to report with tools disabled.
+  # final step an order to report with tools disabled. A retry past the final
+  # step (an overflow compaction) still reads as the final step.
   defp budget_decoration(data) do
     case max_turns(data.session) do
       nil ->
@@ -1165,7 +1182,7 @@ defmodule Yach.Session.Server do
 
         cond do
           n >= m ->
-            {[budget_message("final step #{n} of #{m}, tools disabled: report now")], :none}
+            {[budget_message("final step #{m} of #{m}, tools disabled: report now")], :none}
 
           n >= trunc(m * budget_warning(data.session)) ->
             {[budget_message("step #{n} of #{m}, #{wrap_up}")], nil}
@@ -1214,6 +1231,9 @@ defmodule Yach.Session.Server do
     own = if session.permission_mode, do: mode(session), else: :yolo
     Enum.min_by([own, effective_mode(parent)], &@mode_order[&1])
   end
+
+  defp agent_label(%{parent_session_id: nil}), do: %{}
+  defp agent_label(session), do: %{handle: session.handle, agent: session.agent}
 
   defp agent_context(%{parent_session_id: nil}), do: %{}
 
@@ -1265,7 +1285,7 @@ defmodule Yach.Session.Server do
   end
 
   defp start_tool_tasks(data, calls, snapshot) do
-    %{id: session_id, cwd: cwd, team_id: team_id} = session = data.session
+    %{id: session_id, cwd: cwd} = session = data.session
     timeout = Yach.Hooks.budget(snapshot, "before_tool_call") + data.tool_timeout
 
     context =
@@ -1273,7 +1293,7 @@ defmodule Yach.Session.Server do
         session_id: session_id,
         cwd: cwd,
         server: self(),
-        ui_server: Registry.whereis({:server, team_id}) || self(),
+        ui_server: ui_server(session),
         source: "core",
         deadline_ms: System.monotonic_time(:millisecond) + timeout,
         mode: effective_mode(session),
@@ -1730,6 +1750,10 @@ defmodule Yach.Session.Server do
 
   defp notify(data, event, payload),
     do: Yach.Listeners.notify(data.listeners, event, payload, listener_context(data), data.tasks)
+
+  # Dialogs open on the root's server, whose client sees the whole team; a
+  # session whose root is not running asks its own clients.
+  defp ui_server(session), do: Registry.whereis({:server, session.team_id}) || self()
 
   defp listener_context(data) do
     %{

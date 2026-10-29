@@ -37,9 +37,10 @@ defmodule Yach.Team do
   @doc """
   Waits up to `timeout_ms` for the tasks of `handles` to finish. A result
   taken by a waiter is not sent to the parent. An agent that already
-  reported returns its stored result with text prefixed `[already delivered]`,
-  and one still working when the time runs out is returned as
-  `{:running, handle}`.
+  reported returns its stored result, with text prefixed `[already delivered]`
+  when a waiter or the parent already received it, and one still working when
+  the time runs out is returned as `{:running, handle}`. A result without a
+  final message reads `(no final message; turn ended: <outcome>)`.
   """
   @spec wait(String.t(), [handle()], pos_integer()) ::
           {:ok, [result() | {:running, handle()}]} | {:error, String.t()}

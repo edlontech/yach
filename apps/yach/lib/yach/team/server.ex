@@ -28,7 +28,11 @@ defmodule Yach.Team.Server do
   `cancel_descendants` cancels the live descendants' turns from tasks, so
   the team never waits on a session. Only the children of the cancelled
   session report their `:cancelled` results; deeper ones stay quiet, so no
-  parent in the cascade starts a turn to read them.
+  parent in the cascade starts a turn to read them. A member stays quiet
+  until its next `:turn_finished` or `:turn_started`, so a cancel that ended
+  no turn (its server restarted mid-turn) never silences a later one. The
+  `:status_changed` to `:idle` cannot clear it: it precedes the cancelled
+  turn's `:turn_finished`.
 
   The root's server gets the `agents` widget as `{:team, :widget, lines}`,
   one `<handle> <status> $<cost>` line per live member, or nil when none is
@@ -39,6 +43,8 @@ defmodule Yach.Team.Server do
   root's events.
 
   Limits come from `config :yach, Yach.Team`, merged over the defaults.
+  Workspace isolation is not available yet, so an agent defined with
+  `isolation: workspace` is refused before anything is created.
   """
   use GenServer, restart: :transient
 
@@ -135,7 +141,8 @@ defmodule Yach.Team.Server do
       sup_ref: ref,
       status: status,
       awaiting?: false,
-      last_result: nil
+      last_result: nil,
+      delivered?: false
     }
   end
 
@@ -164,6 +171,7 @@ defmodule Yach.Team.Server do
 
     with {:ok, agent} <- fetch_agent(caller.cwd, name),
          :ok <- allowed(caller, name),
+         :ok <- isolation(agent),
          :ok <- below(depth, state.limits.depth, :depth),
          :ok <- below(live_count(state) + 1, state.limits.live, :live) do
       n = Map.get(state.counters, name, 0) + 1
@@ -195,8 +203,9 @@ defmodule Yach.Team.Server do
       [] ->
         members = Enum.map(handles, &state.members[state.handles[&1]])
 
-        results =
-          for m <- members, not m.awaiting?, into: %{}, do: {m.handle, delivered(m)}
+        done = Enum.reject(members, & &1.awaiting?)
+        results = Map.new(done, &{&1.handle, delivered(&1)})
+        state = Enum.reduce(done, state, &put_in(&2.members[&1.session_id].delivered?, true))
 
         case Enum.reject(handles, &Map.has_key?(results, &1)) do
           [] ->
@@ -291,7 +300,7 @@ defmodule Yach.Team.Server do
 
     case state.members do
       %{^id => %{awaiting?: true, status: status} = m} when status != :stopped ->
-        text = head |> message_text() |> Yach.Tool.Output.tail()
+        text = head |> final_text(outcome) |> Yach.Tool.Output.tail()
 
         result = %{
           handle: m.handle,
@@ -306,6 +315,9 @@ defmodule Yach.Team.Server do
         {:noreply, state}
     end
   end
+
+  def handle_info(%Event{type: :turn_started, session_id: id}, state),
+    do: {:noreply, %{state | quiet: MapSet.delete(state.quiet, id)}}
 
   def handle_info(%Event{type: :status_changed, session_id: id}, %{root_id: id} = state),
     do: {:noreply, state}
@@ -466,6 +478,11 @@ defmodule Yach.Team.Server do
     end
   end
 
+  defp isolation(%{isolation: :none}), do: :ok
+
+  defp isolation(%{isolation: :workspace}),
+    do: {:error, %AgentLimit{reason: :isolation_unavailable}}
+
   defp allowed(%{parent_session_id: nil}, _name), do: :ok
 
   defp allowed(%{agent_config: %{"allowed_subagents" => names}}, name) do
@@ -533,18 +550,19 @@ defmodule Yach.Team.Server do
     member = %{state.members[id] | awaiting?: false, last_result: result}
     state = put_in(state.members[id], member)
     {taken?, state} = feed_waiters(state, member.handle, result)
+    put_in(state.members[id].delivered?, taken? or (notify? and notify_parent(member, result)))
+  end
 
-    if notify? and not taken? do
-      case Registry.whereis({:server, member.parent_id}) do
-        nil ->
-          Logger.warning("dropping the result of #{member.handle}: its parent is not running")
+  defp notify_parent(member, result) do
+    case Registry.whereis({:server, member.parent_id}) do
+      nil ->
+        Logger.warning("dropping the result of #{member.handle}: its parent is not running")
+        false
 
-        pid ->
-          send(pid, {:agent, :result, result})
-      end
+      pid ->
+        send(pid, {:agent, :result, result})
+        true
     end
-
-    state
   end
 
   defp feed_waiters(state, handle, result) do
@@ -579,23 +597,28 @@ defmodule Yach.Team.Server do
 
   defp finish_waiter(state, ref, waiter), do: put_in(state.waiters[ref], waiter)
 
-  # A result lost to a team restart is rebuilt from the member's head.
-  defp delivered(member) do
-    result =
-      member.last_result ||
-        %{
-          handle: member.handle,
-          status: if(member.status == :stopped, do: :cancelled, else: :done),
-          text: member.session_id |> head_text() |> Yach.Tool.Output.tail(),
-          change: nil
-        }
+  # A result that never reached a waiter or the parent (quiet, parent down)
+  # is returned as is. One lost to a team restart is rebuilt from the
+  # member's head and counted as delivered.
+  defp delivered(%{last_result: result, delivered?: false}) when result != nil, do: result
 
+  defp delivered(member) do
+    result = member.last_result || rebuilt(member)
     %{result | text: "[already delivered]\n" <> result.text}
   end
 
-  defp head_text(id) do
-    {:ok, session} = Store.fetch_session(id)
-    message_text(session.head_message_id)
+  defp rebuilt(member) do
+    {:ok, session} = Store.fetch_session(member.session_id)
+    status = if member.status == :stopped, do: :cancelled, else: :done
+    text = session.head_message_id |> final_text(status) |> Yach.Tool.Output.tail()
+    %{handle: member.handle, status: status, text: text, change: nil}
+  end
+
+  defp final_text(id, outcome) do
+    case message_text(id) do
+      "" -> "(no final message; turn ended: #{outcome})"
+      text -> text
+    end
   end
 
   defp message_text(nil), do: ""

@@ -29,7 +29,8 @@ defmodule Yach.Tools.AgentsTest do
       {%Yach.Error.Invalid.AgentLimit{reason: :depth}, "maximum depth"},
       {%Yach.Error.Invalid.AgentLimit{reason: :live}, "maximum of agents"},
       {%Yach.Error.Invalid.AgentLimit{reason: :not_allowed}, "may not spawn"},
-      {%Yach.Error.Invalid.AgentLimit{reason: :isolation_unavailable}, "neither jj nor git"},
+      {%Yach.Error.Invalid.AgentLimit{reason: :isolation_unavailable},
+       "workspace isolation is not available"},
       {:failed_start, ":failed_start"}
     ]
 
@@ -76,9 +77,12 @@ defmodule Yach.Tools.AgentsTest do
 
   test "wait renders terminal results and still-running handles using the jobs deadline" do
     now = System.monotonic_time(:millisecond)
+    deadline = now + 5_000
 
     expect(Team, :wait, fn "root", ["e-1", "e-2", "e-3", "e-4", "e-5"], timeout ->
-      assert timeout in 2_900..3_000
+      upper = deadline - 2_000 - now
+      lower = deadline - 2_000 - System.monotonic_time(:millisecond)
+      assert lower <= timeout and timeout <= upper
 
       {:ok,
        [
@@ -94,8 +98,15 @@ defmodule Yach.Tools.AgentsTest do
             "[e-1 done]\nfixed\n\n[e-2 partial]\nprogress\n\n[e-3 failed]\nerror\n\n[e-4 cancelled]\nstopped\n\n[e-5 still running, call wait again or continue]"} =
              Agents.call(
                %{"action" => "wait", "handles" => ["e-1", "e-2", "e-3", "e-4", "e-5"]},
-               %{session_id: "root", deadline_ms: now + 5_000, server: self(), tool_call_id: "c1"}
+               %{session_id: "root", deadline_ms: deadline, server: self(), tool_call_id: "c1"}
              )
+  end
+
+  test "wait asks to call again when the team exits" do
+    expect(Team, :wait, fn "root", ["e-1"], _ -> exit({:killed, {GenServer, :call, []}}) end)
+
+    assert {:error, "wait interrupted, call wait again"} =
+             Agents.call(%{"action" => "wait", "handles" => ["e-1"]}, %{session_id: "root"})
   end
 
   test "wait uses the jobs minimum and default timeout" do

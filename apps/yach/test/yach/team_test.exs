@@ -114,6 +114,18 @@ defmodule Yach.TeamTest do
     settle(root)
   end
 
+  test "refuses an agent that needs workspace isolation", %{tmp_dir: cwd} do
+    write_agent(cwd, "builder", "isolation: workspace\n")
+    root = start_root(cwd)
+
+    assert {:error, %AgentLimit{reason: :isolation_unavailable}} =
+             Team.spawn(root, "builder", "work")
+
+    assert Team.roster(root) == []
+    assert {:ok, "engineer-1"} = Team.spawn(root, "engineer", "work")
+    settle(root)
+  end
+
   test "stops descendants when the root stops", %{tmp_dir: cwd} do
     owner = self()
     handler = "team-stop-#{System.unique_integer()}"
@@ -156,6 +168,25 @@ defmodule Yach.TeamTest do
     assert Registry.whereis({:supervisor, first}) == nil
     assert [%{handle: "engineer-1", status: :stopped}, %{status: status}] = Team.roster(root)
     assert status != :stopped
+  end
+
+  test "wait returns an undelivered result unmarked, then marks it delivered", %{tmp_dir: cwd} do
+    root = start_root(cwd)
+    assert {:ok, "engineer-1"} = Team.spawn(root, "engineer", "block engineer")
+    assert_receive {:blocked, _}
+    engineer = child_id(root, "engineer-1")
+    assert {:ok, "scout-1"} = Team.spawn(engineer, "scout", "block scout")
+    assert_receive {:blocked, _}
+
+    assert :ok = Team.stop(root, "engineer-1")
+
+    assert {:ok, [%{handle: "scout-1", status: :cancelled, text: text}]} =
+             Team.wait(root, ["scout-1"], 1_000)
+
+    assert text == "stopped before finishing its task"
+
+    assert {:ok, [%{text: "[already delivered]\nstopped before finishing its task"}]} =
+             Team.wait(root, ["scout-1"], 1_000)
   end
 
   test "a restarted team keeps its members and reports their results", %{tmp_dir: cwd} do

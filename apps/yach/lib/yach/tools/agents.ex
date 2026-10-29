@@ -1,5 +1,8 @@
 defmodule Yach.Tools.Agents do
-  @moduledoc "Spawns agents and inspects, waits for or stops the caller's descendants."
+  @moduledoc """
+  Spawns agents and inspects, waits for or stops the caller's descendants.
+  A `wait` cut short by a team crash returns an error asking to wait again.
+  """
   @behaviour Yach.Tool
 
   alias Yach.Team
@@ -46,7 +49,7 @@ defmodule Yach.Tools.Agents do
       now = System.monotonic_time(:millisecond)
       timeout = max(Map.get(context, :deadline_ms, now + 120_000) - now - 2_000, 1_000)
 
-      case Team.wait(context.session_id, handles, timeout) do
+      case wait(context.session_id, handles, timeout) do
         {:ok, results} ->
           for %{handle: handle} <- results,
               do: send(context.server, {:agent, :closed, handle, context.tool_call_id})
@@ -94,6 +97,12 @@ defmodule Yach.Tools.Agents do
   end
 
   def spawn_agent(_args, _context), do: {:error, "missing agent or task"}
+
+  defp wait(session_id, handles, timeout) do
+    Team.wait(session_id, handles, timeout)
+  catch
+    :exit, _team_down -> {:error, "wait interrupted, call wait again"}
+  end
 
   defp context_mode("fresh"), do: {:ok, :fresh}
   defp context_mode("fork"), do: {:ok, :fork}

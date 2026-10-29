@@ -150,6 +150,27 @@ defmodule Yach.Session.TeamFlowTest do
     assert text == "the task text"
   end
 
+  test "a failed task without a final message reports an explicit text", %{tmp_dir: cwd} do
+    owner = self()
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
+      case List.last(messages) do
+        %{role: :user, content: "fail"} ->
+          {:error, %Sycophant.Error.Provider.RateLimited{}}
+
+        last ->
+          send(owner, {:request, last, messages})
+          response(model, messages, "ok")
+      end
+    end)
+
+    root = start_root(cwd)
+    assert {:ok, "engineer-1"} = Team.spawn(root, "engineer", "fail")
+
+    assert_receive {:request, %{role: :user, content: content}, _messages}
+    assert content == "[engineer-1 finished: failed]\n(no final message; turn ended: error)"
+  end
+
   test "truncates a long result in the notice", %{tmp_dir: cwd} do
     stub_model()
     root = start_root(cwd)
