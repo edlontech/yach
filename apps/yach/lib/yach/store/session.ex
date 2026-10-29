@@ -6,6 +6,11 @@ defmodule Yach.Store.Session do
   @primary_key {:id, :string, autogenerate: false}
   schema "sessions" do
     field :root_session_id, :string
+    field :team_id, :string
+    field :parent_session_id, :string
+    field :agent, :string
+    field :handle, :string
+    field :agent_config, :map
     field :model, :string
     field :permission_mode, :string
     field :reasoning_effort, :string
@@ -18,17 +23,26 @@ defmodule Yach.Store.Session do
   @type t :: %__MODULE__{}
 
   def changeset(session, attrs) do
-    session
-    |> cast(attrs, [
-      :id,
-      :root_session_id,
-      :model,
-      :permission_mode,
-      :reasoning_effort,
-      :system_prompt,
-      :cwd,
-      :head_message_id
-    ])
-    |> validate_required([:id, :root_session_id, :model, :cwd])
+    changeset =
+      cast(session, attrs, [
+        :id,
+        :root_session_id,
+        :team_id,
+        :parent_session_id,
+        :agent,
+        :handle,
+        :agent_config,
+        :model,
+        :permission_mode,
+        :reasoning_effort,
+        :system_prompt,
+        :cwd,
+        :head_message_id
+      ])
+
+    changeset
+    |> put_change(:team_id, get_field(changeset, :team_id) || get_field(changeset, :id))
+    |> validate_required([:id, :root_session_id, :team_id, :model, :cwd])
+    |> unique_constraint([:team_id, :handle])
   end
 end

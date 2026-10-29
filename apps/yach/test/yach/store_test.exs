@@ -47,6 +47,71 @@ defmodule Yach.StoreTest do
     assert Enum.map(Store.list_sessions(), & &1.id) == [second.id, first.id]
   end
 
+  test "lists only the requested team in insertion order" do
+    {:ok, first} = create_session()
+    {:ok, other} = create_session()
+    Process.sleep(2)
+
+    {:ok, child} =
+      Store.insert_session(%{
+        id: Ecto.UUID.generate(),
+        root_session_id: first.id,
+        team_id: first.id,
+        parent_session_id: first.id,
+        model: "fake:m",
+        cwd: File.cwd!()
+      })
+
+    assert Store.list_team(first.id) == [first, child]
+    assert Store.list_team(other.id) == [other]
+    assert Store.list_team("missing") == []
+  end
+
+  test "enforces team handles while allowing unnamed sessions" do
+    {:ok, root} = create_session()
+
+    attrs = %{
+      root_session_id: root.id,
+      team_id: root.id,
+      model: "fake:m",
+      cwd: File.cwd!(),
+      handle: "worker"
+    }
+
+    assert {:ok, named} = Store.insert_session(Map.put(attrs, :id, Ecto.UUID.generate()))
+    assert named.permission_mode == nil
+    assert {:error, changeset} = Store.insert_session(Map.put(attrs, :id, Ecto.UUID.generate()))
+
+    assert Enum.any?(changeset.errors, fn {_field, {_message, opts}} ->
+             opts[:constraint] == :unique
+           end)
+
+    assert {:ok, _} =
+             Store.insert_session(Map.merge(attrs, %{id: Ecto.UUID.generate(), handle: nil}))
+
+    assert {:ok, _} =
+             Store.insert_session(Map.merge(attrs, %{id: Ecto.UUID.generate(), handle: nil}))
+
+    assert {:ok, _} =
+             Store.insert_session(
+               Map.merge(attrs, %{id: Ecto.UUID.generate(), team_id: "another-team"})
+             )
+
+    assert {:ok, default_team} =
+             Store.insert_session(
+               attrs
+               |> Map.put(:id, Ecto.UUID.generate())
+               |> Map.delete(:team_id)
+             )
+
+    assert default_team.team_id == default_team.id
+
+    assert {:ok, nil_team} =
+             Store.insert_session(Map.merge(attrs, %{id: Ecto.UUID.generate(), team_id: nil}))
+
+    assert nil_team.team_id == nil_team.id
+  end
+
   test "stores only disabled skills, by name" do
     assert Store.list_disabled_skills() == []
 

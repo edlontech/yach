@@ -26,6 +26,12 @@ defmodule Yach.Store do
   @spec list_sessions() :: [Session.t()]
   def list_sessions, do: Repo.all(from s in Session, order_by: [desc: s.updated_at])
 
+  @doc "Lists team sessions in insertion order."
+  @spec list_team(String.t()) :: [Session.t()]
+  def list_team(team_id) do
+    Repo.all(from s in Session, where: s.team_id == ^team_id, order_by: s.inserted_at)
+  end
+
   @spec insert_message(map()) :: {:ok, Message.t()} | {:error, term()}
   def insert_message(attrs) do
     attrs = Map.put(attrs, :id, Ecto.UUID.generate())

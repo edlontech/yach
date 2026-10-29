@@ -20,6 +20,7 @@ defmodule Yach.Sessions do
            Store.insert_session(%{
              id: id,
              root_session_id: id,
+             team_id: id,
              model: Keyword.fetch!(opts, :model),
              permission_mode:
                Atom.to_string(Keyword.get(opts, :mode, Yach.Permissions.Mode.default())),
@@ -42,14 +43,17 @@ defmodule Yach.Sessions do
 
   @spec fork(String.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
   def fork(id, message_id) do
+    fork_id = Ecto.UUID.generate()
+
     with {:ok, session} <- find_session(id),
          {:ok, message} <- find_message(message_id),
          {:ok, owner} <- Store.fetch_session(message.session_id),
          true <- owner.root_session_id == session.root_session_id,
          {:ok, fork} <-
            Store.insert_session(%{
-             id: Ecto.UUID.generate(),
+             id: fork_id,
              root_session_id: session.root_session_id,
+             team_id: fork_id,
              model: session.model,
              permission_mode: session.permission_mode,
              reasoning_effort: session.reasoning_effort,
@@ -74,10 +78,13 @@ defmodule Yach.Sessions do
 
   @spec list() :: [map()]
   def list do
-    Enum.map(Store.list_sessions(), fn session ->
+    Store.list_sessions()
+    |> Enum.reject(& &1.parent_session_id)
+    |> Enum.map(fn session ->
       Map.take(session, [
         :id,
         :root_session_id,
+        :team_id,
         :model,
         :permission_mode,
         :reasoning_effort,

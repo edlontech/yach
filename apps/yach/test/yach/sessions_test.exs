@@ -22,6 +22,46 @@ defmodule Yach.SessionsTest do
      end}
   end
 
+  test "starts and forks independent teams while preserving the root", %{track: track} do
+    {:ok, id} = Sessions.start(model: "fake:m")
+    track.(id)
+    assert {:ok, session} = Store.fetch_session(id)
+    assert session.team_id == id
+
+    {:ok, message} =
+      Store.insert_message(%{session_id: id, message: Sycophant.Message.user("hi")})
+
+    assert {:ok, fork_id} = Sessions.fork(id, message.id)
+    track.(fork_id)
+    assert {:ok, fork} = Store.fetch_session(fork_id)
+    assert fork.team_id == fork_id
+    assert fork.root_session_id == id
+  end
+
+  test "hides agent sessions from list", %{track: track} do
+    {:ok, id} = Sessions.start(model: "fake:m")
+    track.(id)
+
+    assert {:ok, child} =
+             Store.insert_session(%{
+               id: Ecto.UUID.generate(),
+               root_session_id: id,
+               team_id: id,
+               parent_session_id: id,
+               agent: "researcher",
+               handle: "researcher-1",
+               agent_config: %{"model" => "fake:m"},
+               model: "fake:m",
+               cwd: File.cwd!()
+             })
+
+    assert {:ok, stored} = Store.fetch_session(child.id)
+    assert stored.agent == "researcher"
+    assert stored.handle == "researcher-1"
+    assert stored.agent_config == %{"model" => "fake:m"}
+    assert [%{id: ^id, team_id: ^id}] = Sessions.list()
+  end
+
   test "start, stop, resume and list independent sessions", %{track: track} do
     {:ok, id} = Sessions.start(model: "fake:m")
     track.(id)
