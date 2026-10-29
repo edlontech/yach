@@ -56,7 +56,11 @@ defmodule Yach.Team.Server do
   from `:ui_request` events naming the member, so the team also follows the
   root's events.
 
-  Limits come from `config :yach, Yach.Team`, merged over the defaults.
+  An agent idle for its `idle_timeout` casts `{:idle_expired, id}`. The
+  team then stops it and its descendants, unless it is no longer idle or a
+  running descendant is busy: not idle, or awaiting a result.
+
+  Limits come from `Yach.Team.limits/0`.
   Workspace isolation is not available yet, so an agent defined with
   `isolation: workspace` is refused before anything is created.
   """
@@ -70,16 +74,6 @@ defmodule Yach.Team.Server do
   alias Yach.Session
   alias Yach.Session.Registry
   alias Yach.Store
-
-  @defaults [
-    depth: 3,
-    live: 8,
-    generating: 4,
-    max_hops: 6,
-    sends_per_turn: 5,
-    budget_warning: 0.8,
-    idle_timeout: :timer.minutes(30)
-  ]
 
   @statuses %{completed: :done, budget_exhausted: :partial, error: :failed, cancelled: :cancelled}
 
@@ -105,7 +99,7 @@ defmodule Yach.Team.Server do
       quiet: MapSet.new(),
       widget: :unpushed,
       usage: %{},
-      limits: Map.new(Keyword.merge(@defaults, Application.get_env(:yach, Yach.Team, [])))
+      limits: Yach.Team.limits()
     }
 
     {:ok, rows |> Enum.reduce(state, &restore(&2, &1, depth(by_id, &1))) |> push_widget()}
@@ -345,6 +339,18 @@ defmodule Yach.Team.Server do
       {:noreply, push_widget(put_in(state.members[id], member))}
     else
       _tracked_unknown_or_gone -> {:noreply, state}
+    end
+  end
+
+  # Not retried when ignored: the agent re-arms when it next enters idle.
+  def handle_cast({:idle_expired, id}, state) do
+    with %{status: status} when status != :stopped <- state.members[id],
+         :idle <- Session.status(id),
+         descendants = running_descendants(state, id),
+         false <- Enum.any?(descendants, &busy?(state, &1)) do
+      {:noreply, state |> stop_members(descendants ++ [id]) |> push_widget()}
+    else
+      _gone_or_busy -> {:noreply, state}
     end
   end
 
@@ -656,6 +662,8 @@ defmodule Yach.Team.Server do
     |> Enum.sort_by(&(-&1.depth))
     |> Enum.map(& &1.session_id)
   end
+
+  defp busy?(state, id), do: state.members[id].awaiting? or Session.status(id) != :idle
 
   # `ids` are stopped in order. A member with a task in flight reports it
   # cancelled, but not to a parent that is part of the same stop.

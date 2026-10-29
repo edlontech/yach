@@ -96,7 +96,10 @@ or comma-separated strings; entries are trimmed. `model` uses `provider:id`;
 milliseconds), and `budget_warning` is a float strictly between 0 and 1.
 Omitted scalar options remain `nil`. `isolation: workspace` is accepted in
 definitions, but spawning such an agent is refused until workspace isolation
-ships. `idle_timeout` is reserved for team messaging and has no effect yet.
+ships. An agent idle for its `idle_timeout`, the lower of the frontmatter and
+config values, is stopped with its descendants unless one of them is still
+working; it then waits for its next idle period. Roots never time out. A
+stopped agent is resumed from `/agents`.
 
 Use `/agent <name> <task>`, for example `/agent engineer fix the flaky test`,
 to spawn from the current session and receive its handle. The model uses the
@@ -135,8 +138,8 @@ config :yach, Yach.Team,
 ```
 
 The root is depth 1; live caps agents per team, and generating caps simultaneous
-agent model requests (the root never takes a slot). `max_hops`, `sends_per_turn`
-and `idle_timeout` are reserved for team messaging and are not active yet.
+agent model requests (the root never takes a slot). `max_hops` and
+`sends_per_turn` are reserved for team messaging and are not active yet.
 `max_turns` and `budget_warning` are per-agent settings; an agent's
 `budget_warning` may be higher or lower than the 0.8 default.
 

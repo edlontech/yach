@@ -13,6 +13,16 @@ defmodule Yach.Team do
   alias Yach.Error.Invalid.AgentNotFound
   alias Yach.Store
 
+  @defaults [
+    depth: 3,
+    live: 8,
+    generating: 4,
+    max_hops: 6,
+    sends_per_turn: 5,
+    budget_warning: 0.8,
+    idle_timeout: :timer.minutes(30)
+  ]
+
   @type handle :: String.t()
   @type result :: %{
           handle: handle(),
@@ -110,6 +120,18 @@ defmodule Yach.Team do
   @spec cancel_descendants(String.t()) :: :ok
   def cancel_descendants(session_id),
     do: GenServer.cast(team(session_id), {:cancel_descendants, session_id})
+
+  @doc "The team limits: `config :yach, Yach.Team` merged over the defaults."
+  @spec limits() :: %{
+          depth: pos_integer(),
+          live: pos_integer(),
+          generating: pos_integer(),
+          max_hops: pos_integer(),
+          sends_per_turn: pos_integer(),
+          budget_warning: float(),
+          idle_timeout: pos_integer()
+        }
+  def limits, do: Map.new(Keyword.merge(@defaults, Application.get_env(:yach, Yach.Team, [])))
 
   defp team(session_id) do
     {:ok, session} = Store.fetch_session(session_id)

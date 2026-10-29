@@ -132,8 +132,10 @@ defmodule Yach.Session.Server do
     )
   end
 
-  def idle(:enter, _old_state, data),
-    do: {:keep_state, status(data, :idle), [{{:timeout, :vcs}, 0, :vcs_poll}]}
+  def idle(:enter, _old_state, data) do
+    {:keep_state, status(data, :idle),
+     [{{:timeout, :vcs}, 0, :vcs_poll} | idle_expiry(data.session)]}
+  end
 
   def idle({:call, from}, {:prompt, text}, data),
     do: data |> start_turn(text) |> next_request([{:reply, from, :ok}])
@@ -189,7 +191,24 @@ defmodule Yach.Session.Server do
   def idle(:internal, :drain_queue, data), do: drain_queue(data)
   def idle(:info, :drain_notices, data), do: drain_queue(data)
 
+  def idle(:state_timeout, :idle_expired, %{session: session} = data) do
+    case Registry.whereis({:team, session.team_id}) do
+      nil -> :ok
+      team -> GenServer.cast(team, {:idle_expired, session.id})
+    end
+
+    {:keep_state, data}
+  end
+
   def idle(event, content, data), do: handle_common(:idle, event, content, data)
+
+  defp idle_expiry(%{parent_session_id: nil}), do: []
+  defp idle_expiry(session), do: [{:state_timeout, idle_timeout(session), :idle_expired}]
+
+  defp idle_timeout(%{agent_config: config}) do
+    limit = Yach.Team.limits().idle_timeout
+    min(config["idle_timeout"] || limit, limit)
+  end
 
   defp drain_queue(data) do
     if Enum.any?(data.notices, &(get_in(&1.metadata, ["agent_message", "channel"]) != true)) do
