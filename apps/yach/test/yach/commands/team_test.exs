@@ -75,9 +75,10 @@ defmodule Yach.Commands.TeamSessionTest do
     on_exit(fn -> Sessions.stop(root) end)
     {:ok, "engineer-1"} = Team.spawn(root, "engineer", "work")
     engineer = Enum.find_value(Team.roster(root), &(&1.handle == "engineer-1" && &1.session_id))
-    assert {:ok, [%{status: :done}]} = Team.wait(root, ["engineer-1"], 5_000)
+    assert {:ok, [%{status: :done, text: text}]} = Team.wait(root, ["engineer-1"], 5_000)
+    if String.starts_with?(text, "[already delivered]"), do: read_result(root)
     wait_until_idle(engineer)
-    assert_receive {:request, _spawn_request}
+    flush_requests()
     for id <- [root, engineer], do: :ok = Session.subscribe(id)
 
     assert :ok = Session.command(root, "team", "hi")
@@ -94,6 +95,30 @@ defmodule Yach.Commands.TeamSessionTest do
       assert Enum.any?(messages, &(&1.content == "[team post from operator]\nfrom teammate"))
       assert_receive %Event{type: :turn_finished, session_id: ^id}
       wait_until_idle(id)
+    end
+  end
+
+  # A result reported before the wait registered starts a turn in the root.
+  defp read_result(root, tries \\ 150) do
+    cond do
+      Enum.any?(Session.history(root), &(&1.message.metadata["agent_result"] != nil)) and
+          Session.status(root) == :idle ->
+        :ok
+
+      tries == 0 ->
+        flunk("the root never read the result")
+
+      true ->
+        Process.sleep(20)
+        read_result(root, tries - 1)
+    end
+  end
+
+  defp flush_requests do
+    receive do
+      {:request, _messages} -> flush_requests()
+    after
+      0 -> :ok
     end
   end
 

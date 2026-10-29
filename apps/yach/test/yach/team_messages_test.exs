@@ -57,9 +57,21 @@ defmodule Yach.TeamMessagesTest do
   defp spawn_settled(root, caller, agent) do
     {:ok, handle} = Team.spawn(caller, agent, "work")
     id = child_id(root, handle)
-    {:ok, [%{status: :done}]} = Team.wait(caller, [handle], 5_000)
+    {:ok, [%{status: :done, text: text}]} = Team.wait(caller, [handle], 5_000)
+    if String.starts_with?(text, "[already delivered]"), do: read_result(caller, handle)
     wait_until(fn -> Session.status(id) == :idle end)
     id
+  end
+
+  # A result reported before the wait registered starts a turn in the caller.
+  defp read_result(caller, handle) do
+    wait_until(fn ->
+      Enum.any?(
+        Session.history(caller),
+        &(&1.message.metadata["agent_result"]["handle"] == handle)
+      ) and
+        Session.status(caller) == :idle
+    end)
   end
 
   defp child_id(root, handle),
@@ -159,6 +171,67 @@ defmodule Yach.TeamMessagesTest do
     end)
 
     assert {_, %{"hop" => 4}} = List.last(notices(two))
+    settle(root)
+  end
+
+  test "operator turns start at hop 0", %{root: root} do
+    owner = self()
+    stub_model()
+    engineer = spawn_settled(root, root, "engineer")
+    scout = spawn_settled(root, engineer, "scout")
+    true_call = %Sycophant.ToolCall{id: "t", name: "bash", arguments: %{"command" => "true"}}
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
+      last = List.last(messages)
+
+      calls =
+        cond do
+          last.content == "tool block" ->
+            send(owner, {:blocked, self()})
+            receive do: (:go -> [true_call])
+
+          last.content == "block" ->
+            send(owner, {:blocked, self()})
+            receive do: (:go -> [])
+
+          match?(%{"agent_message" => %{"from" => "root"}}, last.metadata) ->
+            :ok = Team.send(scout, "root", "reply")
+            []
+
+          true ->
+            []
+        end
+
+      assistant = %Sycophant.Message{role: :assistant, content: "ok", tool_calls: calls}
+
+      {:ok,
+       %Sycophant.Response{
+         model: model,
+         text: "ok",
+         tool_calls: calls,
+         finish_reason: if(calls == [], do: :stop, else: :tool_use),
+         usage: %Sycophant.Usage{input_tokens: 1, output_tokens: 1},
+         context: %Sycophant.Context{messages: messages ++ [assistant]}
+       }}
+    end)
+
+    for id <- [root, scout], do: :ok = Session.subscribe(id)
+    :ok = Session.prompt(root, "tool block")
+    assert_receive %Event{type: :turn_started, session_id: ^root}
+    assert_receive {:blocked, request}
+    assert :ok = Team.send(root, "scout-1", "ping")
+    assert_receive %Event{type: :turn_finished, session_id: ^scout}
+    send(request, :go)
+    assert_receive %Event{type: :turn_finished, session_id: ^root}
+    refute_receive %Event{type: :turn_started, session_id: ^root}, 300
+    assert [{"[message from scout-1]\nreply", %{"hop" => 2}}] = notices(root)
+
+    :ok = Session.prompt(root, "block")
+    assert_receive {:blocked, request}
+    assert :ok = Team.send(root, "scout-1", "again")
+    send(request, :go)
+    wait_until(fn -> length(notices(scout)) == 2 end)
+    assert {"[message from root]\nagain", %{"hop" => 1}} = List.last(notices(scout))
     settle(root)
   end
 

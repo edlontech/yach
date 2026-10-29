@@ -191,6 +191,10 @@ defmodule Yach.Session.Server do
   def idle(:internal, :drain_queue, data), do: drain_queue(data)
   def idle(:info, :drain_notices, data), do: drain_queue(data)
 
+  # A running job's notice wakes the agent, which then re-arms.
+  def idle(:state_timeout, :idle_expired, %{jobs: jobs} = data) when map_size(jobs) > 0,
+    do: {:keep_state, data}
+
   def idle(:state_timeout, :idle_expired, %{session: session} = data) do
     case Registry.whereis({:team, session.team_id}) do
       nil -> :ok
@@ -418,8 +422,10 @@ defmodule Yach.Session.Server do
         steps: 0
     }
 
-    data = persist(data, Yach.Prompt.user(text, armed), false)
     broadcast(data, :turn_started, %{turn_id: turn_id})
+    # Held notices go first, so the prompt stays the last user message, and
+    # after :turn_started, so the team counts their hops in this turn.
+    data = data |> flush_notices() |> persist(Yach.Prompt.user(text, armed), false)
 
     for skill <- armed,
         do: broadcast(data, :skill_loaded, %{name: skill.name, path: skill.path, source: :user})
@@ -1043,8 +1049,11 @@ defmodule Yach.Session.Server do
          data
        ) do
     data = %{data | notices: [message_notice(message) | data.notices]}
-    if wake and state == :idle, do: send(self(), :drain_notices)
-    {:keep_state, data}
+
+    # Drained at once, so a team checking idle expiry next sees the turn.
+    if wake and state == :idle,
+      do: {:keep_state, data, [{:next_event, :internal, :drain_queue}]},
+      else: {:keep_state, data}
   end
 
   defp handle_common(_state, :info, {:team, :widget, lines}, data),

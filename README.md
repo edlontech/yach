@@ -98,7 +98,8 @@ Omitted scalar options remain `nil`. `isolation: workspace` is accepted in
 definitions, but spawning such an agent is refused until workspace isolation
 ships. An agent idle for its `idle_timeout`, the lower of the frontmatter and
 config values, is stopped with its descendants unless one of them is still
-working; it then waits for its next idle period. Roots never time out. A
+working or it has a running background job; it then waits for its next idle
+period. Roots never time out. A
 stopped agent is resumed from `/agents`.
 
 Use `/agent <name> <task>`, for example `/agent engineer fix the flaky test`,
@@ -149,7 +150,9 @@ config :yach, Yach.Team,
 
 The root is depth 1; live caps agents per team, and generating caps simultaneous
 agent model requests (the root never takes a slot). Messaging is limited by
-`max_hops` (6) and `sends_per_turn` (5); a post counts as one send. Loop-guard
+`max_hops` (6) and `sends_per_turn` (5); a post counts as one send. A message
+is one hop past the highest-hop message its sender read in the current turn, so
+each prompt starts back at hop 0. Loop-guard
 errors reach the model unchanged, for example `loop guard: send limit` or
 `loop guard: 7 hops`.
 `max_turns` and `budget_warning` are per-agent settings; an agent's

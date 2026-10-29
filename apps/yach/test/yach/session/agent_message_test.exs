@@ -49,6 +49,9 @@ defmodule Yach.Session.AgentMessageTest do
     |> Enum.filter(&match?(%{"agent_message" => _}, &1.message.metadata))
   end
 
+  defp last_user(messages, n),
+    do: for(%{role: :user, content: text} <- messages, do: text) |> Enum.take(-n)
+
   test "a post does not wake an idle session", %{id: id, server: server} do
     stub_model()
     deliver(server, false)
@@ -64,6 +67,35 @@ defmodule Yach.Session.AgentMessageTest do
     assert row.message.metadata == %{
              "agent_message" => %{"from" => "engineer-1", "hop" => 1, "channel" => true}
            }
+  end
+
+  test "held posts precede the prompt that starts a turn", %{id: id, server: server} do
+    owner = self()
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
+      send(owner, {:request, messages})
+
+      if Enum.any?(messages, &(&1.content == "block")) and
+           not Enum.any?(messages, &(&1.role == :assistant)) do
+        send(owner, {:blocked, self()})
+        receive do: (:go -> :ok)
+      end
+
+      response(model, messages)
+    end)
+
+    deliver(server, false, "idle post")
+    assert :ok = Session.prompt(id, "block")
+    assert_receive {:request, messages}
+    assert ["[team post from engineer-1]\nidle post", "block"] = last_user(messages, 2)
+
+    assert_receive {:blocked, request}
+    deliver(server, false, "busy post")
+    assert {:queued, _} = Session.prompt(id, "queued")
+    send(request, :go)
+    assert_receive {:request, messages}
+    assert ["[team post from engineer-1]\nbusy post", "queued"] = last_user(messages, 2)
+    for _turn <- 1..2, do: assert_receive(%Yach.Event{type: :turn_finished, session_id: ^id})
   end
 
   test "a post during the last request waits for the next turn", %{id: id, server: server} do

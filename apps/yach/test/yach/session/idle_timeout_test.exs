@@ -80,6 +80,11 @@ defmodule Yach.Session.IdleTimeoutTest do
 
   defp running?(id), do: Registry.whereis({:supervisor, id}) != nil
 
+  defp status_call_queued?(server) do
+    {:messages, messages} = Process.info(server, :messages)
+    Enum.any?(messages, &match?({:"$gen_call", _from, :status}, &1))
+  end
+
   defp results(id) do
     for row <- Session.history(id), result = row.message.metadata["agent_result"], do: result
   end
@@ -150,10 +155,10 @@ defmodule Yach.Session.IdleTimeoutTest do
     assert_receive {:blocked, request}
     refute_receive {:DOWN, ^ref, :process, _, _}, @timeout * 2
 
+    woken_at = System.monotonic_time(:millisecond)
     send(request, :go)
-    wait_until(fn -> Session.status(engineer) == :idle end)
-    refute_receive {:DOWN, ^ref, :process, _, _}, div(@timeout, 2)
-    assert_receive {:DOWN, ^ref, :process, _, _}, @timeout * 2
+    assert_receive {:DOWN, ^ref, :process, _, _}, @timeout * 5
+    assert System.monotonic_time(:millisecond) - woken_at >= @timeout
   end
 
   test "keeps an idle parent while a child works", %{cwd: cwd} do
@@ -180,6 +185,81 @@ defmodule Yach.Session.IdleTimeoutTest do
       end
 
     assert downs == [:scout, :engineer]
+  end
+
+  test "keeps an idle agent while its background job runs", %{cwd: cwd} do
+    File.write!(Path.join(cwd, ".yach/plugins.exs"), "%{plugins: [], safety: false}")
+    owner = self()
+
+    job = %Sycophant.ToolCall{
+      id: "job",
+      name: "bash",
+      arguments: %{
+        "command" => "while [ ! -f release ]; do sleep 0.02; done",
+        "background" => true
+      }
+    }
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
+      calls = if List.last(messages).content == "start a job", do: [job], else: []
+      if calls == [], do: send(owner, {:answered, List.last(messages).content})
+      assistant = %Sycophant.Message{role: :assistant, content: "ok", tool_calls: calls}
+
+      {:ok,
+       %Sycophant.Response{
+         model: model,
+         text: "ok",
+         tool_calls: calls,
+         finish_reason: if(calls == [], do: :stop, else: :tool_use),
+         usage: %Sycophant.Usage{input_tokens: 1, output_tokens: 1},
+         context: %Sycophant.Context{messages: messages ++ [assistant]}
+       }}
+    end)
+
+    idle_timeout(@timeout)
+    root = start_root(cwd)
+    {:ok, "engineer-1"} = Team.spawn(root, "engineer", "start a job")
+    engineer = child_id(root, "engineer-1")
+    ref = monitor(engineer)
+    assert {:ok, [%{status: :done}]} = Team.wait(root, ["engineer-1"], 5_000)
+
+    refute_receive {:DOWN, ^ref, :process, _, _}, @timeout * 3
+    File.write!(Path.join(cwd, "release"), "")
+    assert_receive {:answered, "[job j1 finished: exit 0]" <> _}, 2_000
+    assert_receive {:DOWN, ^ref, :process, _, _}, @timeout * 5
+  end
+
+  test "a message waking an agent as it expires is not lost", %{cwd: cwd} do
+    root = start_root(cwd)
+    engineer = spawn_settled(root, "engineer")
+    server = Registry.whereis({:server, engineer})
+    :ok = Session.subscribe(engineer)
+
+    :ok = :sys.suspend(server)
+    assert :ok = Team.send(root, "engineer-1", "hi")
+    GenServer.cast(Registry.whereis({:team, root}), {:idle_expired, engineer})
+    wait_until(fn -> status_call_queued?(server) end)
+    :ok = :sys.resume(server)
+
+    assert_receive %Yach.Event{type: :turn_started, session_id: ^engineer}
+    assert_receive %Yach.Event{type: :turn_finished, session_id: ^engineer}
+    assert running?(engineer)
+  end
+
+  test "survives a member dying during the expiry check", %{cwd: cwd} do
+    root = start_root(cwd)
+    engineer = spawn_settled(root, "engineer")
+    server = Registry.whereis({:server, engineer})
+    team = Registry.whereis({:team, root})
+    ref = Process.monitor(team)
+
+    :ok = :sys.suspend(server)
+    GenServer.cast(team, {:idle_expired, engineer})
+    wait_until(fn -> status_call_queued?(server) end)
+    Process.exit(server, :kill)
+
+    refute_receive {:DOWN, ^ref, :process, _, _}, 300
+    assert status(root, engineer) != :stopped
   end
 
   test "ignores an expiry once the agent is busy again", %{cwd: cwd} do

@@ -31,11 +31,13 @@ defmodule Yach.Team.Server do
   every running member. A message carries its sender's `turn_hop` plus one
   and is refused above `max_hops`; a sender gets `sends_per_turn` sends per
   turn, a post counting as one. Operator posts carry hop 0 and skip both
-  guards. Delivery raises the target's `turn_hop` and `late_hop` to the
-  message's hop. `:turn_started` clears `late_hop`; `:turn_finished` resets
-  the send count and sets `turn_hop` to `late_hop`, so a message delivered
-  while the target finishes its last request carries its hop into the turn
-  it wakes. These counters are in memory, so a team restart resets them. A
+  guards. A member's `turn_hop` is the highest hop among the message notices
+  it persisted in its current turn, read from its `:message` events and
+  cleared by `:turn_started`; `:turn_finished` resets the send count. A
+  session broadcasts a flushed notice's `:message` before it sends the model
+  request whose tool call can message the team, so on one node the team has
+  the hop before that send. These counters are in memory, so a team restart
+  resets them. A
   message from a parent to its own child is a follow-up: the child is
   awaiting again, and its next result reports back like a task's.
 
@@ -56,7 +58,8 @@ defmodule Yach.Team.Server do
   from `:ui_request` events naming the member, so the team also follows the
   root's events.
 
-  An agent idle for its `idle_timeout` casts `{:idle_expired, id}`. The
+  An agent idle for its `idle_timeout` with no background job running casts
+  `{:idle_expired, id}`. The
   team then stops it and its descendants, unless it is no longer idle or a
   running descendant is busy: not idle, or awaiting a result.
 
@@ -152,7 +155,6 @@ defmodule Yach.Team.Server do
       last_result: nil,
       delivered?: false,
       turn_hop: 0,
-      late_hop: 0,
       sent_this_turn: 0
     }
   end
@@ -269,33 +271,16 @@ defmodule Yach.Team.Server do
          {:ok, target} <- target(state, sender, to),
          {:ok, pid} <- running(target) do
       send(pid, {:agent, :message, %{from: name(sender), text: text, hop: hop, wake: true}})
-      state = state |> raise_hop(target.session_id, hop) |> count_send(from_id)
+      state = count_send(state, from_id)
       {:reply, :ok, if(target.parent_id == from_id, do: follow_up(state, target), else: state)}
     else
       {:error, _} = error -> {:reply, error, state}
     end
   end
 
-  def handle_call({:post, _from_id, text, :operator}, _from, state) do
+  def handle_call({:post, from_id, text, as}, _from, state) do
     case filled(text) do
-      :ok ->
-        message = %{from: "operator", text: text, hop: 0, wake: false}
-        {:reply, :ok, deliver_post(state, Map.keys(state.members), message)}
-
-      {:error, _} = error ->
-        {:reply, error, state}
-    end
-  end
-
-  def handle_call({:post, from_id, text, nil}, _from, state) do
-    sender = Map.fetch!(state.members, from_id)
-
-    with :ok <- filled(text),
-         {:ok, hop} <- guard(state, sender) do
-      message = %{from: name(sender), text: text, hop: hop, wake: false}
-      state = deliver_post(state, Map.keys(state.members) -- [from_id], message)
-      {:reply, :ok, count_send(state, from_id)}
-    else
+      :ok -> post(state, from_id, text, as)
       {:error, _} = error -> {:reply, error, state}
     end
   end
@@ -343,7 +328,7 @@ defmodule Yach.Team.Server do
   # Not retried when ignored: the agent re-arms when it next enters idle.
   def handle_cast({:idle_expired, id}, state) do
     with %{status: status} when status != :stopped <- state.members[id],
-         :idle <- Session.status(id),
+         true <- idle?(id),
          descendants = running_descendants(state, id),
          false <- Enum.any?(descendants, &busy?(state, &1)) do
       {:noreply, state |> stop_members(descendants ++ [id]) |> push_widget()}
@@ -356,8 +341,7 @@ defmodule Yach.Team.Server do
   def handle_info(%Event{type: :turn_finished, session_id: id, data: data}, state) do
     %{outcome: outcome, head_message_id: head} = data
 
-    state =
-      update_member(state, id, &%{&1 | turn_hop: &1.late_hop, late_hop: 0, sent_this_turn: 0})
+    state = update_member(state, id, &%{&1 | sent_this_turn: 0})
 
     quiet? = outcome == :cancelled and MapSet.member?(state.quiet, id)
     state = %{state | quiet: MapSet.delete(state.quiet, id)}
@@ -381,7 +365,7 @@ defmodule Yach.Team.Server do
   end
 
   def handle_info(%Event{type: :turn_started, session_id: id}, state) do
-    state = update_member(state, id, &%{&1 | late_hop: 0})
+    state = update_member(state, id, &%{&1 | turn_hop: 0})
     {:noreply, %{state | quiet: MapSet.delete(state.quiet, id)}}
   end
 
@@ -399,6 +383,17 @@ defmodule Yach.Team.Server do
       _ ->
         {:noreply, state}
     end
+  end
+
+  def handle_info(
+        %Event{
+          type: :message,
+          session_id: id,
+          data: %{message: %{message: %{metadata: %{"agent_message" => %{"hop" => hop}}}}}
+        },
+        state
+      ) do
+    {:noreply, update_member(state, id, &%{&1 | turn_hop: max(&1.turn_hop, hop)})}
   end
 
   def handle_info(%Event{type: :message, session_id: id, data: %{message: row}}, state)
@@ -514,15 +509,6 @@ defmodule Yach.Team.Server do
   defp name(%{parent_id: nil}), do: "root"
   defp name(member), do: member.handle
 
-  # A hop delivered during a finishing turn carries into the turn it wakes.
-  defp raise_hop(state, id, hop) do
-    update_member(
-      state,
-      id,
-      &%{&1 | turn_hop: max(&1.turn_hop, hop), late_hop: max(&1.late_hop, hop)}
-    )
-  end
-
   # The parent's next wait or notice gets the child's next result.
   defp follow_up(state, child),
     do: update_member(state, child.session_id, &%{&1 | awaiting?: true, delivered?: false})
@@ -530,17 +516,35 @@ defmodule Yach.Team.Server do
   defp count_send(state, id),
     do: update_member(state, id, &%{&1 | sent_this_turn: &1.sent_this_turn + 1})
 
-  defp deliver_post(state, ids, message) do
-    Enum.reduce(ids, state, fn id, state ->
-      case Registry.whereis({:server, id}) do
-        nil ->
-          state
+  defp post(state, _from_id, text, :operator) do
+    deliver_post(state, Map.keys(state.members), %{
+      from: "operator",
+      text: text,
+      hop: 0,
+      wake: false
+    })
 
-        pid ->
-          send(pid, {:agent, :message, message})
-          raise_hop(state, id, message.hop)
-      end
-    end)
+    {:reply, :ok, state}
+  end
+
+  defp post(state, from_id, text, nil) do
+    sender = Map.fetch!(state.members, from_id)
+
+    case guard(state, sender) do
+      {:ok, hop} ->
+        message = %{from: name(sender), text: text, hop: hop, wake: false}
+        deliver_post(state, Map.keys(state.members) -- [from_id], message)
+        {:reply, :ok, count_send(state, from_id)}
+
+      {:error, _} = error ->
+        {:reply, error, state}
+    end
+  end
+
+  defp deliver_post(state, ids, message) do
+    for id <- ids,
+        {:ok, pid} <- [running(state.members[id])],
+        do: send(pid, {:agent, :message, message})
   end
 
   # Queued tasks that died before their DOWN arrived are skipped.
@@ -661,7 +665,14 @@ defmodule Yach.Team.Server do
     |> Enum.map(& &1.session_id)
   end
 
-  defp busy?(state, id), do: state.members[id].awaiting? or Session.status(id) != :idle
+  defp busy?(state, id), do: state.members[id].awaiting? or not idle?(id)
+
+  # A member's server can die between the lookup and the call.
+  defp idle?(id) do
+    Session.status(id) == :idle
+  catch
+    :exit, _dead -> false
+  end
 
   # `ids` are stopped in order. A member with a task in flight reports it
   # cancelled, but not to a parent that is part of the same stop.
