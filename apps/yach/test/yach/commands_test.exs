@@ -14,6 +14,7 @@ defmodule Yach.CommandsTest do
              Yach.Commands.Mode,
              Yach.Commands.Plugins,
              Yach.Commands.Skill,
+             Yach.Commands.Team,
              Yach.Commands.Tools
            ]
   end

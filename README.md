@@ -102,7 +102,9 @@ working; it then waits for its next idle period. Roots never time out. A
 stopped agent is resumed from `/agents`.
 
 Use `/agent <name> <task>`, for example `/agent engineer fix the flaky test`,
-to spawn from the current session and receive its handle. The model uses the
+to spawn from the current session and receive its handle. `/team <text>` posts
+as `operator` from either the root or a teammate's session, wakes nobody, and is
+read by each member at its next model request. The model uses the
 `agents` tool: `spawn` takes `agent`, `task` and optional `context` (`fresh`, the
 default, or `fork` to inherit history); `list` shows the whole team, root first,
 then each agent with its parent, status and definition description; `wait` takes a
