@@ -244,6 +244,8 @@ config :yach, :prompt_cache,
 
 `retention` maps a model spec prefix (the text before the first `:`) to the provider's cache retention, sent on every request to that provider. `chatgpt:` models ignore it, because the ChatGPT plan route does not accept a retention setting. Valid values are Anthropic `"5m"`, `"1h"` or `"none"` (caching off) and OpenAI `"in-memory"` or `"24h"` where the model supports it; anything else makes every request to that provider fail. Anthropic `"1h"` cache writes cost 2x the input price instead of 1.25x. Any configured retention turns keepalive pings off for that provider.
 
+The status line shows `cache warm` after each model response and switches to `cache cold` once the cache is expected to have expired: 5 minutes after the last request, or the configured retention. It is an estimate; the provider decides when an entry is evicted. Sessions with retention `"none"` show no indicator.
+
 ## Background jobs
 
 Set `"background": true` on `bash` or `codemode` to run a command or script without blocking. The result gives a session-local job id such as `"j1"`. Commands expected to take longer than a minute should run in the background; the default job timeout is 30 minutes. A background codemode script runs as a whole under the job timeout, but each of its nested calls is still capped by the tool timeout (`tool_timeout`, 120 s by default). Nested calls, including `jobs`, run as `<job id>/<n>` and are listed in the finish notice's `metadata["nested_calls"]`. Background calls use the same hooks, permission rules and project trust checks as foreground calls; they are not sandboxed.

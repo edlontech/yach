@@ -58,6 +58,7 @@ defmodule Yach.Session.Server do
   @vcs_interval 3_000
   @vcs_priority 95
   @jobs_priority 90
+  @cache_priority 65
 
   def start_link(opts) do
     session = Keyword.fetch!(opts, :session)
@@ -189,6 +190,7 @@ defmodule Yach.Session.Server do
   end
 
   def idle(:internal, :drain_queue, data), do: drain_queue(data)
+
   def idle(:info, :drain_notices, data), do: drain_queue(data)
 
   # A running job's notice wakes the agent, which then re-arms.
@@ -258,23 +260,26 @@ defmodule Yach.Session.Server do
       ) do
     Process.demonitor(ref, [:flush])
     data = persist(%{data | request_ref: nil, request_pid: nil}, assistant)
+    {data, cache_actions} = touch_cache(data)
 
-    case {assistant.tool_calls || [], exhausted?(data)} do
-      {[], false} ->
-        {:next_state, :idle, data, [{:next_event, :internal, {:turn_finished, :completed}}]}
+    {state, data, actions} =
+      case {assistant.tool_calls || [], exhausted?(data)} do
+        {[], false} ->
+          {:idle, data, [{:next_event, :internal, {:turn_finished, :completed}}]}
 
-      {[], true} ->
-        {:next_state, :idle, data,
-         [{:next_event, :internal, {:turn_finished, :budget_exhausted}}]}
+        {[], true} ->
+          {:idle, data, [{:next_event, :internal, {:turn_finished, :budget_exhausted}}]}
 
-      {calls, true} ->
-        {data, actions} = fail_tools(data, calls, "budget exhausted")
-        {:next_state, :running_tools, data, actions}
+        {calls, true} ->
+          {data, actions} = fail_tools(data, calls, "budget exhausted")
+          {:running_tools, data, actions}
 
-      {calls, false} ->
-        {data, actions} = start_tools(data, calls)
-        {:next_state, :running_tools, data, actions}
-    end
+        {calls, false} ->
+          {data, actions} = start_tools(data, calls)
+          {:running_tools, data, actions}
+      end
+
+    {:next_state, state, data, cache_actions ++ actions}
   end
 
   def generating(:info, {ref, {:error, error}}, %{request_ref: ref} = data) do
@@ -1090,6 +1095,9 @@ defmodule Yach.Session.Server do
     {:keep_state, data, [{:reply, from, {:error, :unsupported}}]}
   end
 
+  defp handle_common(_state, {:timeout, :cache_cold}, :cold, data),
+    do: {:keep_state, apply_cache_segment(data, :cold)}
+
   defp handle_common(_state, _event, _content, data), do: {:keep_state, data}
 
   defp request_model(data) do
@@ -1747,6 +1755,30 @@ defmodule Yach.Session.Server do
 
     broadcast(data, :ui_segment, %{source: "core", key: "jobs", segment: segment})
     %{data | segments: segments}
+  end
+
+  # Marks the prompt cache warm and schedules the estimated expiry, after each
+  # successful model response. Re-arming replaces a pending expiry, which then
+  # fires in any state. A nil TTL means caching is off: no indicator.
+  defp touch_cache(data) do
+    case Yach.PromptCache.ttl(data.session.model) do
+      nil -> {data, []}
+      ttl -> {apply_cache_segment(data, :warm), [{{:timeout, :cache_cold}, ttl, :cold}]}
+    end
+  end
+
+  defp apply_cache_segment(data, state) do
+    {text, color} =
+      if state == :warm, do: {"cache warm", :green}, else: {"cache cold", :dark_gray}
+
+    segment = %{text: text, color: color, align: :left, priority: @cache_priority}
+
+    if data.segments[{"core", "cache"}] == segment do
+      data
+    else
+      broadcast(data, :ui_segment, %{source: "core", key: "cache", segment: segment})
+      %{data | segments: Map.put(data.segments, {"core", "cache"}, segment)}
+    end
   end
 
   defp job_notice(job, nested_calls) do
