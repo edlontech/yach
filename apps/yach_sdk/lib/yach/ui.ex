@@ -3,8 +3,9 @@ defmodule Yach.UI do
   User interface calls available to tools, commands and hooks, on the host or
   on a plugin node.
 
-  Every call is a synchronous `GenServer.call` to the session server named by
-  `context.server`; the server publishes the matching event to attached
+  Every call is a synchronous `GenServer.call` to `context.server`, except
+  interactive requests, which target `context.ui_server` when present. The
+  server publishes the matching event to attached
   clients before replying, so what a callback shows and its own completion
   arrive in order without any further protocol. The session server is a
   `gen_statem`, which accepts these calls as `{:call, from}` events.
@@ -12,6 +13,7 @@ defmodule Yach.UI do
   `confirm/3`, `input/3` and `select/4` wait for the oldest attached client
   to answer. A declined prompt is `{:ok, false}`; cancellation, timeout, no
   client and client loss are errors, never approval, input or a choice.
+  Interactive events include `agent: context[:handle]`, or `nil` without a handle.
 
   `segment/4` sets a keyed piece of the client's status line, owned by the
   calling source so plugins never overwrite each other. When the line is too
@@ -29,6 +31,8 @@ defmodule Yach.UI do
 
   @type context :: %{
           optional(:server) => pid(),
+          optional(:ui_server) => pid(),
+          optional(:handle) => String.t() | nil,
           optional(:source) => String.t(),
           optional(any()) => any()
         }
@@ -37,13 +41,15 @@ defmodule Yach.UI do
   @spec confirm(context(), String.t(), keyword()) ::
           {:ok, boolean()}
           | {:error, :timeout | :no_client | :client_lost | :cancelled | :no_session}
-  def confirm(context, prompt, opts), do: request(:confirm, context, prompt, opts)
+  def confirm(context, prompt, opts),
+    do: request(:confirm, context, prompt, opts, %{agent: Map.get(context, :handle)})
 
   @doc "Asks the user for one line of text. Options: `timeout:` in ms (default 120 000)."
   @spec input(context(), String.t(), keyword()) ::
           {:ok, String.t()}
           | {:error, :timeout | :no_client | :client_lost | :cancelled | :no_session}
-  def input(context, prompt, opts), do: request(:input, context, prompt, opts)
+  def input(context, prompt, opts),
+    do: request(:input, context, prompt, opts, %{agent: Map.get(context, :handle)})
 
   @type option :: %{label: String.t(), description: String.t() | nil}
 
@@ -68,7 +74,12 @@ defmodule Yach.UI do
     unless is_boolean(multi), do: raise(ArgumentError, "select multi must be a boolean")
 
     options = for o <- options, do: %{label: o.label, description: Map.get(o, :description)}
-    request(:select, context, prompt, opts, %{options: options, multi: multi})
+
+    request(:select, context, prompt, opts, %{
+      options: options,
+      multi: multi,
+      agent: Map.get(context, :handle)
+    })
   end
 
   defp option?(%{label: label} = option) when is_binary(label) and label != "",
@@ -76,19 +87,13 @@ defmodule Yach.UI do
 
   defp option?(_other), do: false
 
-  defp request(kind, context, prompt, opts, extra \\ nil)
-
   defp request(kind, %{server: server} = context, prompt, opts, extra)
        when is_pid(server) and is_binary(prompt) do
     timeout = Keyword.get(opts, :timeout, @default_confirm_timeout)
 
     if is_integer(timeout) and timeout >= 0 do
-      message =
-        if extra,
-          do: {:ui, kind, source(context), prompt, timeout, extra},
-          else: {:ui, kind, source(context), prompt, timeout}
-
-      GenServer.call(server, message, timeout + 1_000)
+      message = {:ui, kind, source(context), prompt, timeout, extra}
+      GenServer.call(Map.get(context, :ui_server, server), message, timeout + 1_000)
     else
       raise ArgumentError, "#{kind} timeout must be a non-negative integer"
     end

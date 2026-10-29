@@ -53,6 +53,112 @@ defmodule Yach.Session.UITest do
     id
   end
 
+  test "targets ui_server when present", %{id: id} do
+    other_id = start_session()
+    {:ok, client_id} = Session.attach_client(other_id)
+    {:ok, _} = Session.attach_client(id)
+
+    context = %{
+      server: Yach.Session.Registry.whereis({:server, id}),
+      ui_server: Yach.Session.Registry.whereis({:server, other_id}),
+      handle: "engineer-1"
+    }
+
+    caller = Task.async(fn -> Yach.UI.select(context, "Pick?", [%{label: "A"}]) end)
+
+    assert_receive %Yach.Event{
+      session_id: ^other_id,
+      type: :ui_request,
+      data: %{request_id: ref, client_id: ^client_id, agent: "engineer-1"}
+    }
+
+    assert :ok = Session.ui_reply(other_id, ref, {:ok, ["A"]})
+    assert Task.await(caller) == {:ok, ["A"]}
+    refute_received %Yach.Event{session_id: ^id, type: :ui_request}
+  end
+
+  test "interactive requests include the agent handle or nil", %{id: id} do
+    {:ok, _} = Session.attach_client(id)
+    server = Yach.Session.Registry.whereis({:server, id})
+
+    for handle <- ["engineer-1", nil], kind <- [:confirm, :input, :select] do
+      context = if handle, do: %{server: server, handle: handle}, else: %{server: server}
+
+      caller =
+        Task.async(fn ->
+          case kind do
+            :confirm -> Yach.UI.confirm(context, "Proceed?", [])
+            :input -> Yach.UI.input(context, "Name?", [])
+            :select -> Yach.UI.select(context, "Pick?", [%{label: "A"}])
+          end
+        end)
+
+      assert_receive %Yach.Event{
+        type: :ui_request,
+        data: %{request_id: ref, kind: ^kind, agent: ^handle}
+      }
+
+      reply =
+        case kind do
+          :confirm -> {:ok, true}
+          :input -> {:ok, "Ada"}
+          :select -> {:ok, ["A"]}
+        end
+
+      assert :ok = Session.ui_reply(id, ref, reply)
+      assert Task.await(caller) == reply
+    end
+  end
+
+  test "the ui_server closes the request when its caller exits", %{id: id} do
+    other_id = start_session()
+    {:ok, _} = Session.attach_client(other_id)
+
+    context = %{
+      server: Yach.Session.Registry.whereis({:server, id}),
+      ui_server: Yach.Session.Registry.whereis({:server, other_id}),
+      handle: "engineer-1"
+    }
+
+    caller = spawn(fn -> Yach.UI.input(context, "Name?", []) end)
+    on_exit(fn -> Process.exit(caller, :kill) end)
+
+    assert_receive %Yach.Event{
+      session_id: ^other_id,
+      type: :ui_request,
+      data: %{request_id: ref}
+    }
+
+    Process.exit(caller, :kill)
+
+    assert_receive %Yach.Event{
+      session_id: ^other_id,
+      type: :ui_request_closed,
+      data: %{request_id: ^ref}
+    }
+
+    assert Session.ui_reply(other_id, ref, {:ok, "Ada"}) == {:error, :unknown_request}
+  end
+
+  test "noninteractive calls still target context.server", %{id: id} do
+    other_id = start_session()
+
+    context = %{
+      server: Yach.Session.Registry.whereis({:server, id}),
+      ui_server: Yach.Session.Registry.whereis({:server, other_id})
+    }
+
+    assert :ok = Yach.UI.notify(context, "notice")
+    assert :ok = Yach.UI.segment(context, "status", "working")
+    assert :ok = Yach.UI.widget(context, "details", ["line"])
+    assert :ok = Yach.UI.open_url(context, "https://example.com")
+
+    for type <- [:ui_notify, :ui_segment, :ui_widget, :ui_open_url] do
+      assert_receive %Yach.Event{session_id: ^id, type: ^type}
+      refute_received %Yach.Event{session_id: ^other_id, type: ^type}
+    end
+  end
+
   test "a confirm request reaches the attached client and its reply resolves the call", %{id: id} do
     {:ok, client_id} = Session.attach_client(id)
     :ok = command(id, "confirm")

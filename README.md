@@ -96,6 +96,11 @@ milliseconds), and `budget_warning` is a float strictly between 0 and 1.
 Omitted scalar options remain `nil`. This defines discovery only, not agent
 execution or new slash commands.
 
+Interactive `Yach.UI.confirm/3`, `input/3` and `select/4` requests target
+`context.ui_server` when present, otherwise `context.server`. Their `:ui_request`
+events include `agent: context[:handle]` (`nil` without a handle). Notices,
+segments, widgets and URL requests continue to target `context.server`.
+
 ## Permissions
 
 Every effective tool call passes through Cedar permission rules after plugin hooks transform its arguments. Explicit `forbid` rules win over permits, including across files. With no matching rule the call asks for approval. This is a dispatch guard, not an OS sandbox.

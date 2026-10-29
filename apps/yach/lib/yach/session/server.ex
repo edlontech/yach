@@ -741,21 +741,21 @@ defmodule Yach.Session.Server do
     {:keep_state, %{data | widgets: widgets}, [{:reply, from, :ok}]}
   end
 
-  defp handle_common(_state, {:call, from}, {:ui, kind, source, prompt, timeout}, data)
+  defp handle_common(_state, {:call, from}, {:ui, kind, source, prompt, timeout, extra}, data)
        when kind in [:confirm, :input] and is_binary(prompt) and is_integer(timeout) and
-              timeout >= 0 do
-    open_request(from, kind, source, prompt, timeout, %{}, data)
+              timeout >= 0 and is_map(extra) do
+    open_request(from, kind, source, prompt, timeout, extra, data)
   end
 
   defp handle_common(
          _state,
          {:call, from},
-         {:ui, :select, source, prompt, timeout, %{options: options, multi: multi}},
+         {:ui, :select, source, prompt, timeout, %{options: options, multi: multi} = extra},
          data
        )
        when is_binary(prompt) and is_integer(timeout) and timeout >= 0 and is_list(options) and
               is_boolean(multi) do
-    open_request(from, :select, source, prompt, timeout, %{options: options, multi: multi}, data)
+    open_request(from, :select, source, prompt, timeout, extra, data)
   end
 
   defp handle_common(_state, {:call, from}, {:ui_reply, request_id, result}, data) do

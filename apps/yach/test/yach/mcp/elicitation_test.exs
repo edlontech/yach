@@ -16,7 +16,7 @@ defmodule Yach.MCP.ElicitationTest do
     def init(reply), do: {:ok, reply}
 
     @impl true
-    def handle_call({:ui, :input, _source, _prompt, _timeout}, _from, reply),
+    def handle_call({:ui, :input, _source, _prompt, _timeout, _extra}, _from, reply),
       do: {:reply, reply, reply}
   end
 
