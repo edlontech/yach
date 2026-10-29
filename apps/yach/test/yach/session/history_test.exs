@@ -72,4 +72,30 @@ defmodule Yach.Session.HistoryTest do
 
     assert History.orphaned_jobs(rows) == ["j2"]
   end
+
+  test "finds spawned agents without a result" do
+    result = fn call_id, metadata ->
+      call = %Sycophant.ToolCall{id: call_id, name: "agents", arguments: %{}}
+      message = Sycophant.Message.tool_result(call, "ok")
+      %{message: %{message | metadata: Map.merge(message.metadata, metadata)}}
+    end
+
+    notice = fn handle ->
+      message = Sycophant.Message.user("[#{handle} finished: done]")
+      meta = %{"agent_result" => %{"handle" => handle, "status" => "done"}}
+      %{message: %{message | metadata: meta}}
+    end
+
+    rows = [
+      result.("c1", %{"agent" => "engineer-1"}),
+      result.("c2", %{"agent" => "engineer-2"}),
+      result.("c3", %{"agent" => "engineer-3"}),
+      result.("c4", %{"agent" => "engineer-4"}),
+      %{message: Sycophant.Message.user("hi")},
+      notice.("engineer-1"),
+      result.("c5", %{"agent_closed" => ["engineer-3", "engineer-4"]})
+    ]
+
+    assert History.orphaned_agents(rows) == ["engineer-2"]
+  end
 end

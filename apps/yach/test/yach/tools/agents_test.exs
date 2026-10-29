@@ -18,7 +18,7 @@ defmodule Yach.Tools.AgentsTest do
                    %{"action" => "spawn", "agent" => "engineer", "task" => "fix the flaky test"},
                    input
                  ),
-                 %{session_id: "root"}
+                 %{session_id: "root", server: self(), tool_call_id: "c1"}
                )
     end
   end
@@ -94,7 +94,7 @@ defmodule Yach.Tools.AgentsTest do
             "[e-1 done]\nfixed\n\n[e-2 partial]\nprogress\n\n[e-3 failed]\nerror\n\n[e-4 cancelled]\nstopped\n\n[e-5 still running, call wait again or continue]"} =
              Agents.call(
                %{"action" => "wait", "handles" => ["e-1", "e-2", "e-3", "e-4", "e-5"]},
-               %{session_id: "root", deadline_ms: now + 5_000}
+               %{session_id: "root", deadline_ms: now + 5_000, server: self(), tool_call_id: "c1"}
              )
   end
 
@@ -136,6 +136,24 @@ defmodule Yach.Tools.AgentsTest do
 
     assert {:error, "unknown agent other-1"} =
              Agents.call(%{"action" => "stop", "handle" => "other-1"}, %{session_id: "root"})
+  end
+
+  test "stamps spawns and finished waits on the session server" do
+    context = %{session_id: "root", server: self(), tool_call_id: "c1"}
+    expect(Team, :spawn, fn "root", "engineer", "fix", _ -> {:ok, "engineer-1"} end)
+
+    assert {:ok, _} =
+             Agents.call(%{"action" => "spawn", "agent" => "engineer", "task" => "fix"}, context)
+
+    assert_received {:agent, :spawned, "engineer-1", "c1"}
+
+    expect(Team, :wait, fn "root", ["e-1", "e-2"], _ ->
+      {:ok, [%{handle: "e-1", status: :done, text: "fixed", change: nil}, {:running, "e-2"}]}
+    end)
+
+    assert {:ok, _} = Agents.call(%{"action" => "wait", "handles" => ["e-1", "e-2"]}, context)
+    assert_received {:agent, :closed, "e-1", "c1"}
+    refute_received {:agent, :closed, "e-2", _}
   end
 
   test "exposes the agents schema" do

@@ -103,6 +103,9 @@ default, or `fork` to inherit history); `list` shows descendants; `wait` takes a
 non-empty `handles` list and returns results or still-running handles before the
 call deadline; `stop` takes a `handle` and stops it and its descendants. Handles
 are scoped to the team, and callers can only list, wait for or stop descendants.
+A session resumed after its agents died before reporting (for example with the
+VM) gets one `[<handle> interrupted: resume it from /agents]` notice per agent.
+A resumed agent rejoins its running team, idle, and stops with its root.
 
 Team limits live in application config, not settings:
 

@@ -61,4 +61,27 @@ defmodule Yach.Session.History do
         open
     end)
   end
+
+  @doc """
+  Handles of agents spawned in `rows` whose result never arrived: no result
+  notice and no `wait` result closing them.
+  """
+  @spec orphaned_agents([Message.t()]) :: [String.t()]
+  def orphaned_agents(rows) do
+    Enum.reduce(rows, [], fn
+      %{message: %{role: :tool_result, metadata: %{"agent" => handle}}}, open
+      when is_binary(handle) ->
+        open ++ [handle]
+
+      %{message: %{role: :tool_result, metadata: %{"agent_closed" => handles}}}, open
+      when is_list(handles) ->
+        open -- handles
+
+      %{message: %{role: :user, metadata: %{"agent_result" => %{"handle" => handle}}}}, open ->
+        List.delete(open, handle)
+
+      _row, open ->
+        open
+    end)
+  end
 end

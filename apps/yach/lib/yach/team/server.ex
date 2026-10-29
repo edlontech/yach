@@ -6,7 +6,9 @@ defmodule Yach.Team.Server do
   Members are the team's session rows; the root is the operator session
   whose id is the `team_id`, at depth 1. `init` rebuilds members from
   `Yach.Store.list_team/1` and the running supervisors, so the process can
-  crash and restart at any time. It monitors each running member's
+  crash and restart at any time. A stopped member whose session starts again
+  casts `{:member_started, id}` and is tracked again, idle and not awaiting
+  a result. It monitors each running member's
   `Yach.Session.Supervisor`, so only real stops cascade, and subscribes to
   each agent's events to follow its status and turns.
 
@@ -265,6 +267,20 @@ defmodule Yach.Team.Server do
 
     for id <- ids, do: Task.start(fn -> Session.cancel(id) end)
     {:noreply, %{state | quiet: quiet}}
+  end
+
+  # The topic is left subscribed when a member stops, so it is renewed rather
+  # than doubled.
+  def handle_cast({:member_started, id}, state) do
+    with %{status: :stopped} = member <- state.members[id],
+         sup when is_pid(sup) <- Registry.whereis({:supervisor, id}) do
+      :ok = Session.unsubscribe(id)
+      :ok = Session.subscribe(id)
+      member = %{member | sup_ref: Process.monitor(sup), status: :idle, awaiting?: false}
+      {:noreply, push_widget(put_in(state.members[id], member))}
+    else
+      _tracked_unknown_or_gone -> {:noreply, state}
+    end
   end
 
   @impl true

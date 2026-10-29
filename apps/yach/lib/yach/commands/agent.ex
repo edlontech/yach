@@ -12,13 +12,9 @@ defmodule Yach.Commands.Agent do
   def call(args, context) do
     case String.split(String.trim(args), ~r/\s+/, parts: 2) do
       [name, task] ->
-        with {:ok, text} <-
-               Yach.Tools.Agents.call(
-                 %{"action" => "spawn", "agent" => name, "task" => task},
-                 context
-               ) do
-          Yach.UI.notify(context, text)
-        end
+        with {:ok, handle} <-
+               Yach.Tools.Agents.spawn_agent(%{"agent" => name, "task" => task}, context),
+             do: Yach.UI.notify(context, "spawned #{handle}")
 
       _missing ->
         {:error, "usage: /agent <name> <task>"}

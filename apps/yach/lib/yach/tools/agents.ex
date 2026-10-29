@@ -27,15 +27,10 @@ defmodule Yach.Tools.Agents do
   end
 
   @impl true
-  def call(%{"action" => "spawn", "agent" => agent, "task" => task} = args, context)
-      when is_binary(agent) and is_binary(task) do
-    with true <- String.trim(agent) != "" and String.trim(task) != "",
-         {:ok, mode} <- context_mode(Map.get(args, "context", "fresh")),
-         {:ok, handle} <- Team.spawn(context.session_id, agent, task, context: mode) do
+  def call(%{"action" => "spawn"} = args, context) do
+    with {:ok, handle} <- spawn_agent(args, context) do
+      send(context.server, {:agent, :spawned, handle, context.tool_call_id})
       {:ok, "spawned #{handle}"}
-    else
-      false -> {:error, "missing agent or task"}
-      {:error, reason} -> {:error, error_text(reason)}
     end
   end
 
@@ -52,8 +47,14 @@ defmodule Yach.Tools.Agents do
       timeout = max(Map.get(context, :deadline_ms, now + 120_000) - now - 2_000, 1_000)
 
       case Team.wait(context.session_id, handles, timeout) do
-        {:ok, results} -> {:ok, Enum.map_join(results, "\n\n", &render/1)}
-        {:error, text} -> {:error, text}
+        {:ok, results} ->
+          for %{handle: handle} <- results,
+              do: send(context.server, {:agent, :closed, handle, context.tool_call_id})
+
+          {:ok, Enum.map_join(results, "\n\n", &render/1)}
+
+        {:error, text} ->
+          {:error, text}
       end
     else
       {:error, "handles must be a non-empty list of strings"}
@@ -67,13 +68,32 @@ defmodule Yach.Tools.Agents do
     end
   end
 
-  def call(%{"action" => "spawn"}, _context), do: {:error, "missing agent or task"}
-
   def call(%{"action" => "wait"}, _context),
     do: {:error, "handles must be a non-empty list of strings"}
 
   def call(%{"action" => "stop"}, _context), do: {:error, "missing handle"}
   def call(_arguments, _context), do: {:error, "unknown action"}
+
+  @doc """
+  Spawns `args["agent"]` with `args["task"]` and optional `args["context"]`
+  for `context.session_id`. Unlike a `spawn` call it stamps no tool result,
+  so `/agent` uses it directly.
+  """
+  @spec spawn_agent(map(), %{session_id: String.t()}) ::
+          {:ok, Team.handle()} | {:error, String.t()}
+  def spawn_agent(%{"agent" => agent, "task" => task} = args, context)
+      when is_binary(agent) and is_binary(task) do
+    with true <- String.trim(agent) != "" and String.trim(task) != "",
+         {:ok, mode} <- context_mode(Map.get(args, "context", "fresh")),
+         {:ok, handle} <- Team.spawn(context.session_id, agent, task, context: mode) do
+      {:ok, handle}
+    else
+      false -> {:error, "missing agent or task"}
+      {:error, reason} -> {:error, error_text(reason)}
+    end
+  end
+
+  def spawn_agent(_args, _context), do: {:error, "missing agent or task"}
 
   defp context_mode("fresh"), do: {:ok, :fresh}
   defp context_mode("fork"), do: {:ok, :fork}

@@ -91,6 +91,15 @@ defmodule Yach.Session.Server do
     data =
       Enum.reduce(History.orphaned_jobs(data.history), data, &persist(&2, interrupted_notice(&1)))
 
+    own = Enum.filter(data.history, &(&1.session_id == session.id))
+
+    data =
+      session
+      |> stopped_orphans(History.orphaned_agents(own))
+      |> Enum.reduce(data, &persist(&2, agent_interrupted(&1)))
+
+    if session.parent_session_id, do: announce_member(session)
+
     :telemetry.execute(
       [:yach, :session, :start],
       %{system_time: System.system_time()},
@@ -538,6 +547,37 @@ defmodule Yach.Session.Server do
     }
   end
 
+  # Only the session's own spawns count: stamps inherited by a fork belong to
+  # another session, possibly another team. A server restart restarts only
+  # its own subtree, so agents still running will report and are not
+  # interrupted.
+  defp stopped_orphans(_session, []), do: []
+
+  defp stopped_orphans(session, handles) do
+    ids =
+      for row <- Store.list_team(session.team_id), row.handle, into: %{}, do: {row.handle, row.id}
+
+    Enum.reject(handles, &Registry.whereis({:server, Map.fetch!(ids, &1)}))
+  end
+
+  defp agent_interrupted(handle) do
+    meta = %{"agent_result" => %{"handle" => handle, "status" => "interrupted"}}
+
+    %{
+      Sycophant.Message.user("[#{handle} interrupted: resume it from /agents]")
+      | metadata: meta
+    }
+  end
+
+  # A cast, since the team's init calls this server. Without a running team
+  # the next team start finds this session itself.
+  defp announce_member(%{id: id, team_id: team_id}) do
+    case Registry.whereis({:team, team_id}) do
+      nil -> :ok
+      team -> GenServer.cast(team, {:member_started, id})
+    end
+  end
+
   defp enqueue(from, text, data) do
     if :queue.len(data.queue) >= @queue_limit do
       busy = %Yach.Error.Invalid.SessionBusy{session_id: data.session.id}
@@ -971,6 +1011,18 @@ defmodule Yach.Session.Server do
 
   defp handle_common(_state, :info, {:team, :widget, lines}, data),
     do: {:keep_state, put_widget(data, "core", "agents", lines)}
+
+  defp handle_common(_state, :info, {:agent, :spawned, handle, call_id}, data),
+    do: {:keep_state, %{data | stamps: Map.put(data.stamps, call_id, {"agent", handle})}}
+
+  defp handle_common(_state, :info, {:agent, :closed, handle, call_id}, data) do
+    stamps =
+      Map.update(data.stamps, call_id, {"agent_closed", [handle]}, fn {"agent_closed", handles} ->
+        {"agent_closed", handles ++ [handle]}
+      end)
+
+    {:keep_state, %{data | stamps: stamps}}
+  end
 
   defp handle_common(_state, :info, {:job, :closed, id, call_id}, data) do
     {data, actions} = interrupt_children(data, id, [])
