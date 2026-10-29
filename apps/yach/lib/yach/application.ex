@@ -42,7 +42,8 @@ defmodule Yach.Application do
         Yach.Session.PubSub,
         Yach.Plugin.RuntimeSupervisor,
         Yach.MCP.Supervisor,
-        Yach.Sessions
+        Yach.Sessions,
+        Yach.Teams
       ] ++ dev_children(),
       strategy: :one_for_one,
       name: Yach.Supervisor

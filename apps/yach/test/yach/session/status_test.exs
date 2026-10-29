@@ -57,6 +57,9 @@ defmodule Yach.Session.StatusTest do
     assert Session.info(id) == %{
              id: id,
              root_session_id: id,
+             team_id: id,
+             parent_session_id: nil,
+             handle: nil,
              model: "fake:m",
              cwd: cwd,
              permission_mode: :ask,

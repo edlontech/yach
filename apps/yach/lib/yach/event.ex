@@ -4,7 +4,9 @@ defmodule Yach.Event do
 
   `:turn_started` has `%{turn_id: String.t()}`; `:turn_finished` adds
   `outcome: :completed | :error | :cancelled | :budget_exhausted`, the last
-  when an agent's turn ends on its final `max_turns` step. `:text_delta` and
+  when an agent's turn ends on its final `max_turns` step, and
+  `head_message_id: String.t() | nil`, the branch head as the turn ended
+  (a queued prompt can move it before subscribers read it). `:text_delta` and
   `:reasoning_delta` have `%{text: String.t()}`. `:message` has
   `%{message: Yach.Store.Message.t()}` (the persisted row).
   `:tool_call_started` has `%{tool_call: Sycophant.ToolCall.t()}` and

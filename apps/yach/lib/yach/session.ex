@@ -128,7 +128,15 @@ defmodule Yach.Session do
   def status(id), do: call(id, :status)
 
   @spec info(String.t()) ::
-          %{id: String.t(), root_session_id: String.t(), model: String.t(), cwd: Path.t()}
+          %{
+            id: String.t(),
+            root_session_id: String.t(),
+            team_id: String.t(),
+            parent_session_id: String.t() | nil,
+            handle: String.t() | nil,
+            model: String.t(),
+            cwd: Path.t()
+          }
           | {:error, SessionNotFound.t()}
   def info(id), do: call(id, :info)
 

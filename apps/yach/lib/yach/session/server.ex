@@ -143,7 +143,14 @@ defmodule Yach.Session.Server do
   def idle({:call, from}, :cancel, data), do: {:keep_state, data, [{:reply, from, :ok}]}
 
   def idle(:internal, {:turn_finished, outcome}, data) do
-    broadcast(data, :turn_finished, %{turn_id: data.turn_id, outcome: outcome})
+    head = List.last(data.history)
+
+    broadcast(data, :turn_finished, %{
+      turn_id: data.turn_id,
+      outcome: outcome,
+      head_message_id: head && head.id
+    })
+
     notify(data, "turn_finished", turn_payload(data, outcome))
 
     :telemetry.execute(
@@ -613,7 +620,7 @@ defmodule Yach.Session.Server do
   defp handle_common(_state, {:call, from}, :info, data) do
     info =
       data.session
-      |> Map.take([:id, :root_session_id, :model, :cwd])
+      |> Map.take([:id, :root_session_id, :team_id, :parent_session_id, :handle, :model, :cwd])
       |> Map.put(:permission_mode, mode(data.session))
       |> Map.put(:reasoning_effort, effort(data.session))
 
@@ -953,6 +960,12 @@ defmodule Yach.Session.Server do
     # join the same turn.
     if state == :idle, do: send(self(), :drain_notices)
     {:keep_state, data, actions}
+  end
+
+  defp handle_common(state, :info, {:agent, :result, result}, data) do
+    data = %{data | notices: [agent_notice(result) | data.notices]}
+    if state == :idle, do: send(self(), :drain_notices)
+    {:keep_state, data}
   end
 
   defp handle_common(_state, :info, {:job, :closed, id, call_id}, data) do
@@ -1599,6 +1612,12 @@ defmodule Yach.Session.Server do
 
     meta = %{"id" => job.id, "kind" => Atom.to_string(job.kind), "status" => status}
     %{Sycophant.Message.user(text) | metadata: put_nested_calls(%{"job" => meta}, nested_calls)}
+  end
+
+  defp agent_notice(%{handle: handle, status: status, text: text}) do
+    status = Atom.to_string(status)
+    meta = %{"agent_result" => %{"handle" => handle, "status" => status}}
+    %{Sycophant.Message.user("[#{handle} finished: #{status}]\n" <> text) | metadata: meta}
   end
 
   defp put_nested_calls(metadata, []), do: metadata

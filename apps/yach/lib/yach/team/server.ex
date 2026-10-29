@@ -1,0 +1,433 @@
+defmodule Yach.Team.Server do
+  @moduledoc """
+  Serializes one team's state: membership and handles, spawn admission,
+  result routing, `wait` callers and cascading stop.
+
+  Members are the team's session rows; the root is the operator session
+  whose id is the `team_id`, at depth 1. `init` rebuilds members from
+  `Yach.Store.list_team/1` and the running supervisors, so the process can
+  crash and restart at any time. It monitors each running member's
+  `Yach.Session.Supervisor`, so only real stops cascade, and subscribes to
+  each agent's events to follow its status and turns.
+
+  A turn started by a task the team delivered (`awaiting?`) reports back
+  when it finishes: the head message text, capped with
+  `Yach.Tool.Output.tail/1`, goes to live `wait` callers or else to the
+  parent's server as `{:agent, :result, result}`, never both. Stopping an
+  agent with a task in flight reports it `:cancelled`, except to a parent
+  stopped in the same cascade. The team stops when the root's supervisor
+  goes down, after stopping every member deepest first.
+
+  Limits come from `config :yach, Yach.Team`, merged over the defaults.
+  """
+  use GenServer, restart: :transient
+
+  require Logger
+
+  alias Yach.Error.Invalid.AgentLimit
+  alias Yach.Error.Invalid.AgentNotFound
+  alias Yach.Event
+  alias Yach.Session
+  alias Yach.Session.Registry
+  alias Yach.Store
+
+  @defaults [
+    depth: 3,
+    live: 8,
+    generating: 4,
+    max_hops: 6,
+    sends_per_turn: 5,
+    budget_warning: 0.8,
+    idle_timeout: :timer.minutes(30)
+  ]
+
+  @statuses %{completed: :done, budget_exhausted: :partial, error: :failed, cancelled: :cancelled}
+
+  def start_link(team_id),
+    do: GenServer.start_link(__MODULE__, team_id, name: Registry.via({:team, team_id}))
+
+  @impl true
+  def init(team_id) do
+    rows = Store.list_team(team_id)
+    by_id = Map.new(rows, &{&1.id, &1})
+
+    state = %{
+      team_id: team_id,
+      root_id: team_id,
+      members: %{},
+      order: [],
+      handles: %{},
+      counters: %{},
+      waiters: %{},
+      limits: Map.new(Keyword.merge(@defaults, Application.get_env(:yach, Yach.Team, [])))
+    }
+
+    {:ok, Enum.reduce(rows, state, &restore(&2, &1, depth(by_id, &1)))}
+  end
+
+  # A member whose server is restarting comes back idle, so it counts as idle.
+  # NOTE: awaiting? is rebuilt as "busy now", so an operator steer running at
+  # restart reports to the parent, and a task that finished while the team was
+  # down never does; persist the flag if that matters.
+  defp restore(state, %{parent_session_id: nil} = row, 1) do
+    sup = Registry.whereis({:supervisor, row.id})
+    ref = sup && Process.monitor(sup)
+    member = member(row, 1, ref, if(sup, do: :idle, else: :stopped))
+    %{state | members: Map.put(state.members, row.id, member)}
+  end
+
+  defp restore(state, row, depth) do
+    member =
+      case Registry.whereis({:supervisor, row.id}) do
+        nil ->
+          member(row, depth, nil, :stopped)
+
+        sup ->
+          ref = Process.monitor(sup)
+          :ok = Session.subscribe(row.id)
+
+          status =
+            case Session.status(row.id) do
+              status when is_atom(status) -> status
+              {:error, _not_running} -> :idle
+            end
+
+          %{member(row, depth, ref, status) | awaiting?: status != :idle}
+      end
+
+    add(state, member)
+  end
+
+  defp member(row, depth, ref, status) do
+    %{
+      session_id: row.id,
+      handle: row.handle,
+      agent: row.agent,
+      parent_id: row.parent_session_id,
+      depth: depth,
+      sup_ref: ref,
+      status: status,
+      awaiting?: false,
+      last_result: nil
+    }
+  end
+
+  defp add(state, member) do
+    {n, ""} = member.handle |> String.replace_prefix(member.agent <> "-", "") |> Integer.parse()
+
+    %{
+      state
+      | members: Map.put(state.members, member.session_id, member),
+        order: state.order ++ [member.session_id],
+        handles: Map.put(state.handles, member.handle, member.session_id),
+        counters: Map.update(state.counters, member.agent, n, &max(&1, n))
+    }
+  end
+
+  defp depth(_by_id, %{parent_session_id: nil}), do: 1
+  defp depth(by_id, row), do: 1 + depth(by_id, Map.fetch!(by_id, row.parent_session_id))
+
+  @impl true
+  def handle_call({:spawn, caller_id, name, task, context}, _from, state) do
+    {:ok, caller} = Store.fetch_session(caller_id)
+    depth = Map.fetch!(state.members, caller_id).depth + 1
+
+    with {:ok, agent} <- fetch_agent(caller.cwd, name),
+         :ok <- allowed(caller, name),
+         :ok <- below(depth, state.limits.depth, :depth),
+         :ok <- below(live_count(state) + 1, state.limits.live, :live) do
+      n = Map.get(state.counters, name, 0) + 1
+      handle = "#{name}-#{n}"
+      # Taken before the insert, so a row left by a failed start never collides.
+      state = put_in(state.counters[name], n)
+      params = %{parent: caller, agent: agent, handle: handle, context: context}
+
+      case Yach.Sessions.start_agent(params) do
+        {:ok, child_id} ->
+          {:reply, {:ok, handle}, start_task(state, child_id, params, depth, task)}
+
+        {:error, _} = error ->
+          {:reply, error, state}
+      end
+    else
+      {:error, _} = error -> {:reply, error, state}
+    end
+  end
+
+  def handle_call({:wait, caller_id, handles, timeout_ms}, from, state) do
+    handles = Enum.uniq(handles)
+
+    case Enum.reject(handles, &descendant_handle?(state, &1, caller_id)) do
+      [unknown | _] ->
+        {:reply, {:error, "unknown agent #{unknown}"}, state}
+
+      [] ->
+        members = Enum.map(handles, &state.members[state.handles[&1]])
+
+        results =
+          for m <- members, not m.awaiting?, into: %{}, do: {m.handle, delivered(m)}
+
+        case Enum.reject(handles, &Map.has_key?(results, &1)) do
+          [] ->
+            {:reply, {:ok, Enum.map(handles, &results[&1])}, state}
+
+          pending ->
+            ref = make_ref()
+            timer = Process.send_after(self(), {:wait_timeout, ref}, timeout_ms)
+            waiter = %{from: from, handles: handles, pending: pending, results: results}
+            {:noreply, put_in(state.waiters[ref], Map.put(waiter, :timer, timer))}
+        end
+    end
+  end
+
+  def handle_call({:stop, caller_id, handle}, _from, state) do
+    if descendant_handle?(state, handle, caller_id) do
+      id = state.handles[handle]
+      {:reply, :ok, stop_members(state, running_descendants(state, id) ++ [id])}
+    else
+      {:reply, {:error, :unknown}, state}
+    end
+  end
+
+  def handle_call({:roster, caller_id}, _from, state) do
+    roster =
+      for id <- state.order,
+          descendant?(state, id, caller_id),
+          m = state.members[id] do
+        %{
+          handle: m.handle,
+          session_id: id,
+          agent: m.agent,
+          parent:
+            if(m.parent_id == state.root_id,
+              do: :root,
+              else: state.members[m.parent_id].handle
+            ),
+          status: m.status,
+          usage: %{}
+        }
+      end
+
+    {:reply, roster, state}
+  end
+
+  @impl true
+  def handle_info(%Event{type: :turn_finished, session_id: id, data: data}, state) do
+    %{outcome: outcome, head_message_id: head} = data
+
+    case state.members do
+      %{^id => %{awaiting?: true, status: status} = m} when status != :stopped ->
+        text = head |> message_text() |> Yach.Tool.Output.tail()
+
+        result = %{
+          handle: m.handle,
+          status: Map.fetch!(@statuses, outcome),
+          text: text,
+          change: nil
+        }
+
+        {:noreply, report(state, id, result, true)}
+
+      _ ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info(%Event{type: :status_changed, session_id: id, data: %{status: status}}, state) do
+    case state.members do
+      %{^id => %{status: old}} when old != :stopped ->
+        {:noreply, put_in(state.members[id].status, status)}
+
+      _ ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info(%Event{}, state), do: {:noreply, state}
+
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
+    case Enum.find(state.members, fn {_id, m} -> m.sup_ref == ref end) do
+      nil ->
+        {:noreply, state}
+
+      {id, _member} ->
+        state = stop_members(state, running_descendants(state, id) ++ [id])
+        if id == state.root_id, do: {:stop, :normal, state}, else: {:noreply, state}
+    end
+  end
+
+  def handle_info({:wait_timeout, ref}, state) do
+    case Map.pop(state.waiters, ref) do
+      {nil, _waiters} ->
+        {:noreply, state}
+
+      {waiter, waiters} ->
+        reply = Enum.map(waiter.handles, &Map.get(waiter.results, &1, {:running, &1}))
+        GenServer.reply(waiter.from, {:ok, reply})
+        {:noreply, %{state | waiters: waiters}}
+    end
+  end
+
+  defp start_task(state, child_id, params, depth, task) do
+    sup = Registry.whereis({:supervisor, child_id})
+    :ok = Session.subscribe(child_id)
+
+    row = %{
+      id: child_id,
+      handle: params.handle,
+      agent: params.agent.name,
+      parent_session_id: params.parent.id
+    }
+
+    state = add(state, member(row, depth, Process.monitor(sup), :idle))
+    :ok = Session.prompt(child_id, task)
+    put_in(state.members[child_id].awaiting?, true)
+  end
+
+  defp fetch_agent(cwd, name) do
+    case Yach.Agents.fetch(cwd, name) do
+      {:ok, agent} -> {:ok, agent}
+      :error -> {:error, %AgentNotFound{name: name}}
+    end
+  end
+
+  defp allowed(%{parent_session_id: nil}, _name), do: :ok
+
+  defp allowed(%{agent_config: %{"allowed_subagents" => names}}, name) do
+    if name in names, do: :ok, else: {:error, %AgentLimit{reason: :not_allowed}}
+  end
+
+  defp below(value, limit, _reason) when value <= limit, do: :ok
+  defp below(_value, _limit, reason), do: {:error, %AgentLimit{reason: reason}}
+
+  defp live_count(state) do
+    Enum.count(state.members, fn {id, m} -> id != state.root_id and m.status != :stopped end)
+  end
+
+  defp descendant_handle?(state, handle, ancestor_id) do
+    case state.handles do
+      %{^handle => id} -> descendant?(state, id, ancestor_id)
+      _ -> false
+    end
+  end
+
+  defp descendant?(state, id, ancestor_id) do
+    case state.members[id] do
+      %{parent_id: nil} -> false
+      %{parent_id: ^ancestor_id} -> true
+      %{parent_id: parent_id} -> descendant?(state, parent_id, ancestor_id)
+    end
+  end
+
+  defp running_descendants(state, id) do
+    state.members
+    |> Map.values()
+    |> Enum.filter(&(&1.status != :stopped and descendant?(state, &1.session_id, id)))
+    |> Enum.sort_by(&(-&1.depth))
+    |> Enum.map(& &1.session_id)
+  end
+
+  # `ids` are stopped in order. A member with a task in flight reports it
+  # cancelled, but not to a parent that is part of the same stop.
+  defp stop_members(state, ids) do
+    doomed = MapSet.new(ids)
+
+    Enum.reduce(ids, state, fn id, state ->
+      Yach.Sessions.stop(id)
+      member = state.members[id]
+      if member.sup_ref, do: Process.demonitor(member.sup_ref, [:flush])
+      state = put_in(state.members[id], %{member | status: :stopped, sup_ref: nil})
+
+      if member.awaiting? do
+        result = %{
+          handle: member.handle,
+          status: :cancelled,
+          text: "stopped before finishing its task",
+          change: nil
+        }
+
+        report(state, id, result, not MapSet.member?(doomed, member.parent_id))
+      else
+        state
+      end
+    end)
+  end
+
+  defp report(state, id, result, notify?) do
+    member = %{state.members[id] | awaiting?: false, last_result: result}
+    state = put_in(state.members[id], member)
+    {taken?, state} = feed_waiters(state, member.handle, result)
+
+    if notify? and not taken? do
+      case Registry.whereis({:server, member.parent_id}) do
+        nil ->
+          Logger.warning("dropping the result of #{member.handle}: its parent is not running")
+
+        pid ->
+          send(pid, {:agent, :result, result})
+      end
+    end
+
+    state
+  end
+
+  defp feed_waiters(state, handle, result) do
+    Enum.reduce(state.waiters, {false, state}, fn {ref, waiter}, {taken?, state} ->
+      {pid, _tag} = waiter.from
+
+      cond do
+        handle not in waiter.pending ->
+          {taken?, state}
+
+        not Process.alive?(pid) ->
+          Process.cancel_timer(waiter.timer)
+          {taken?, %{state | waiters: Map.delete(state.waiters, ref)}}
+
+        true ->
+          waiter = %{
+            waiter
+            | pending: List.delete(waiter.pending, handle),
+              results: Map.put(waiter.results, handle, result)
+          }
+
+          {true, finish_waiter(state, ref, waiter)}
+      end
+    end)
+  end
+
+  defp finish_waiter(state, ref, %{pending: []} = waiter) do
+    Process.cancel_timer(waiter.timer)
+    GenServer.reply(waiter.from, {:ok, Enum.map(waiter.handles, &waiter.results[&1])})
+    %{state | waiters: Map.delete(state.waiters, ref)}
+  end
+
+  defp finish_waiter(state, ref, waiter), do: put_in(state.waiters[ref], waiter)
+
+  # A result lost to a team restart is rebuilt from the member's head.
+  defp delivered(member) do
+    result =
+      member.last_result ||
+        %{
+          handle: member.handle,
+          status: if(member.status == :stopped, do: :cancelled, else: :done),
+          text: member.session_id |> head_text() |> Yach.Tool.Output.tail(),
+          change: nil
+        }
+
+    %{result | text: "[already delivered]\n" <> result.text}
+  end
+
+  defp head_text(id) do
+    {:ok, session} = Store.fetch_session(id)
+    message_text(session.head_message_id)
+  end
+
+  defp message_text(nil), do: ""
+
+  defp message_text(id) do
+    case Store.fetch_message(id) do
+      {:ok, %{message: %{role: :assistant, content: text}}} when is_binary(text) -> text
+      {:ok, _not_assistant_text} -> ""
+    end
+  end
+end
