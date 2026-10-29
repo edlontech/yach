@@ -191,17 +191,18 @@ defmodule Yach.Session.Server do
 
   def idle(event, content, data), do: handle_common(:idle, event, content, data)
 
-  defp drain_queue(%{notices: [_ | _]} = data),
-    do: data |> start_runtime_turn() |> next_request()
-
   defp drain_queue(data) do
-    case :queue.out(data.queue) do
-      {{:value, {id, text}}, rest} ->
-        broadcast(data, :prompt_dequeued, %{prompt_id: id, reason: :started})
-        %{data | queue: rest} |> start_turn(text) |> next_request()
+    if Enum.any?(data.notices, &(get_in(&1.metadata, ["agent_message", "channel"]) != true)) do
+      data |> start_runtime_turn() |> next_request()
+    else
+      case :queue.out(data.queue) do
+        {{:value, {id, text}}, rest} ->
+          broadcast(data, :prompt_dequeued, %{prompt_id: id, reason: :started})
+          %{data | queue: rest} |> start_turn(text) |> next_request()
 
-      {:empty, _} ->
-        {:keep_state, data}
+        {:empty, _} ->
+          {:keep_state, data}
+      end
     end
   end
 
@@ -1016,6 +1017,17 @@ defmodule Yach.Session.Server do
     {:keep_state, data}
   end
 
+  defp handle_common(
+         state,
+         :info,
+         {:agent, :message, %{from: _, text: _, hop: _, wake: wake} = message},
+         data
+       ) do
+    data = %{data | notices: [message_notice(message) | data.notices]}
+    if wake and state == :idle, do: send(self(), :drain_notices)
+    {:keep_state, data}
+  end
+
   defp handle_common(_state, :info, {:team, :widget, lines}, data),
     do: {:keep_state, put_widget(data, "core", "agents", lines)}
 
@@ -1725,6 +1737,12 @@ defmodule Yach.Session.Server do
     status = Atom.to_string(status)
     meta = %{"agent_result" => %{"handle" => handle, "status" => status}}
     %{Sycophant.Message.user("[#{handle} finished: #{status}]\n" <> text) | metadata: meta}
+  end
+
+  defp message_notice(%{from: from, text: text, hop: hop, wake: wake}) do
+    prefix = if wake, do: "message", else: "team post"
+    meta = %{"agent_message" => %{"from" => from, "hop" => hop, "channel" => not wake}}
+    %{Sycophant.Message.user("[#{prefix} from #{from}]\n#{text}") | metadata: meta}
   end
 
   defp put_nested_calls(metadata, []), do: metadata
