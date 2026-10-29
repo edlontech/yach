@@ -4,6 +4,49 @@ defmodule Yach.Permissions.RequestTest do
   alias Yach.Permissions.Request
   @moduletag :tmp_dir
 
+  test "agent attributes are carried from the tool context", %{tmp_dir: cwd} do
+    {:ok, server} = start_supervised({Policies, name: nil, home: cwd})
+    {sets, [], schema, entities} = GenServer.call(server, {:sets, cwd})
+
+    for isolated <- [true, false] do
+      request =
+        Request.build("bash", %{"command" => "ls"}, %{
+          cwd: cwd,
+          session_id: "s",
+          agent: "reviewer",
+          handle: "reviewer-1",
+          parent_agent: "engineer",
+          isolated: isolated
+        })
+
+      assert request.context["agent"] == "reviewer"
+      assert request.context["handle"] == "reviewer-1"
+      assert request.context["parent_agent"] == "engineer"
+      assert request.context["isolated"] == isolated
+
+      for {_, set} <- sets do
+        assert {:ok, _} = ExCedar.Authorizer.authorize(set, entities, request, schema: schema)
+      end
+    end
+  end
+
+  test "absent or nil agent attributes and non-boolean isolation are omitted", %{tmp_dir: cwd} do
+    ctx = %{cwd: cwd, session_id: "s"}
+
+    for attrs <- [
+          %{},
+          %{agent: nil, handle: nil, parent_agent: nil, isolated: nil},
+          %{isolated: "false"},
+          %{isolated: 0}
+        ] do
+      request = Request.build("read", %{}, Map.merge(ctx, attrs))
+
+      for key <- ["agent", "handle", "parent_agent", "isolated"] do
+        refute Map.has_key?(request.context, key)
+      end
+    end
+  end
+
   test "compound commands are conservatively identified" do
     for command <- ["a; b", "a && b", "a | b", "a > f", "a `b`", "a $(b)", "a\nb"],
         do: assert(Request.compound?(command))

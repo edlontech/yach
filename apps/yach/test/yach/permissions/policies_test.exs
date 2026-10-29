@@ -62,6 +62,32 @@ defmodule Yach.Permissions.PoliciesTest do
              evaluate(%{ctx | server: :missing_permission_server}, "read")
   end
 
+  test "forbids a tool for one agent", ctx do
+    policy =
+      ~s|forbid (principal, action == Yach::Action::"call", resource == Yach::Tool::"bash") when { context has agent && context.agent == "reviewer" };|
+
+    assert :ok = Policies.validate(ctx.server, policy)
+    path = Path.join([ctx.home, ".yach", "permissions.cedar"])
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, policy)
+
+    for {attrs, outcome, policies} <- [
+          {%{agent: "reviewer"}, :deny, ["global#policy0"]},
+          {%{agent: "engineer"}, :ask, []},
+          {%{}, :ask, []}
+        ] do
+      request =
+        Yach.Permissions.Request.build(
+          "bash",
+          %{"command" => "ls"},
+          Map.merge(%{cwd: ctx.home, session_id: "s"}, attrs)
+        )
+
+      assert {^outcome, ^policies, []} =
+               Policies.evaluate(ctx.server, Path.join(ctx.home, "project"), request)
+    end
+  end
+
   defp evaluate(ctx, tool, attrs \\ %{}) do
     request =
       struct!(Request,

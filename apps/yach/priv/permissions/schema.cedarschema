@@ -8,7 +8,8 @@ namespace Yach {
       project: String, kind: String, arguments: String,
       command?: String, compound?: Bool,
       path?: String, inside_project?: Bool, path_error?: String,
-      protected?: Bool, mcp_pass?: Bool
+      protected?: Bool, mcp_pass?: Bool,
+      agent?: String, handle?: String, parent_agent?: String, isolated?: Bool
     }
   };
 }

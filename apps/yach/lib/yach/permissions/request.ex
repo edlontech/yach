@@ -3,12 +3,13 @@ defmodule Yach.Permissions.Request do
   alias ExCedar.EntityUid
   @compound ~r/[;&|`<>\n]|\$\(/
 
-  @doc "Builds a schema-compatible request from the effective tool arguments."
+  @doc "Builds a schema-compatible request from effective tool arguments and optional agent context."
   @spec build(String.t(), map(), map()) :: ExCedar.Request.t()
-  def build(tool, arguments, %{cwd: cwd, session_id: session_id}) do
+  def build(tool, arguments, %{cwd: cwd, session_id: session_id} = tool_context) do
     context = %{"project" => cwd, "arguments" => JSON.encode!(arguments)}
     context = Map.merge(context, classification(cwd, tool))
     context = Map.merge(context, attributes(tool, arguments, cwd))
+    context = Map.merge(context, agent_attributes(tool_context))
 
     struct!(ExCedar.Request,
       principal: EntityUid.new("Yach::Session", session_id),
@@ -25,6 +26,15 @@ defmodule Yach.Permissions.Request do
   @doc "Conservatively detects command chaining, substitution and redirection."
   @spec compound?(String.t()) :: boolean()
   def compound?(command), do: Regex.match?(@compound, command)
+
+  defp agent_attributes(context) do
+    for key <- [:agent, :handle, :parent_agent, :isolated],
+        value <- [Map.get(context, key)],
+        not is_nil(value),
+        key != :isolated or is_boolean(value),
+        into: %{},
+        do: {Atom.to_string(key), value}
+  end
 
   defp classification(cwd, tool) do
     case Yach.MCP.Catalog.policy(cwd, tool) do
