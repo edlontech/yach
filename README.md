@@ -107,6 +107,17 @@ A session resumed after its agents died before reporting (for example with the
 VM) gets one `[<handle> interrupted: resume it from /agents]` notice per agent.
 A resumed agent rejoins its running team, idle, and stops with its root.
 
+In the TUI, `/agents` (or Ctrl-O) opens the team picker: the root first, then
+each agent as `<handle> (<agent>) <status> $<cost>` (`$-` when unpriced), with
+`under <parent>` for nested agents. Enter views the selected session, resuming a
+stopped agent first, and Ctrl-X stops an agent and its descendants. While you
+view an agent, the status line starts with a `root › <handle>` breadcrumb, its
+transcript replaces the root's, and prompts you send steer that agent; Ctrl-B
+returns to the root. Agent questions still reach you while you view any
+session, labeled `[handle]`. Leaving the team with `/new`, `/resume` or `/fork`
+while agents are running never blocks, but the switch notice warns
+`N agents still running in the previous team; their questions will fail until you return`.
+
 Team limits live in application config, not settings:
 
 ```elixir

@@ -4,8 +4,8 @@ defmodule YachTui.Picker do
   messages for `/fork`, models for `/models`, skills for `/skills` (showing
   and toggling their enabled state), MCP
   server status for `/mcp` and, one level down, the tools of one server
-  (`server`) with their enabled state, and auth providers for `/login` and
-  `/logout`.
+  (`server`) with their enabled state, auth providers for `/login` and
+  `/logout`, and the team for `/agents`.
 
   A label is a plain string or a styled `ExRatatui.Text`. Typing narrows
   `items` to labels whose text contains `query` (case-insensitive); `all`
@@ -30,7 +30,16 @@ defmodule YachTui.Picker do
           query: String.t(),
           selected: non_neg_integer(),
           server: String.t() | nil,
-          kind: :sessions | :messages | :models | :skills | :mcp | :mcp_tools | :login | :logout
+          kind:
+            :sessions
+            | :messages
+            | :models
+            | :skills
+            | :mcp
+            | :mcp_tools
+            | :login
+            | :logout
+            | :agents
         }
 
   @dim %Style{modifiers: [:dim]}
@@ -66,6 +75,28 @@ defmodule YachTui.Picker do
 
     %__MODULE__{items: items, all: items, kind: :sessions}
   end
+
+  @doc """
+  Builds the team picker from `Yach.Team.roster/1`: a `"root"` row (value
+  `:root`) first, then each member in spawn order as
+  `<handle> (<agent>) <status> $<cost>`, followed by `under <parent>` when
+  its parent is not the root; the value is the roster entry. Unpriced cost
+  shows as `$-`, like the team widget.
+  """
+  @spec agents([map()]) :: t()
+  def agents(roster) do
+    items = [{"root", :root} | for(member <- roster, do: {agent_label(member), member})]
+    %__MODULE__{items: items, all: items, kind: :agents}
+  end
+
+  defp agent_label(member) do
+    under = if member.parent == :root, do: "", else: "  under #{member.parent}"
+    "#{member.handle} (#{member.agent}) #{member.status} #{money(member.usage.cost)}" <> under
+  end
+
+  defp money(nil), do: "$-"
+  defp money(cost) when cost < 1, do: "$" <> :erlang.float_to_binary(cost, decimals: 4)
+  defp money(cost), do: "$" <> :erlang.float_to_binary(cost, decimals: 2)
 
   @doc "Builds a fork picker from `YachTui.Transcript.fork_candidates/1`, selecting the newest."
   @spec messages([item()]) :: t()

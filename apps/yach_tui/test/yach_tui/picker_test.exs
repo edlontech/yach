@@ -212,6 +212,39 @@ defmodule YachTui.PickerTest do
     assert label =~ "linear  global  needs_auth  0 tools  sign-in required"
   end
 
+  test "agents list the root first, then members with parent, status and cost" do
+    usage = &%{cost: &1, input_tokens: 0, output_tokens: 0}
+
+    roster = [
+      %{
+        handle: "lead-1",
+        session_id: "s-lead",
+        agent: "lead",
+        parent: :root,
+        status: :generating,
+        usage: usage.(1.5)
+      },
+      %{
+        handle: "engineer-1",
+        session_id: "s-eng",
+        agent: "engineer",
+        parent: "lead-1",
+        status: :stopped,
+        usage: usage.(nil)
+      }
+    ]
+
+    picker = Picker.agents(roster)
+    assert picker.kind == :agents
+    assert [:root | ^roster] = Enum.map(picker.items, &elem(&1, 1))
+
+    assert labels(picker) == [
+             "root",
+             "lead-1 (lead) generating $1.50",
+             "engineer-1 (engineer) stopped $-  under lead-1"
+           ]
+  end
+
   test "an empty picker has no selected value" do
     assert Picker.selected_value(Picker.messages([])) == nil
     assert Picker.selected_value(Picker.sessions([])) == nil

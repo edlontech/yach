@@ -164,6 +164,79 @@ defmodule YachTui.PopupCommandsTest do
     assert {:noreply, _, []} = YachTui.Model.handle_key(picker.([%{row | auth: nil}]), ctrl_l)
   end
 
+  @tag :tmp_dir
+  test "/agents views, returns from and stops a teammate; /new warns about it", %{
+    tmp_dir: cwd
+  } do
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
+      response(model, messages, "ok")
+    end)
+
+    File.mkdir_p!(Path.join(cwd, ".yach/agents"))
+
+    File.write!(
+      Path.join(cwd, ".yach/agents/engineer.md"),
+      "---\nname: engineer\ndescription: Builds things\n---\nYou are an engineer.\n"
+    )
+
+    :ok = Yach.ProjectTrust.grant(cwd)
+    {root, pid} = start_app(cwd: cwd)
+    {:ok, "engineer-1"} = Yach.Team.spawn(root, "engineer", "work")
+    eventually(fn -> match?([%{status: :idle}], Yach.Team.roster(root)) end)
+    mate = Enum.find_value(Yach.Team.roster(root), & &1.session_id)
+
+    submit(pid, "/agents")
+    assert_screen(pid, "team agents")
+    assert_screen(pid, ~r/engineer-1 \(engineer\) \w+ \$/)
+    press(pid, "down")
+    press(pid, "enter")
+    assert_screen(pid, "root › engineer-1")
+    assert state(pid).session_id == mate
+
+    press(pid, "o", ["ctrl"])
+    assert_screen(pid, "[enter] view  [ctrl+x] stop")
+    press(pid, "enter")
+    eventually(fn -> state(pid).session_id == root end)
+    assert state(pid).root_id == root
+
+    submit(pid, "/new")
+
+    eventually(fn ->
+      Enum.any?(state(pid).transcript.entries, &(&1.text =~ "1 agent still running"))
+    end)
+
+    new = state(pid).root_id
+    on_exit(fn -> Yach.Sessions.stop(new) end)
+    assert new != root
+  end
+
+  @tag :tmp_dir
+  test "the stop key in /agents stops the member and refreshes the list", %{tmp_dir: cwd} do
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
+      response(model, messages, "ok")
+    end)
+
+    File.mkdir_p!(Path.join(cwd, ".yach/agents"))
+
+    File.write!(
+      Path.join(cwd, ".yach/agents/engineer.md"),
+      "---\nname: engineer\ndescription: Builds things\n---\nYou are an engineer.\n"
+    )
+
+    :ok = Yach.ProjectTrust.grant(cwd)
+    {root, pid} = start_app(cwd: cwd)
+    {:ok, "engineer-1"} = Yach.Team.spawn(root, "engineer", "work")
+    eventually(fn -> match?([%{status: :idle}], Yach.Team.roster(root)) end)
+
+    press(pid, "o", ["ctrl"])
+    assert_screen(pid, "engineer-1 (engineer)")
+    press(pid, "down")
+    press(pid, "x", ["ctrl"])
+    assert_screen(pid, "engineer-1 (engineer) stopped")
+    assert state(pid).picker.selected == 1
+    assert [%{status: :stopped}] = Yach.Team.roster(root)
+  end
+
   defp start_app(opts) do
     id = start_session(opts)
     :ok = Session.subscribe(id)
@@ -177,7 +250,22 @@ defmodule YachTui.PopupCommandsTest do
     press(pid, "enter")
   end
 
-  defp press(pid, code), do: :ok = Runtime.inject_event(pid, %Key{code: code, kind: "press"})
+  defp press(pid, code, modifiers \\ []),
+    do: :ok = Runtime.inject_event(pid, %Key{code: code, kind: "press", modifiers: modifiers})
+
+  defp eventually(fun, attempts \\ 50) do
+    cond do
+      fun.() ->
+        :ok
+
+      attempts > 0 ->
+        Process.sleep(20)
+        eventually(fun, attempts - 1)
+
+      true ->
+        flunk("condition never held")
+    end
+  end
 
   defp state(pid), do: :sys.get_state(pid).user_state
 

@@ -16,6 +16,7 @@ defmodule YachTui.Commands do
     {"/skills", :skills, "pick a skill for the next prompt"},
     {"/usage", :usage, "show token and cost history"},
     {"/thinking", :thinking, "show or hide reasoning (Ctrl-T)"},
+    {"/agents", :agents, "view or stop the team's agents (Ctrl-O)"},
     {"/login", :login, "sign in to a provider (or /login <ChatGPT redirect url>)"},
     {"/logout", :logout, "sign out of a provider"},
     {"/quit", :quit, "exit"},
@@ -30,6 +31,7 @@ defmodule YachTui.Commands do
           | :skills
           | :usage
           | :thinking
+          | :agents
           | {:login, String.t()}
           | :logout
           | :quit

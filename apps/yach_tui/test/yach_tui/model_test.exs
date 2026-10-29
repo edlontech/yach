@@ -7,6 +7,7 @@ defmodule YachTui.ModelTest do
   alias Yach.Error.Invalid.SessionBusy
   alias Yach.Error.Invalid.SessionNotFound
   alias YachTui.Model
+  alias YachTui.Picker
 
   @call %ToolCall{id: "c1", name: "read", arguments: %{"path" => "a.ex"}}
 
@@ -615,6 +616,120 @@ defmodule YachTui.ModelTest do
     test "switching to another session makes it the root", %{viewing: m} do
       {m, [:attach]} = Model.effect_result(m, {:switch, "s2"}, :ok)
       assert {m.root_id, m.session_id} == {"s2", "s2"}
+    end
+  end
+
+  describe "agents picker" do
+    setup do
+      member = fn handle, id, status ->
+        %{
+          handle: handle,
+          session_id: id,
+          agent: "engineer",
+          parent: :root,
+          status: status,
+          usage: %{cost: 0.0123, input_tokens: 10, output_tokens: 5}
+        }
+      end
+
+      %{
+        roster: [
+          member.("engineer-1", "mate-1", :idle),
+          member.("engineer-2", "mate-2", :stopped)
+        ],
+        member: member
+      }
+    end
+
+    test "views an agent from the picker", %{m: m, roster: roster} do
+      assert {:noreply, _m, [{:open_picker, :agents}]} = submit(m, "/agents")
+      {picked, []} = Model.effect_result(m, {:open_picker, :agents}, roster)
+      assert {picked.focus, picked.picker.kind} == {:picker, :agents}
+
+      assert Enum.map(picked.picker.items, &elem(&1, 0)) == [
+               "root",
+               "engineer-1 (engineer) idle $0.0123",
+               "engineer-2 (engineer) stopped $0.0123"
+             ]
+
+      assert {:noreply, root, [{:view, "session-1"}]} = Model.handle_key(picked, key("enter"))
+      assert {root.picker, root.focus} == {nil, :input}
+
+      {:noreply, picked, []} = Model.handle_key(picked, key("down"))
+      assert {:noreply, _m, [{:view, "mate-1"}]} = Model.handle_key(picked, key("enter"))
+
+      {:noreply, picked, []} = Model.handle_key(picked, key("down"))
+      assert {:noreply, _m, [{:resume_view, "mate-2"}]} = Model.handle_key(picked, key("enter"))
+    end
+
+    test "the stop key stops a member and refreshes, never the root", %{
+      m: m,
+      roster: roster,
+      member: member
+    } do
+      {picked, []} = Model.effect_result(m, {:open_picker, :agents}, roster)
+      assert {:noreply, ^picked, []} = Model.handle_key(picked, key("x", ["ctrl"]))
+
+      {:noreply, picked, []} = Model.handle_key(picked, key("down"))
+
+      assert {:noreply, picked, [{:stop_agent, "engineer-1"}, {:open_picker, :agents}]} =
+               Model.handle_key(picked, key("x", ["ctrl"]))
+
+      {picked, []} = Model.effect_result(picked, {:stop_agent, "engineer-1"}, :ok)
+      refreshed = [member.("engineer-1", "mate-1", :stopped) | tl(roster)]
+      {picked, []} = Model.effect_result(picked, {:open_picker, :agents}, refreshed)
+      assert picked.picker.selected == 1
+
+      assert Picker.plain(elem(Enum.at(picked.picker.items, 1), 0)) =~
+               "engineer-1 (engineer) stopped"
+
+      {failed, []} = Model.effect_result(picked, {:stop_agent, "engineer-9"}, {:error, :unknown})
+      assert failed.notice == "no agent engineer-9 in this team"
+
+      {failed, []} = Model.effect_result(picked, {:stop_agent, "engineer-1"}, {:error, :timeout})
+      assert failed.notice == ":timeout"
+    end
+
+    test "Ctrl-O opens the picker and Esc returns to the typed text", %{m: m, roster: roster} do
+      type(m, "half a prompt")
+      assert {:noreply, m, [{:open_picker, :agents}]} = Model.handle_key(m, key("o", ["ctrl"]))
+      {m, []} = Model.effect_result(m, {:open_picker, :agents}, roster)
+      {:noreply, m, []} = Model.handle_key(m, key("esc"))
+      assert m.focus == :input
+      assert ExRatatui.textarea_get_value(m.textarea) == "half a prompt"
+    end
+
+    test "/new still starts and warns about the agents it leaves running", %{m: m} do
+      lines = ["engineer-1 idle $-", "engineer-2 generating $-"]
+      {m, []} = event(m, :ui_widget, %{source: "core", key: "agents", lines: lines})
+      assert {:noreply, m, [{:start, _opts}]} = submit(m, "/new")
+      {m, [{:switch, "s2"}]} = Model.effect_result(m, {:start, []}, {:ok, "s2"})
+      {switched, [:attach]} = Model.effect_result(m, {:switch, "s2"}, :ok)
+      assert switched.notice == "switched to s2"
+      {attached, _effects} = Model.effect_result(switched, :attach, attach_result())
+
+      assert List.last(attached.transcript.entries).text ==
+               "2 agents still running in the previous team; " <>
+                 "their questions will fail until you return"
+
+      {again, _effects} = Model.effect_result(attached, :attach, attach_result())
+      assert [%{text: "hi"}] = again.transcript.entries
+    end
+
+    test "the running count follows the root while a teammate is viewed", %{m: m} do
+      widgets = %{{"core", "agents"} => ["engineer-1 idle $-"]}
+      {m, []} = Model.effect_result(m, :attach, attach_result(widgets: widgets))
+      mate = %{id: "mate-1", model: "fake:m", cwd: "/tmp", handle: "engineer-1"}
+      {m, []} = Model.effect_result(m, {:view, "mate-1"}, attach_result(info: mate))
+      {left, [:attach]} = Model.effect_result(m, {:switch, "s2"}, :ok)
+      {left, _effects} = Model.effect_result(left, :attach, attach_result())
+      assert List.last(left.transcript.entries).text =~ "1 agent still running"
+
+      {m, []} = event(m, :ui_widget, %{source: "core", key: "agents", lines: nil})
+      assert m.widgets == %{}
+      {left, [:attach]} = Model.effect_result(m, {:switch, "s2"}, :ok)
+      {left, _effects} = Model.effect_result(left, :attach, attach_result())
+      assert [%{text: "hi"}] = left.transcript.entries
     end
   end
 

@@ -5,7 +5,7 @@ defmodule YachTui.App do
 
   It routes terminal input and session events into the Model, runs the
   effects the Model returns against `Yach.Session`, `Yach.Sessions`,
-  `Yach.Auth.ChatGPT` and `Yach.Auth.ApiKey`, and
+  `Yach.Team`, `Yach.Auth.ChatGPT` and `Yach.Auth.ApiKey`, and
   feeds each outcome back with `YachTui.Model.effect_result/3`. These are the
   only side effects in the client besides headless measurement.
 
@@ -138,6 +138,8 @@ defmodule YachTui.App do
   defp execute({:dequeue, prompt_id}, model), do: Session.dequeue(model.session_id, prompt_id)
   defp execute({:open_picker, :sessions}, _model), do: Sessions.list()
   defp execute({:open_picker, :models}, _model), do: Yach.Models.available()
+  defp execute({:open_picker, :agents}, model), do: Yach.Team.roster(model.root_id)
+  defp execute({:stop_agent, handle}, model), do: Yach.Team.stop(model.root_id, handle)
   defp execute({:usage_report, period}, _model), do: Yach.Usage.report(period)
   defp execute({:open_picker, :skills}, model), do: Yach.Skills.catalog(model.cwd)
 

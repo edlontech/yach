@@ -23,7 +23,16 @@ defmodule YachTui.Model do
   are accepted from the root topic and answered to the root; every other
   event is applied only from the viewed session. `{:view, id}` swaps the
   viewed session without touching the root attachment, and Ctrl-B returns to
-  the root.
+  the root. `/agents` and Ctrl-O open the team picker, where Enter views a
+  member (resuming it first when stopped) and Ctrl-X stops one.
+
+  `running_agents` is the number of lines in the root's `core`/`agents`
+  widget, which has one line per live (not stopped) member; only lines are
+  counted, never their text, and the team re-pushes the widget when the root
+  restarts. It follows the root whichever session is viewed. Switching away
+  while it is positive (`/new`, `/resume`, `/fork`) keeps the count in
+  `left_running` until the attach that follows, which writes a transcript
+  line warning that their questions will fail; the switch is never blocked.
 
   `dialogs` is left out of `inspect/1` because an API key dialog holds the
   typed secret.
@@ -44,6 +53,8 @@ defmodule YachTui.Model do
   defstruct session_id: nil,
             root_id: nil,
             handle: nil,
+            running_agents: 0,
+            left_running: 0,
             model_name: nil,
             permission_mode: :ask,
             reasoning_effort: nil,
@@ -80,7 +91,15 @@ defmodule YachTui.Model do
           | :cancel
           | {:dequeue, String.t()}
           | {:open_picker,
-             :sessions | :models | :skills | :mcp | {:mcp_tools, String.t()} | :login | :logout}
+             :sessions
+             | :models
+             | :skills
+             | :mcp
+             | {:mcp_tools, String.t()}
+             | :login
+             | :logout
+             | :agents}
+          | {:stop_agent, String.t()}
           | {:usage_report, Yach.Usage.period()}
           | {:mcp_server, String.t(), boolean()}
           | {:mcp_tool, String.t(), String.t(), boolean()}
@@ -133,6 +152,8 @@ defmodule YachTui.Model do
           session_id: String.t(),
           root_id: String.t(),
           handle: String.t() | nil,
+          running_agents: non_neg_integer(),
+          left_running: non_neg_integer(),
           model_name: String.t() | nil,
           permission_mode: :ask | :auto | :yolo,
           reasoning_effort: Yach.Session.reasoning_effort() | nil,
@@ -181,13 +202,24 @@ defmodule YachTui.Model do
   deferred transcript measurement runs only then. While a teammate is
   viewed, the root's asks and their closings still apply and a root restart
   re-attaches; any other event from a session other than the viewed one (left
-  in the mailbox after a switch or view) is ignored.
+  in the mailbox after a switch or view) is ignored. The root's team widget
+  updates `running_agents` either way.
   """
   @spec apply_event(t(), Yach.Event.t(), boolean()) :: {t(), [effect()]}
   def apply_event(model, event, quiet? \\ true)
 
-  def apply_event(%__MODULE__{root_id: root, session_id: id} = model, %Yach.Event{} = e, quiet?)
-      when e.session_id == root and id != root do
+  def apply_event(
+        %__MODULE__{root_id: root} = model,
+        %Yach.Event{session_id: root, type: :ui_widget, data: %{source: "core", key: "agents"}} =
+          e,
+        quiet?
+      ),
+      do: route(%{model | running_agents: length(e.data.lines || [])}, e, quiet?)
+
+  def apply_event(model, event, quiet?), do: route(model, event, quiet?)
+
+  defp route(%__MODULE__{root_id: root, session_id: id} = model, %Yach.Event{} = e, quiet?)
+       when e.session_id == root and id != root do
     case e.type do
       type when type in [:ui_request, :ui_request_closed] -> apply_own(model, e, quiet?)
       :session_started -> {%{model | notice: "session recovered"}, [:attach]}
@@ -195,11 +227,11 @@ defmodule YachTui.Model do
     end
   end
 
-  def apply_event(%__MODULE__{session_id: id} = model, %Yach.Event{session_id: other}, _quiet?)
-      when other != id,
-      do: {model, []}
+  defp route(%__MODULE__{session_id: id} = model, %Yach.Event{session_id: other}, _quiet?)
+       when other != id,
+       do: {model, []}
 
-  def apply_event(model, event, quiet?), do: apply_own(model, event, quiet?)
+  defp route(model, event, quiet?), do: apply_own(model, event, quiet?)
 
   defp apply_own(model, %Yach.Event{type: type, data: data}, quiet?) do
     {model, effects} = event(model, type, data)
@@ -343,7 +375,7 @@ defmodule YachTui.Model do
       if viewed == m.session_id, do: m, else: notice(m, "teammate unavailable, viewing the root")
 
     m = %{load(%{m | session_id: viewed}, r) | client_id: r[:client_id], dialogs: []}
-    clock(ask_trust(m, r[:ask_trust?], info.cwd))
+    clock(m |> ask_trust(r[:ask_trust?], info.cwd) |> warn_left())
   end
 
   defp result(m, :attach, {:error, error}), do: {notice(m, message(error)), []}
@@ -422,10 +454,14 @@ defmodule YachTui.Model do
 
   defp result(m, {:switch, id}, :ok) do
     still_running = if m.status == :idle, do: "", else: "; previous session still running"
-
-    {notice(%{m | session_id: id, root_id: id}, "switched to #{short(id)}" <> still_running),
-     [:attach]}
+    m = %{m | session_id: id, root_id: id, running_agents: 0, left_running: m.running_agents}
+    {notice(m, "switched to #{short(id)}" <> still_running), [:attach]}
   end
+
+  defp result(m, {:stop_agent, handle}, {:error, :unknown}),
+    do: {notice(m, "no agent #{handle} in this team"), []}
+
+  defp result(m, {:stop_agent, _handle}, {:error, error}), do: {notice(m, message(error)), []}
 
   defp result(m, {:timer, :start}, {:ok, timer}), do: {%{m | timer: timer}, []}
   defp result(m, {:timer, :stop}, _result), do: {%{m | timer: nil}, []}
@@ -498,7 +534,13 @@ defmodule YachTui.Model do
         widgets: r[:widgets] || %{},
         segments: r[:segments] || %{}
     }
+    |> count_agents()
   end
+
+  defp count_agents(%__MODULE__{session_id: root, root_id: root} = m),
+    do: %{m | running_agents: length(m.widgets[{"core", "agents"}] || [])}
+
+  defp count_agents(m), do: m
 
   defp clock(%__MODULE__{status: :idle} = m), do: {%{m | turn_started_at: nil}, stop_timer(m)}
 
@@ -555,6 +597,10 @@ defmodule YachTui.Model do
     do: {m, [{:set_mode, Yach.Permissions.Mode.next(m.permission_mode)}]}
 
   defp key(m, %Key{code: "t", modifiers: ["ctrl"]}), do: {toggle_reasoning(m), []}
+
+  defp key(%__MODULE__{focus: focus} = m, %Key{code: "o", modifiers: ["ctrl"]})
+       when focus != :usage_view,
+       do: {m, [{:open_picker, :agents}]}
 
   defp key(%__MODULE__{session_id: id, root_id: root} = m, %Key{code: "b", modifiers: ["ctrl"]})
        when id != root,
@@ -671,6 +717,16 @@ defmodule YachTui.Model do
     end
   end
 
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :agents} = picker} = m, %Key{
+         code: "x",
+         modifiers: ["ctrl"]
+       }) do
+    case Picker.selected_value(picker) do
+      %{handle: handle} -> {m, [{:stop_agent, handle}, {:open_picker, :agents}]}
+      _root_or_none -> {m, []}
+    end
+  end
+
   defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :skills} = picker} = m, %Key{
          code: " ",
          modifiers: []
@@ -706,6 +762,9 @@ defmodule YachTui.Model do
       {:login, provider} -> {ask_api_key(closed, provider), []}
       {:logout, %{id: :chatgpt}} -> {closed, [:logout]}
       {:logout, provider} -> {closed, [{:delete_api_key, provider}]}
+      {:agents, :root} -> {closed, [{:view, m.root_id}]}
+      {:agents, %{status: :stopped, session_id: id}} -> {closed, [{:resume_view, id}]}
+      {:agents, %{session_id: id}} -> {closed, [{:view, id}]}
     end
   end
 
@@ -857,6 +916,7 @@ defmodule YachTui.Model do
   defp submit(m, _text, {:command, :skills}), do: {m, [{:open_picker, :skills}]}
   defp submit(m, _text, {:command, :usage}), do: {m, [{:usage_report, :week}]}
   defp submit(m, _text, {:command, :thinking}), do: {toggle_reasoning(m), []}
+  defp submit(m, _text, {:command, :agents}), do: {m, [{:open_picker, :agents}]}
   defp submit(m, _text, {:command, {:login, ""}}), do: {m, [{:open_picker, :login}]}
   defp submit(m, _text, {:command, {:login, url}}), do: {m, [{:login, {:complete, url}}]}
   defp submit(m, _text, {:command, :logout}), do: {m, [{:open_picker, :logout}]}
@@ -931,9 +991,9 @@ defmodule YachTui.Model do
   Opens a picker over sessions (from `Yach.Sessions.list/0`), fork candidates,
   models (from `Yach.Models.available/0`), skills (from `Yach.Skills.catalog/2`)
   MCP servers (from `Yach.MCP.Catalog.servers/1`), the tools of one server
-  (from `Yach.MCP.Catalog.tools/2`) or auth providers for `/login` and
-  `/logout`. Reopening the server or skill list over itself keeps the cursor
-  and filter.
+  (from `Yach.MCP.Catalog.tools/2`), auth providers for `/login` and
+  `/logout`, or the team (from `Yach.Team.roster/1`). Reopening the server,
+  skill or team list over itself keeps the cursor and filter.
   """
   @spec open_picker(
           t(),
@@ -944,7 +1004,8 @@ defmodule YachTui.Model do
           | :mcp
           | {:mcp_tools, String.t()}
           | :login
-          | :logout,
+          | :logout
+          | :agents,
           [term()]
         ) :: t()
   def open_picker(model, :sessions, items),
@@ -973,6 +1034,15 @@ defmodule YachTui.Model do
 
   def open_picker(model, :mcp, items),
     do: %{model | picker: Picker.mcp(items), focus: :picker}
+
+  def open_picker(%__MODULE__{picker: %Picker{kind: :agents} = old} = model, :agents, items) do
+    picker = Picker.filter(Picker.agents(items), old.query)
+    selected = min(old.selected, max(length(picker.items) - 1, 0))
+    %{model | picker: %{picker | selected: selected}, focus: :picker}
+  end
+
+  def open_picker(model, :agents, items),
+    do: %{model | picker: Picker.agents(items), focus: :picker}
 
   def open_picker(model, {:mcp_tools, server}, items),
     do: %{model | picker: Picker.mcp_tools(server, items), focus: :picker}
@@ -1062,6 +1132,17 @@ defmodule YachTui.Model do
   defp message(error), do: inspect(error)
 
   defp short(id), do: String.slice(id, 0, 8)
+
+  defp warn_left(%__MODULE__{left_running: 0} = m), do: m
+
+  defp warn_left(%__MODULE__{left_running: count} = m) do
+    agents = if count == 1, do: "1 agent", else: "#{count} agents"
+
+    text =
+      "#{agents} still running in the previous team; their questions will fail until you return"
+
+    say(%{m | left_running: 0}, text)
+  end
 
   defp now, do: System.monotonic_time(:millisecond)
 

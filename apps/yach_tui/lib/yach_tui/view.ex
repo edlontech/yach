@@ -285,6 +285,7 @@ defmodule YachTui.View do
 
   defp hint(%{kind: :mcp_tools}), do: "[space] toggle  [esc] back"
   defp hint(%{kind: :skills}), do: "[space] on/off  [enter] use  [esc] close"
+  defp hint(%{kind: :agents}), do: "[enter] view  [ctrl+x] stop  [esc] close"
   defp hint(_picker), do: "[enter] select  [esc] close"
 
   defp title(%{kind: :sessions}), do: "resume session"
@@ -297,6 +298,7 @@ defmodule YachTui.View do
   defp title(%{kind: :mcp}), do: "MCP servers"
   defp title(%{kind: :login}), do: "sign in to"
   defp title(%{kind: :logout}), do: "sign out of"
+  defp title(%{kind: :agents}), do: "team agents"
 
   defp title(%{kind: :mcp_tools, server: server, all: items}),
     do: "#{server} tools (#{Enum.count(items, &elem(&1, 1).enabled)}/#{length(items)} on)"
