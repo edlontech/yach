@@ -21,7 +21,7 @@ defmodule Yach.Agent do
     isolation: :none
   ]
 
-  @type scope :: :project_yach | :project_agents | :home_yach | :home_agents | :plugin
+  @type scope :: :project_yach | :project_agents | :home_yach | :home_agents | :plugin | :builtin
   @type t :: %__MODULE__{
           name: String.t(),
           description: String.t(),

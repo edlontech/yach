@@ -34,24 +34,24 @@ defmodule Yach.AgentsTest do
     assert agent.plugin == nil
 
     assert Enum.map(Agents.list(cwd, opts), & &1.scope) ==
-             [:project_yach, :project_yach, :project_agents, :home_yach, :home_agents]
+             [:project_yach, :project_yach, :project_agents, :home_yach, :home_agents, :builtin]
 
     assert {:ok, %{description: "home yach"}} =
              Agents.fetch(cwd, "same", home: home, trusted?: false, plugin_dirs: [])
 
     assert Enum.all?(
              Agents.list(cwd, home: home, trusted?: false, plugin_dirs: []),
-             &(&1.scope in [:home_yach, :home_agents])
+             &(&1.scope in [:home_yach, :home_agents, :builtin])
            )
 
     assert :error = Agents.fetch(cwd, "missing", opts)
 
-    assert Agents.list(Path.join(cwd, "empty"),
-             home: Path.join(home, "empty"),
-             trusted?: false,
-             plugin_dirs: []
-           ) ==
-             []
+    assert [%{name: "general-purpose", scope: :builtin}] =
+             Agents.list(Path.join(cwd, "empty"),
+               home: Path.join(home, "empty"),
+               trusted?: false,
+               plugin_dirs: []
+             )
   end
 
   test "parses optional fields and trims both list formats", %{cwd: cwd, home: home} do
@@ -133,7 +133,8 @@ defmodule Yach.AgentsTest do
 
     log =
       capture_log(fn ->
-        assert [%{name: "valid"}] = Agents.list(cwd, home: home, trusted?: true, plugin_dirs: [])
+        assert [%{name: "valid"}, %{name: "general-purpose", scope: :builtin}] =
+                 Agents.list(cwd, home: home, trusted?: true, plugin_dirs: [])
       end)
 
     for {field, path} <- paths do
@@ -155,15 +156,17 @@ defmodule Yach.AgentsTest do
     assert Agents.dirs(cwd, home, opts) == [
              {:home_yach, Path.join(home, ".yach/agents"), nil},
              {:home_agents, Path.join(home, ".agents/agents"), nil},
-             {:plugin, dir, "example"}
+             {:plugin, dir, "example"},
+             {:builtin, Application.app_dir(:yach, "priv/agents"), nil}
            ]
 
     assert [
              %{name: "same", scope: :home_agents, plugin: nil},
-             %{name: "helper", scope: :plugin, plugin: "example"}
+             %{name: "helper", scope: :plugin, plugin: "example"},
+             %{name: "general-purpose", scope: :builtin, plugin: nil}
            ] = Agents.list(cwd, opts)
 
-    assert [%{name: "same"}] =
+    assert [%{name: "same"}, %{name: "general-purpose", scope: :builtin}] =
              Agents.list(cwd, home: home, trusted?: false, plugin_dirs: [])
   end
 

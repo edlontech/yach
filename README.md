@@ -58,9 +58,17 @@ The TUI shows `session recovered` and the next prompt works without restarting. 
 
 ## Agents
 
+**General Purpose** (`general-purpose`) is built in, so no agent files are needed.
+Use `/agent general-purpose <task>` or spawn it with the `agents` tool. It uses
+the main session's current model and reasoning effort at spawn time, with the
+main session's live permission mode. Nested spawns keep any stricter parent
+permission mode, tool allowlist and delegation limits. From the main session it
+can delegate to any currently available agent, within the normal team limits.
+History is separate by default; the tool's `context: fork` copies context.
+
 `Yach.Agents.list/2` discovers `*.md` files in `<project>/.yach/agents`,
 `<project>/.agents/agents`, `~/.yach/agents`, then `~/.agents/agents`.
-Ready plugins may list source-relative folders under manifest `"agents"`; their definitions come after home folders, just like plugin skills.
+Ready plugins may list source-relative folders under manifest `"agents"`; their definitions come after home folders, just like plugin skills. Built-in definitions come last, so a file named by frontmatter `name: general-purpose` can override the built-in; overrides use the normal definition settings and inheritance rules.
 Project folders are included only after trust is granted. The first definition
 with a given frontmatter `name` wins, regardless of filename. Definitions are
 re-read on each lookup; invalid files are skipped with a warning naming the path

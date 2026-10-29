@@ -75,6 +75,8 @@ defmodule Yach.Sessions do
 
   The agent's body is the system prompt; its `model` and `effort` default to
   the parent's, and a nil `mode` stores a nil `permission_mode` (inherit).
+  Built-in General Purpose uses the team's root model and effort instead,
+  while inheriting the caller's tool and subagent permissions.
   The rest of the definition is snapshotted in `agent_config` with string
   keys. `:fresh` starts with an empty history; `:fork` starts at the parent's
   head, or just before the earliest assistant message in the parent's chain
@@ -95,6 +97,8 @@ defmodule Yach.Sessions do
         context: context
       })
       when is_binary(team_id) do
+    settings = inherited_settings(agent, parent)
+
     with {:ok, session} <-
            Store.insert_session(%{
              id: Ecto.UUID.generate(),
@@ -103,11 +107,11 @@ defmodule Yach.Sessions do
              parent_session_id: parent.id,
              agent: agent.name,
              handle: handle,
-             agent_config: agent_config(agent),
-             model: agent.model || parent.model,
+             agent_config: agent_config(agent, parent),
+             model: agent.model || settings.model,
              permission_mode: agent.mode && Atom.to_string(agent.mode),
              reasoning_effort:
-               if(agent.effort, do: Atom.to_string(agent.effort), else: parent.reasoning_effort),
+               if(agent.effort, do: Atom.to_string(agent.effort), else: settings.reasoning_effort),
              system_prompt: agent.body,
              cwd: parent.cwd,
              head_message_id: agent_head(parent, context)
@@ -140,6 +144,25 @@ defmodule Yach.Sessions do
       ])
     end)
   end
+
+  defp inherited_settings(%Yach.Agent{scope: :builtin, name: "general-purpose"}, parent) do
+    {:ok, root} = Store.fetch_session(parent.team_id)
+    root
+  end
+
+  defp inherited_settings(_agent, parent), do: parent
+
+  defp agent_config(%Yach.Agent{scope: :builtin, name: "general-purpose"} = agent, parent) do
+    permissions =
+      case parent.agent_config do
+        nil -> %{"allowed_subagents" => Enum.map(Yach.Agents.list(parent.cwd), & &1.name)}
+        config -> Map.take(config, ["tools", "allowed_subagents"])
+      end
+
+    Map.merge(agent_config(agent), permissions)
+  end
+
+  defp agent_config(agent, _parent), do: agent_config(agent)
 
   defp agent_config(agent) do
     %{

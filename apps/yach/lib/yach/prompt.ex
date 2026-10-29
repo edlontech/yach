@@ -18,7 +18,7 @@ defmodule Yach.Prompt do
   @agents_intro """
   # Agents
 
-  Agents are specialists you can spawn with the `agents` tool to work in \
+  Agents are teammates you can spawn with the `agents` tool to work in \
   parallel. Spawn one when a task matches its description.
   """
 

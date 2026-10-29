@@ -1,5 +1,5 @@
 defmodule Yach.Agents do
-  @moduledoc "Discovers agent definitions in precedence order, excluding untrusted project folders."
+  @moduledoc "Discovers agent definitions in precedence order, with built-in defaults and trusted project folders."
 
   require Logger
 
@@ -10,7 +10,8 @@ defmodule Yach.Agents do
 
   `trusted?:` (default `Yach.ProjectTrust.trusted?/1`) decides whether the
   project folders are included; `plugin_dirs:` (default
-  `Yach.Plugins.agent_dirs(cwd)`) are appended. Entries are `{scope, dir, plugin_id}`,
+  `Yach.Plugins.agent_dirs(cwd)`) follow home folders, then built-in definitions.
+  Entries are `{scope, dir, plugin_id}`,
   where `plugin_id` is `nil` outside plugins.
   """
   @spec dirs(Path.t(), Path.t(), keyword()) :: [{Agent.scope(), Path.t(), String.t() | nil}]
@@ -32,7 +33,9 @@ defmodule Yach.Agents do
       [
         {:home_yach, Path.join(home, ".yach/agents"), nil},
         {:home_agents, Path.join(home, ".agents/agents"), nil}
-      ] ++ for({id, dir} <- plugins, do: {:plugin, dir, id})
+      ] ++
+      for({id, dir} <- plugins, do: {:plugin, dir, id}) ++
+      [{:builtin, Application.app_dir(:yach, "priv/agents"), nil}]
   end
 
   @doc "Lists the agents visible from `cwd`; `home:` defaults to the user's home, other options as `dirs/3`."

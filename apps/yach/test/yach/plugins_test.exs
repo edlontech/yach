@@ -202,7 +202,8 @@ defmodule Yach.PluginsTest do
 
     assert [
              %{name: "same", scope: :home_agents, plugin: nil},
-             %{name: "helper", scope: :plugin, plugin: "yach_fixture", description: "plugin"}
+             %{name: "helper", scope: :plugin, plugin: "yach_fixture", description: "plugin"},
+             %{name: "general-purpose", scope: :builtin, plugin: nil}
            ] = Yach.Agents.list(ctx.cwd, home: agent_home)
   end
 
