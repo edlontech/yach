@@ -16,7 +16,9 @@ defmodule Yach.Provider do
   `session:` is a stable id for the conversation, used as the prompt cache
   key so consecutive turns hit the provider's cache. The ChatGPT plan route
   ignores the body key and routes by the `session_id` header instead, which
-  Sycophant sends when the credentials carry `:session_id`.
+  Sycophant sends when the credentials carry `:session_id`. When
+  `Yach.PromptCache.retention/1` is set for the model spec's provider prefix,
+  it is sent as `cache_retention`.
 
   `reasoning_effort:` is sent only when LLMDB does not mark the model as
   non-reasoning. For Anthropic it also raises `max_tokens` to the model's
@@ -43,7 +45,7 @@ defmodule Yach.Provider do
         ) ::
           {:ok, Sycophant.Message.t()} | {:error, Yach.Error.Provider.RequestFailed.t()}
   def request(model, system_prompt, history, stream, opts) do
-    result = dispatch(model, system_prompt, history, stream, opts)
+    result = dispatch(model, system_prompt, history, stream, opts, retention(model))
 
     with {:ok, message} <- result,
          do: Yach.Usage.record(model, message.metadata["usage"], opts[:usage])
@@ -51,11 +53,16 @@ defmodule Yach.Provider do
     result
   end
 
-  defp dispatch("chatgpt:" <> slug, system_prompt, history, stream, opts) do
+  defp dispatch("chatgpt:" <> slug, system_prompt, history, stream, opts, extra) do
     with {:ok, token} <- Yach.Auth.ChatGPT.access_token(),
          {:error, %RequestFailed{cause: cause} = failed} <-
-           generate("openai:" <> slug, system_prompt, history, stream, opts,
-             credentials: chat_gpt_credentials(token, opts[:session])
+           generate(
+             "openai:" <> slug,
+             system_prompt,
+             history,
+             stream,
+             opts,
+             [credentials: chat_gpt_credentials(token, opts[:session])] ++ extra
            ) do
       {:error, %{failed | cause: chat_gpt_error(cause) || cause}}
     else
@@ -64,8 +71,15 @@ defmodule Yach.Provider do
     end
   end
 
-  defp dispatch(model, system_prompt, history, stream, opts),
-    do: generate(model, system_prompt, history, stream, opts, [])
+  defp dispatch(model, system_prompt, history, stream, opts, extra),
+    do: generate(model, system_prompt, history, stream, opts, extra)
+
+  defp retention(model) do
+    case Yach.PromptCache.retention(model) do
+      nil -> []
+      value -> [cache_retention: value]
+    end
+  end
 
   defp generate(model, system_prompt, history, stream, opts, extra) do
     messages = maybe_system(system_prompt) ++ history

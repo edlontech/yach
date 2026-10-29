@@ -231,6 +231,19 @@ The reviewer receives a compacted untrusted transcript and the pending action, m
 
 Decisions are recorded in tool-result `metadata["permission"]` (`outcome`, `by`, `policies`, `rationale`) and the `[:yach, :permissions, :decide]` telemetry span, without tool arguments in telemetry. `safety: false` in `plugins.exs` still removes the core permission hook entirely so a plugin can replace it.
 
+## Prompt cache
+
+Each session sends a stable prompt cache key, so consecutive turns read the provider's cache instead of paying for the whole prompt again. Cache settings live in application config:
+
+```elixir
+config :yach, :prompt_cache,
+  retention: [],                          # e.g. [anthropic: "1h", openai: "24h"]
+  keepalive_window: :timer.minutes(15),   # 0 disables keepalive pings
+  keepalive_interval: :timer.seconds(270)
+```
+
+`retention` maps a model spec prefix (the text before the first `:`) to the provider's cache retention, sent on every request to that provider. `chatgpt:` models ignore it, because the ChatGPT plan route does not accept a retention setting. Valid values are Anthropic `"5m"`, `"1h"` or `"none"` (caching off) and OpenAI `"in-memory"` or `"24h"` where the model supports it; anything else makes every request to that provider fail. Anthropic `"1h"` cache writes cost 2x the input price instead of 1.25x. Any configured retention turns keepalive pings off for that provider.
+
 ## Background jobs
 
 Set `"background": true` on `bash` or `codemode` to run a command or script without blocking. The result gives a session-local job id such as `"j1"`. Commands expected to take longer than a minute should run in the background; the default job timeout is 30 minutes. A background codemode script runs as a whole under the job timeout, but each of its nested calls is still capped by the tool timeout (`tool_timeout`, 120 s by default). Nested calls, including `jobs`, run as `<job id>/<n>` and are listed in the finish notice's `metadata["nested_calls"]`. Background calls use the same hooks, permission rules and project trust checks as foreground calls; they are not sandboxed.

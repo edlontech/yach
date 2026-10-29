@@ -146,6 +146,48 @@ defmodule Yach.ProviderTest do
     end
   end
 
+  describe "cache_retention" do
+    setup do
+      caller = self()
+      previous = Application.get_env(:yach, :prompt_cache)
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:yach, :prompt_cache, previous),
+          else: Application.delete_env(:yach, :prompt_cache)
+      end)
+
+      Mimic.stub(Sycophant, :generate_text, fn model, messages, opts ->
+        send(caller, {:request, model, opts})
+
+        {:ok,
+         %Sycophant.Response{
+           model: model,
+           context: %Sycophant.Context{messages: messages ++ [Sycophant.Message.assistant("ok")]}
+         }}
+      end)
+
+      :ok
+    end
+
+    test "is sent only for providers with configured retention, keyed by the original spec" do
+      Application.put_env(:yach, :prompt_cache, retention: [anthropic: "1h", openai: "24h"])
+      Mimic.stub(Yach.Auth.ChatGPT, :access_token, fn -> {:ok, "test-token"} end)
+
+      {:ok, _} = Yach.Provider.request("anthropic:claude", nil, [], fn _ -> :ok end, tools: [])
+      assert_receive {:request, "anthropic:claude", opts}
+      assert opts[:cache_retention] == "1h"
+
+      {:ok, _} = Yach.Provider.request("openai:gpt-5", nil, [], fn _ -> :ok end, tools: [])
+      assert_receive {:request, "openai:gpt-5", opts}
+      assert opts[:cache_retention] == "24h"
+
+      {:ok, _} = Yach.Provider.request("chatgpt:gpt-5", nil, [], fn _ -> :ok end, tools: [])
+      assert_receive {:request, "openai:gpt-5", opts}
+      refute Keyword.has_key?(opts, :cache_retention)
+    end
+  end
+
   describe "reasoning_effort" do
     setup do
       caller = self()
