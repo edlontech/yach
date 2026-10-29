@@ -98,33 +98,28 @@ defmodule YachTui.App do
     run(model, more ++ rest)
   end
 
-  defp execute(:attach, %Model{session_id: id}) do
-    Session.unsubscribe(id)
-    :ok = Session.subscribe(id)
-    Session.detach_client(id)
+  defp execute(:attach, %Model{root_id: root, session_id: id}) do
+    Session.unsubscribe(root)
+    :ok = Session.subscribe(root)
+    Session.detach_client(root)
 
-    with %{} = info <- Session.info(id),
-         status when is_atom(status) <- Session.status(id),
-         history when is_list(history) <- Session.history(id),
-         queue when is_list(queue) <- Session.queue(id),
-         segments when is_map(segments) <- Session.segments(id),
-         widgets when is_map(widgets) <- Session.widgets(id),
-         {:ok, client_id} <- Session.attach_client(id) do
-      %{
-        info: info,
-        status: status,
-        history: history,
-        queue: queue,
-        segments: segments,
-        widgets: widgets,
-        client_id: client_id,
-        ask_trust?: ask_trust?(info.cwd)
-      }
+    with %{info: info} = state <- load_viewed(id, root),
+         {:ok, client_id} <- Session.attach_client(root) do
+      Map.merge(state, %{client_id: client_id, ask_trust?: ask_trust?(info.cwd)})
+    end
+  end
+
+  defp execute({:view, id}, %Model{root_id: root, session_id: old}) do
+    resubscribe(old, id, root)
+
+    with {:error, _} = error <- load(id) do
+      resubscribe(id, old, root)
+      error
     end
   end
 
   defp execute({:ui_reply, request_id, reply}, model),
-    do: Session.ui_reply(model.session_id, request_id, reply)
+    do: Session.ui_reply(model.root_id, request_id, reply)
 
   defp execute({:check_trust, cwd}, _model), do: ask_trust?(cwd)
 
@@ -164,11 +159,13 @@ defmodule YachTui.App do
   defp execute({:set_mode, mode}, model), do: Session.set_mode(model.session_id, mode)
   defp execute({:start, opts}, _model), do: Sessions.start(opts)
   defp execute({:resume, id}, _model), do: Sessions.resume(id)
+  defp execute({:resume_view, id}, _model), do: Sessions.resume(id)
   defp execute({:fork, row_id}, model), do: Sessions.fork(model.session_id, row_id)
 
   defp execute({:switch, _id}, model) do
-    Session.detach_client(model.session_id)
+    Session.detach_client(model.root_id)
     Session.unsubscribe(model.session_id)
+    Session.unsubscribe(model.root_id)
   end
 
   defp execute({:login, :start}, _model), do: ChatGPT.start_login(self())
@@ -185,6 +182,47 @@ defmodule YachTui.App do
   defp execute({:open_browser, url}, _model), do: Browser.open(url)
   defp execute({:timer, :start}, _model), do: :timer.send_interval(1_000, :tick)
   defp execute({:timer, :stop}, model), do: :timer.cancel(model.timer)
+
+  defp load(id) do
+    with %{} = info <- Session.info(id),
+         status when is_atom(status) <- Session.status(id),
+         history when is_list(history) <- Session.history(id),
+         queue when is_list(queue) <- Session.queue(id),
+         segments when is_map(segments) <- Session.segments(id),
+         widgets when is_map(widgets) <- Session.widgets(id) do
+      %{
+        info: info,
+        status: status,
+        history: history,
+        queue: queue,
+        segments: segments,
+        widgets: widgets
+      }
+    end
+  end
+
+  # Loads the viewed session, or the root when a viewed teammate is gone, so
+  # the root client is attached either way. `session_id` names the one loaded.
+  defp load_viewed(id, root) do
+    case load(id) do
+      %{} = state ->
+        Map.put(state, :session_id, id)
+
+      error when id == root ->
+        error
+
+      _error ->
+        resubscribe(id, root, root)
+        with %{} = state <- load(root), do: Map.put(state, :session_id, root)
+    end
+  end
+
+  # Moves the viewed subscription from `from` to `to`; the root subscription
+  # stays put so its asks keep arriving.
+  defp resubscribe(from, to, root) do
+    if from != root, do: Session.unsubscribe(from)
+    if to != root, do: :ok = Session.subscribe(to)
+  end
 
   defp chat_gpt do
     source = if match?({:signed_in, _}, ChatGPT.status()), do: :signed_in

@@ -162,6 +162,92 @@ defmodule YachTui.AppTest do
     refute List.last(model.transcript.entries).dirty?
   end
 
+  test "answers root asks while viewing a teammate" do
+    {root, pid} = start_app()
+    mate = start_mate(root)
+    view(pid, mate)
+    assert state(pid).root_id == root
+
+    server = Yach.Session.Registry.whereis({:server, root})
+
+    ask =
+      Task.async(fn -> Yach.UI.confirm(%{server: server, handle: "engineer-1"}, "Ship?", []) end)
+
+    assert_screen(pid, "[engineer-1] Ship?")
+    press(pid, "y")
+    assert Task.await(ask) == {:ok, true}
+
+    :ok = Session.prompt(root, "from root")
+    assert_receive %Yach.Event{session_id: ^root, type: :turn_finished}, 2_000
+
+    submit(pid, "hello mate")
+    assert_receive %Yach.Event{session_id: ^mate, type: :turn_finished}, 2_000
+    assert_screen(pid, "> hello mate")
+    assert Enum.any?(Session.history(mate), &(&1.message.content == "hello mate"))
+    refute screen(pid) =~ "echo from root"
+
+    press(pid, "b", ["ctrl"])
+    assert_screen(pid, "echo from root")
+    refute screen(pid) =~ "root › engineer-1"
+    refute screen(pid) =~ "hello mate"
+    assert state(pid).session_id == root
+  end
+
+  test "a stopped teammate is resumed and kept in view" do
+    {root, pid} = start_app()
+    mate = start_mate(root)
+    view(pid, mate)
+    client = state(pid).client_id
+
+    :ok = Yach.Sessions.stop(mate)
+    submit(pid, "hello")
+    assert_screen(pid, "teammate stopped, resuming")
+    assert eventually(fn -> Yach.Session.Registry.whereis({:server, mate}) end)
+    assert_screen(pid, "root › engineer-1")
+
+    assert {state(pid).root_id, state(pid).session_id, state(pid).client_id} ==
+             {root, mate, client}
+  end
+
+  test "an attach falls back to the root when the viewed teammate is gone" do
+    {root, pid} = start_app()
+    mate = start_mate(root)
+    view(pid, mate)
+    client = state(pid).client_id
+
+    :ok = Yach.Sessions.stop(mate)
+    send(pid, %Yach.Event{session_id: root, type: :session_started, data: %{}})
+    assert_screen(pid, "teammate unavailable, viewing the root")
+    assert state(pid).session_id == root
+    assert state(pid).client_id != client
+    refute ("session:" <> mate) in Registry.keys(Yach.PubSub, pid)
+
+    server = Yach.Session.Registry.whereis({:server, root})
+    ask = Task.async(fn -> Yach.UI.confirm(%{server: server}, "Still there?", []) end)
+    assert_screen(pid, "Still there?")
+    press(pid, "y")
+    assert Task.await(ask) == {:ok, true}
+  end
+
+  test "switching away while viewing a teammate leaves the whole team" do
+    {root, pid} = start_app()
+    mate = start_mate(root)
+    view(pid, mate)
+
+    submit(pid, "/new")
+    new = eventually(fn -> (state(pid).root_id != root and state(pid).root_id) || nil end)
+    on_exit(fn -> Yach.Sessions.stop(new) end)
+    assert state(pid).session_id == new
+
+    topics = Registry.keys(Yach.PubSub, pid)
+    assert ("session:" <> new) in topics
+    refute ("session:" <> root) in topics
+    refute ("session:" <> mate) in topics
+
+    server = Yach.Session.Registry.whereis({:server, root})
+    assert Yach.UI.confirm(%{server: server}, "Anyone?", timeout: 100) == {:error, :no_client}
+  end
+
   defp start_app(opts \\ []) do
     id = start_session(opts)
     :ok = Session.subscribe(id)
@@ -170,12 +256,52 @@ defmodule YachTui.AppTest do
     {id, pid}
   end
 
+  defp start_mate(root) do
+    {:ok, parent} = Yach.Store.fetch_session(root)
+
+    agent = %Yach.Agent{
+      name: "engineer",
+      description: "Builds things",
+      body: "You are an engineer.",
+      max_turns: 5,
+      idle_timeout: 60_000,
+      budget_warning: 0.5,
+      tools: ["read"],
+      allowed_subagents: []
+    }
+
+    {:ok, mate} =
+      Yach.Sessions.start_agent(%{
+        parent: parent,
+        agent: agent,
+        handle: "engineer-1",
+        context: :fresh
+      })
+
+    on_exit(fn -> Yach.Sessions.stop(mate) end)
+    :ok = Session.subscribe(mate)
+    on_exit(fn -> Session.unsubscribe(mate) end)
+    mate
+  end
+
+  # No key opens a teammate yet, so this points the model at one and lets the
+  # teammate's own :session_started run the real {:view, id} effect.
+  defp view(pid, mate) do
+    eventually(fn -> state(pid).client_id end)
+    :sys.replace_state(pid, &put_in(&1.user_state.session_id, mate))
+    send(pid, %Yach.Event{session_id: mate, type: :session_started, data: %{}})
+    assert_screen(pid, "root › engineer-1")
+  end
+
   defp submit(pid, text) do
     for char <- String.graphemes(text), do: press(pid, char)
     press(pid, "enter")
   end
 
   defp press(pid, code), do: :ok = Runtime.inject_event(pid, %Key{code: code, kind: "press"})
+
+  defp press(pid, code, modifiers),
+    do: :ok = Runtime.inject_event(pid, %Key{code: code, kind: "press", modifiers: modifiers})
 
   defp state(pid), do: :sys.get_state(pid).user_state
 

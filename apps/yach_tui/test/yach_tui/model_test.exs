@@ -524,6 +524,100 @@ defmodule YachTui.ModelTest do
     end
   end
 
+  describe "viewing a teammate" do
+    setup %{m: m} do
+      {m, []} = Model.effect_result(m, :attach, attach_result(client_id: "c1"))
+
+      view = %{
+        info: %{id: "mate-1", model: "fake:m", cwd: "/tmp", handle: "engineer-1"},
+        status: :idle,
+        history: [row("t1", Message.user("task"))],
+        queue: [],
+        segments: %{},
+        widgets: %{}
+      }
+
+      {viewing, []} = Model.effect_result(m, {:view, "mate-1"}, view)
+      %{viewing: viewing}
+    end
+
+    test "root events only open asks, the teammate's update the transcript", %{viewing: m} do
+      assert {m.root_id, m.session_id, m.client_id} == {"session-1", "mate-1", "c1"}
+      assert [%{kind: :user, text: "task"}] = m.transcript.entries
+
+      {m, []} = event(m, :message, %{message: row("u2", Message.user("root work"))})
+      assert [%{text: "task"}] = m.transcript.entries
+
+      {m, []} = event(m, "mate-1", :message, %{message: row("t2", Message.user("more"))})
+      assert [%{text: "task"}, %{text: "more"}] = m.transcript.entries
+
+      ref = make_ref()
+
+      request = %{
+        request_id: ref,
+        client_id: "c1",
+        kind: :confirm,
+        prompt: "Delete it?",
+        source: "core",
+        agent: "engineer-1"
+      }
+
+      {m, []} = event(m, :ui_request, request)
+      assert [%{prompt: "[engineer-1] Delete it?"}] = m.dialogs
+      assert {:noreply, m, [{:ui_reply, ^ref, {:ok, true}}]} = Model.handle_key(m, key("y"))
+      assert m.dialogs == []
+    end
+
+    test "a root restart re-attaches, a teammate restart reloads the view", %{viewing: m} do
+      assert {_m, [:attach]} = event(m, :session_started, %{recovered: true})
+      assert {_m, [{:view, "mate-1"}]} = event(m, "mate-1", :session_started, %{recovered: true})
+    end
+
+    test "Ctrl-B returns to the root and does nothing on the root", %{m: m, viewing: viewing} do
+      assert {:noreply, _m, []} = Model.handle_key(m, key("b", ["ctrl"]))
+
+      assert {:noreply, viewing, [{:view, "session-1"}]} =
+               Model.handle_key(viewing, key("b", ["ctrl"]))
+
+      {back, []} = Model.effect_result(viewing, {:view, "session-1"}, attach_result())
+      assert {back.session_id, back.client_id} == {"session-1", "c1"}
+      assert [%{kind: :user, text: "hi"}] = back.transcript.entries
+    end
+
+    test "the status line shows the breadcrumb only while viewing", %{m: m, viewing: viewing} do
+      texts = &Enum.map(YachTui.StatusLine.items(&1), fn item -> item.text end)
+      assert "root › engineer-1" in texts.(viewing)
+      refute Enum.any?(texts.(m), &String.starts_with?(&1, "root ›"))
+    end
+
+    test "a stopped teammate is resumed and kept in view", %{viewing: m} do
+      gone = {:error, %SessionNotFound{session_id: "mate-1"}}
+      {m, [{:resume_view, "mate-1"}]} = Model.effect_result(m, {:prompt, "x"}, gone)
+      assert m.notice == "teammate stopped, resuming"
+
+      assert {m, [{:view, "mate-1"}]} =
+               Model.effect_result(m, {:resume_view, "mate-1"}, {:ok, "mate-1"})
+
+      assert {m.root_id, m.session_id} == {"session-1", "mate-1"}
+
+      {failed, []} = Model.effect_result(m, {:resume_view, "mate-1"}, gone)
+      assert failed.notice =~ "mate-1"
+    end
+
+    test "an attach that falls back to the root views the root", %{viewing: m} do
+      {m, []} =
+        Model.effect_result(m, :attach, attach_result(session_id: "session-1", client_id: "c2"))
+
+      assert {m.session_id, m.client_id, m.handle} == {"session-1", "c2", nil}
+      assert m.notice == "teammate unavailable, viewing the root"
+    end
+
+    test "switching to another session makes it the root", %{viewing: m} do
+      {m, [:attach]} = Model.effect_result(m, {:switch, "s2"}, :ok)
+      assert {m.root_id, m.session_id} == {"s2", "s2"}
+    end
+  end
+
   defp typed(m, text) do
     text
     |> String.graphemes()
@@ -544,6 +638,9 @@ defmodule YachTui.ModelTest do
 
   defp event(m, type, data),
     do: Model.apply_event(m, %Yach.Event{session_id: "session-1", type: type, data: data})
+
+  defp event(m, session_id, type, data),
+    do: Model.apply_event(m, %Yach.Event{session_id: session_id, type: type, data: data})
 
   defp attach_result(overrides \\ []) do
     Map.merge(

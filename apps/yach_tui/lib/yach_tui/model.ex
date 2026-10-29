@@ -18,6 +18,13 @@ defmodule YachTui.Model do
   ask tool) is drawn inline below the input box by `YachTui.Question`; every
   other request is a popup.
 
+  The client stays attached to `root_id`, the team's operator session, while
+  `session_id` is the session being viewed (the root or a teammate). Asks
+  are accepted from the root topic and answered to the root; every other
+  event is applied only from the viewed session. `{:view, id}` swaps the
+  viewed session without touching the root attachment, and Ctrl-B returns to
+  the root.
+
   `dialogs` is left out of `inspect/1` because an API key dialog holds the
   typed secret.
   """
@@ -35,6 +42,8 @@ defmodule YachTui.Model do
 
   @derive {Inspect, except: [:dialogs]}
   defstruct session_id: nil,
+            root_id: nil,
+            handle: nil,
             model_name: nil,
             permission_mode: :ask,
             reasoning_effort: nil,
@@ -80,8 +89,10 @@ defmodule YachTui.Model do
           | {:set_mode, :ask | :auto | :yolo}
           | {:start, keyword()}
           | {:resume, String.t()}
+          | {:resume_view, String.t()}
           | {:fork, String.t()}
           | {:switch, String.t()}
+          | {:view, String.t()}
           | {:timer, :start | :stop}
           | {:command, String.t(), String.t()}
           | :load_commands
@@ -120,6 +131,8 @@ defmodule YachTui.Model do
         }
   @type t :: %__MODULE__{
           session_id: String.t(),
+          root_id: String.t(),
+          handle: String.t() | nil,
           model_name: String.t() | nil,
           permission_mode: :ask | :auto | :yolo,
           reasoning_effort: Yach.Session.reasoning_effort() | nil,
@@ -153,25 +166,42 @@ defmodule YachTui.Model do
   """
   @spec new(String.t(), keyword()) :: {t(), [effect()]}
   def new(session_id, opts) do
-    model = %__MODULE__{session_id: session_id, textarea: Keyword.fetch!(opts, :textarea)}
+    model = %__MODULE__{
+      session_id: session_id,
+      root_id: session_id,
+      textarea: Keyword.fetch!(opts, :textarea)
+    }
+
     effects = if opts[:login], do: [:attach, {:open_picker, :login}], else: [:attach]
     {resize(model, Keyword.get(opts, :width, 0), Keyword.get(opts, :height, 0)), effects}
   end
 
   @doc """
   Applies a session event. `quiet?` tells whether this event ends a burst;
-  deferred transcript measurement runs only then. Events from any
-  session other than the attached one (left in the mailbox after a switch)
-  are ignored.
+  deferred transcript measurement runs only then. While a teammate is
+  viewed, the root's asks and their closings still apply and a root restart
+  re-attaches; any other event from a session other than the viewed one (left
+  in the mailbox after a switch or view) is ignored.
   """
   @spec apply_event(t(), Yach.Event.t(), boolean()) :: {t(), [effect()]}
   def apply_event(model, event, quiet? \\ true)
+
+  def apply_event(%__MODULE__{root_id: root, session_id: id} = model, %Yach.Event{} = e, quiet?)
+      when e.session_id == root and id != root do
+    case e.type do
+      type when type in [:ui_request, :ui_request_closed] -> apply_own(model, e, quiet?)
+      :session_started -> {%{model | notice: "session recovered"}, [:attach]}
+      _type -> {model, []}
+    end
+  end
 
   def apply_event(%__MODULE__{session_id: id} = model, %Yach.Event{session_id: other}, _quiet?)
       when other != id,
       do: {model, []}
 
-  def apply_event(model, %Yach.Event{type: type, data: data}, quiet?) do
+  def apply_event(model, event, quiet?), do: apply_own(model, event, quiet?)
+
+  defp apply_own(model, %Yach.Event{type: type, data: data}, quiet?) do
     {model, effects} = event(model, type, data)
     model = if quiet?, do: transcript(model, &Transcript.measure_dirty/1), else: model
     {sync(model), effects}
@@ -254,6 +284,10 @@ defmodule YachTui.Model do
   defp event(m, :prompt_dequeued, %{prompt_id: id}),
     do: {%{m | queue: Enum.reject(m.queue, &(&1.prompt_id == id))}, []}
 
+  defp event(%__MODULE__{session_id: id, root_id: root} = m, :session_started, _data)
+       when id != root,
+       do: {%{m | notice: "session recovered"}, [{:view, id}]}
+
   defp event(m, :session_started, _data),
     do: {%{m | notice: "session recovered"}, [:attach]}
 
@@ -302,35 +336,22 @@ defmodule YachTui.Model do
     {sync(model), effects}
   end
 
-  defp result(m, :attach, %{info: info, status: status, history: history, queue: queue} = r) do
-    m = %{
-      m
-      | model_name: info.model,
-        permission_mode: Map.get(info, :permission_mode, :ask),
-        reasoning_effort: Map.get(info, :reasoning_effort),
-        cwd: info.cwd,
-        status: status,
-        queue: queue,
-        usage: Usage.from_history(history, info.model),
-        transcript:
-          history
-          |> Transcript.from_history(m.width, m.transcript.viewport, status == :idle)
-          |> Transcript.set_reasoning(m.transcript.reasoning?),
-        client_id: r[:client_id],
-        dialogs: [],
-        widgets: r[:widgets] || %{},
-        segments: r[:segments] || %{}
-    }
+  defp result(m, :attach, %{info: info} = r) do
+    viewed = Map.get(r, :session_id, m.session_id)
 
-    m = ask_trust(m, r[:ask_trust?], info.cwd)
+    m =
+      if viewed == m.session_id, do: m, else: notice(m, "teammate unavailable, viewing the root")
 
-    case status do
-      :idle -> {%{m | turn_started_at: nil}, stop_timer(m)}
-      _busy -> {%{m | turn_started_at: m.turn_started_at || now()}, start_timer(m)}
-    end
+    m = %{load(%{m | session_id: viewed}, r) | client_id: r[:client_id], dialogs: []}
+    clock(ask_trust(m, r[:ask_trust?], info.cwd))
   end
 
   defp result(m, :attach, {:error, error}), do: {notice(m, message(error)), []}
+
+  defp result(m, {:view, id}, %{info: _} = r),
+    do: clock(load(%{m | session_id: id, turn_started_at: nil, elapsed: 0}, r))
+
+  defp result(m, {:view, _id}, {:error, error}), do: {notice(m, message(error)), []}
 
   defp result(m, {:trust, cwd}, :ok), do: {notice(m, "trusted #{cwd}"), []}
   defp result(m, {:trust, _cwd}, {:error, error}), do: {notice(m, message(error)), []}
@@ -355,8 +376,19 @@ defmodule YachTui.Model do
     {notice(m, "queue full"), []}
   end
 
+  defp result(
+         %__MODULE__{session_id: id, root_id: root} = m,
+         {:prompt, _text},
+         {:error, %SessionNotFound{}}
+       )
+       when id != root,
+       do: {notice(m, "teammate stopped, resuming"), [{:resume_view, id}]}
+
   defp result(m, {:prompt, _text}, {:error, %SessionNotFound{}}),
     do: {notice(m, "session gone, resuming"), [{:resume, m.session_id}]}
+
+  defp result(m, {:resume_view, _id}, {:ok, id}), do: {m, [{:view, id}]}
+  defp result(m, {:resume_view, _id}, {:error, error}), do: {notice(m, message(error)), []}
 
   defp result(m, {:usage_report, _period}, report) do
     tab = if m.usage_view, do: m.usage_view.tab, else: :day
@@ -390,7 +422,9 @@ defmodule YachTui.Model do
 
   defp result(m, {:switch, id}, :ok) do
     still_running = if m.status == :idle, do: "", else: "; previous session still running"
-    {notice(%{m | session_id: id}, "switched to #{short(id)}" <> still_running), [:attach]}
+
+    {notice(%{m | session_id: id, root_id: id}, "switched to #{short(id)}" <> still_running),
+     [:attach]}
   end
 
   defp result(m, {:timer, :start}, {:ok, timer}), do: {%{m | timer: timer}, []}
@@ -446,6 +480,31 @@ defmodule YachTui.Model do
 
   defp result(m, _effect, _result), do: {m, []}
 
+  defp load(m, %{info: info, status: status, history: history, queue: queue} = r) do
+    %{
+      m
+      | model_name: info.model,
+        handle: Map.get(info, :handle),
+        permission_mode: Map.get(info, :permission_mode, :ask),
+        reasoning_effort: Map.get(info, :reasoning_effort),
+        cwd: info.cwd,
+        status: status,
+        queue: queue,
+        usage: Usage.from_history(history, info.model),
+        transcript:
+          history
+          |> Transcript.from_history(m.width, m.transcript.viewport, status == :idle)
+          |> Transcript.set_reasoning(m.transcript.reasoning?),
+        widgets: r[:widgets] || %{},
+        segments: r[:segments] || %{}
+    }
+  end
+
+  defp clock(%__MODULE__{status: :idle} = m), do: {%{m | turn_started_at: nil}, stop_timer(m)}
+
+  defp clock(m),
+    do: {%{m | turn_started_at: m.turn_started_at || now()}, start_timer(m)}
+
   @doc """
   Shows the outcome of a ChatGPT sign-in started with `{:login, :start}`, as
   sent by `Yach.Auth.ChatGPT` to the process that started it. A sign-in with
@@ -496,6 +555,10 @@ defmodule YachTui.Model do
     do: {m, [{:set_mode, Yach.Permissions.Mode.next(m.permission_mode)}]}
 
   defp key(m, %Key{code: "t", modifiers: ["ctrl"]}), do: {toggle_reasoning(m), []}
+
+  defp key(%__MODULE__{session_id: id, root_id: root} = m, %Key{code: "b", modifiers: ["ctrl"]})
+       when id != root,
+       do: {m, [{:view, root}]}
 
   defp key(
          %__MODULE__{focus: :input, completion: %Completion{items: [_ | _]} = c} = m,
@@ -760,6 +823,9 @@ defmodule YachTui.Model do
     m = close_dialog(m, :api_key)
     %{m | dialogs: m.dialogs ++ [request]}
   end
+
+  defp dialog_request(%{agent: agent} = request) when is_binary(agent),
+    do: dialog_request(%{request | agent: nil, prompt: "[#{agent}] " <> request.prompt})
 
   defp dialog_request(%{kind: :input} = request),
     do: request |> Map.take(@request_keys) |> Map.put(:input, "")

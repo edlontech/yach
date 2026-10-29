@@ -31,6 +31,7 @@ defmodule YachTui.StatusLine do
   @doc """
   Core items followed by plugin segments sorted by `{source, key}`. Session
   usage (context, cost, cache hit rate) is right-aligned and shown once known.
+  While a teammate is viewed, a `root › <handle>` breadcrumb leads the row.
   """
   @spec items(Model.t()) :: [item()]
   def items(model) do
@@ -38,6 +39,7 @@ defmodule YachTui.StatusLine do
 
     core =
       [
+        breadcrumb(model),
         model.model_name && item(model.model_name, %Style{}, 100),
         item(activity(model), if(busy?, do: %Style{fg: :yellow}, else: @dim), :pinned),
         item(String.slice(model.session_id, 0, 8), @dim, 50),
@@ -92,6 +94,12 @@ defmodule YachTui.StatusLine do
 
   defp item(text, style, priority, align \\ :left),
     do: %{text: text, style: style, align: align, priority: priority}
+
+  defp breadcrumb(%Model{handle: handle, session_id: id, root_id: root})
+       when is_binary(handle) and id != root,
+       do: item("root › #{handle}", %Style{fg: :magenta}, 110)
+
+  defp breadcrumb(_model), do: nil
 
   defp mode_style(:ask), do: @dim
   defp mode_style(:auto), do: %Style{fg: :yellow}
