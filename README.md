@@ -56,6 +56,46 @@ Process.exit(Yach.Session.Registry.whereis({:server, id}), :kill)
 
 The TUI shows `session recovered` and the next prompt works without restarting. `Yach.Sessions.list/0` returns the most recently updated session first, so this targets the session you are using.
 
+## Agent definitions
+
+`Yach.Agents.list/2` discovers `*.md` files in `<project>/.yach/agents`,
+`<project>/.agents/agents`, `~/.yach/agents`, then `~/.agents/agents`.
+Project folders are included only after trust is granted. The first definition
+with a given frontmatter `name` wins, regardless of filename. Definitions are
+re-read on each lookup; invalid files are skipped with a warning naming the path
+and invalid field.
+
+```markdown
+---
+name: researcher
+description: Investigates code and reports findings
+display_name: Researcher
+color: cyan
+model: anthropic:claude
+effort: high
+mode: ask
+max_turns: 12
+tools: "*, codebase-memory-mcp__search_graph"
+allowed_subagents: [reviewer]
+isolation: none
+idle_timeout: 5m
+budget_warning: 0.7
+---
+You investigate the codebase and report your findings.
+```
+
+`name` and `description` are required non-empty strings. The Markdown body is the
+system prompt. Other fields are optional and unknown keys are ignored. `tools`
+(default `["*"]`) and `allowed_subagents` (default `[]`) accept YAML string lists
+or comma-separated strings; entries are trimmed. `model` uses `provider:id`;
+`effort` uses `none`, `minimal`, `low`, `medium`, `high` or `xhigh`; `mode` uses
+`ask`, `auto` or `yolo`. `color` is a color from `Yach.UI.colors/0`.
+`max_turns` is a positive integer, `isolation` is `none` (default) or `workspace`,
+`idle_timeout` is a positive integer followed by `s`, `m` or `h` (parsed to
+milliseconds), and `budget_warning` is a float strictly between 0 and 1.
+Omitted scalar options remain `nil`. This defines discovery only, not agent
+execution or new slash commands.
+
 ## Permissions
 
 Every effective tool call passes through Cedar permission rules after plugin hooks transform its arguments. Explicit `forbid` rules win over permits, including across files. With no matching rule the call asks for approval. This is a dispatch guard, not an OS sandbox.

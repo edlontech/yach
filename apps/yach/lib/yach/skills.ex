@@ -129,18 +129,18 @@ defmodule Yach.Skills do
   @doc "Splits a `SKILL.md` into its validated frontmatter and markdown body."
   @spec parse(String.t()) ::
           {:ok, %{name: String.t(), description: String.t()}, String.t()} | {:error, String.t()}
-  def parse("---\n" <> rest), do: parse_fenced(rest)
-  def parse("---\r\n" <> rest), do: parse_fenced(rest)
+  def parse("---\n" <> _ = text), do: parse_frontmatter(text)
+  def parse("---\r\n" <> _ = text), do: parse_frontmatter(text)
   def parse(_), do: {:error, "missing frontmatter"}
 
-  defp parse_fenced(rest) do
-    with [yaml, body] <- String.split(rest, ~r/\r?\n---\r?\n/, parts: 2),
-         {:ok, %{"name" => name, "description" => description}}
-         when is_binary(name) and name != "" and is_binary(description) and description != "" <-
-           YamlElixir.read_from_string(yaml) do
-      {:ok, %{name: name, description: description}, body}
-    else
-      _ -> {:error, "invalid frontmatter"}
+  defp parse_frontmatter(text) do
+    case Yach.Frontmatter.parse(text) do
+      {:ok, %{"name" => name, "description" => description}, body}
+      when is_binary(name) and name != "" and is_binary(description) and description != "" ->
+        {:ok, %{name: name, description: description}, body}
+
+      _ ->
+        {:error, "invalid frontmatter"}
     end
   end
 end

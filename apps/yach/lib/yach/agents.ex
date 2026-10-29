@@ -1,0 +1,162 @@
+defmodule Yach.Agents do
+  @moduledoc "Discovers agent definitions in precedence order, excluding untrusted project folders."
+
+  require Logger
+
+  alias Yach.Agent
+
+  @doc """
+  Agent directories for `cwd` and `home`, most specific first.
+
+  `trusted?:` (default `Yach.ProjectTrust.trusted?/1`) decides whether the
+  project folders are included; `plugin_dirs:` (default
+  `[]`) are appended. Entries are `{scope, dir, plugin_id}`,
+  where `plugin_id` is `nil` outside plugins.
+  """
+  @spec dirs(Path.t(), Path.t(), keyword()) :: [{Agent.scope(), Path.t(), String.t() | nil}]
+  def dirs(cwd, home, opts \\ []) do
+    cwd = Path.expand(cwd)
+    home = Path.expand(home)
+
+    project =
+      if Keyword.get_lazy(opts, :trusted?, fn -> Yach.ProjectTrust.trusted?(cwd) end),
+        do: [
+          {:project_yach, Path.join(cwd, ".yach/agents"), nil},
+          {:project_agents, Path.join(cwd, ".agents/agents"), nil}
+        ],
+        else: []
+
+    plugins = Keyword.get(opts, :plugin_dirs, [])
+
+    project ++
+      [
+        {:home_yach, Path.join(home, ".yach/agents"), nil},
+        {:home_agents, Path.join(home, ".agents/agents"), nil}
+      ] ++ for({id, dir} <- plugins, do: {:plugin, dir, id})
+  end
+
+  @doc "Lists the agents visible from `cwd`; `home:` defaults to the user's home, other options as `dirs/3`."
+  @spec list(Path.t(), keyword()) :: [Agent.t()]
+  def list(cwd, opts \\ []) do
+    home = Keyword.get(opts, :home, System.user_home!())
+
+    for(
+      {scope, dir, plugin} <- dirs(cwd, home, opts),
+      path <- dir |> Path.join("*.md") |> Path.wildcard() |> Enum.sort(),
+      File.regular?(path),
+      {:ok, agent} <- [read_agent(path, scope)],
+      do: %{agent | plugin: plugin}
+    )
+    |> Enum.uniq_by(& &1.name)
+  end
+
+  @doc "Finds the agent named `name` visible from `cwd`; same options as `list/2`."
+  @spec fetch(Path.t(), String.t(), keyword()) :: {:ok, Agent.t()} | :error
+  def fetch(cwd, name, opts \\ []) do
+    case Enum.find(list(cwd, opts), &(&1.name == name)) do
+      nil -> :error
+      agent -> {:ok, agent}
+    end
+  end
+
+  defp read_agent(path, scope) do
+    with {:ok, text} <- File.read(path),
+         {:ok, metadata, body} <- Yach.Frontmatter.parse(text),
+         {:ok, fields} <- parse_fields(metadata) do
+      {:ok, struct!(Agent, Map.merge(fields, %{body: body, path: path, scope: scope}))}
+    else
+      error ->
+        Logger.warning("skipping agent at #{path}: #{inspect(error)}")
+        :error
+    end
+  end
+
+  defp parse_fields(metadata) do
+    fields =
+      ~w(name description display_name color model effort mode max_turns idle_timeout budget_warning tools allowed_subagents isolation)a
+
+    Enum.reduce_while(fields, {:ok, %{}}, &put_field(&1, &2, metadata))
+  end
+
+  defp put_field(field, {:ok, fields}, metadata) do
+    case Map.fetch(metadata, Atom.to_string(field)) do
+      :error when field in [:name, :description] ->
+        {:halt, {:error, "missing #{field}"}}
+
+      :error ->
+        {:cont, {:ok, fields}}
+
+      {:ok, value} ->
+        case parse_field(field, value) do
+          {:ok, parsed} -> {:cont, {:ok, Map.put(fields, field, parsed)}}
+          :error -> {:halt, {:error, "invalid #{field}"}}
+        end
+    end
+  end
+
+  defp parse_field(field, nil)
+       when field in [
+              :display_name,
+              :color,
+              :model,
+              :effort,
+              :mode,
+              :max_turns,
+              :idle_timeout,
+              :budget_warning
+            ],
+       do: {:ok, nil}
+
+  defp parse_field(field, value) when field in [:name, :description] and is_binary(value) do
+    if String.trim(value) != "", do: {:ok, value}, else: :error
+  end
+
+  defp parse_field(:model, value) when is_binary(value) do
+    case String.split(value, ":", parts: 2) do
+      [provider, id] when provider != "" and id != "" -> {:ok, value}
+      _ -> :error
+    end
+  end
+
+  defp parse_field(field, value) when field in [:tools, :allowed_subagents] do
+    values = if is_binary(value), do: String.split(value, ","), else: value
+
+    if is_list(values) and Enum.all?(values, &is_binary/1),
+      do: {:ok, Enum.map(values, &String.trim/1)},
+      else: :error
+  end
+
+  defp parse_field(:idle_timeout, value) when is_binary(value) do
+    case Regex.run(~r/^([1-9]\d*)([smh])$/, value) do
+      [_, n, unit] ->
+        {:ok,
+         String.to_integer(n) * Map.fetch!(%{"s" => 1_000, "m" => 60_000, "h" => 3_600_000}, unit)}
+
+      _ ->
+        :error
+    end
+  end
+
+  defp parse_field(field, value) when field in [:effort, :mode, :isolation, :color] do
+    choices =
+      case field do
+        :effort -> Yach.Session.reasoning_efforts()
+        :mode -> [:ask, :auto, :yolo]
+        :isolation -> [:none, :workspace]
+        :color -> Yach.UI.colors()
+      end
+
+    case Enum.find(choices, &(Atom.to_string(&1) == value)) do
+      nil -> :error
+      atom -> {:ok, atom}
+    end
+  end
+
+  defp parse_field(:max_turns, value) when is_integer(value) and value > 0, do: {:ok, value}
+
+  defp parse_field(:budget_warning, value) when is_float(value) and value > 0 and value < 1,
+    do: {:ok, value}
+
+  defp parse_field(:display_name, value) when is_binary(value), do: {:ok, value}
+  defp parse_field(_, _), do: :error
+end
