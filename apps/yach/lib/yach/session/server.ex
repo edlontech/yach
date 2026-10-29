@@ -989,7 +989,7 @@ defmodule Yach.Session.Server do
 
   defp prepare_request(session, rows, model, stream, context, effort, kind, extra \\ []) do
     with {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
-         specs = Enum.map(snapshot.tools, & &1.spec),
+         specs = snapshot.tools |> Enum.map(& &1.spec) |> Enum.filter(&listed?(session, &1.name)),
          system_prompt =
            Yach.Prompt.system(
              session.system_prompt,
@@ -1054,6 +1054,49 @@ defmodule Yach.Session.Server do
     end
   end
 
+  @mode_order %{ask: 0, auto: 1, yolo: 2}
+
+  # The strictest mode up the parent chain; an agent without its own mode
+  # inherits. A missing parent row is a bug, so the match crashes.
+  defp effective_mode(%{parent_session_id: nil} = session), do: mode(session)
+
+  defp effective_mode(session) do
+    {:ok, parent} = Store.fetch_session(session.parent_session_id)
+    own = if session.permission_mode, do: mode(session), else: :yolo
+    Enum.min_by([own, effective_mode(parent)], &@mode_order[&1])
+  end
+
+  defp agent_context(%{parent_session_id: nil}), do: %{}
+
+  defp agent_context(session) do
+    {:ok, parent} = Store.fetch_session(session.parent_session_id)
+
+    %{
+      handle: session.handle,
+      agent: session.agent,
+      parent_agent: parent.agent || "root",
+      isolated: false
+    }
+  end
+
+  defp allowed_tool?(%{agent_config: nil}, _name), do: true
+
+  defp allowed_tool?(%{agent_config: %{"tools" => patterns}}, name) do
+    Enum.any?(patterns, &(&1 == "*" or &1 == name or glob_match?(&1, name))) or
+      (name == "mcp" and Enum.any?(patterns, &String.contains?(&1, "__")))
+  end
+
+  defp listed?(%{agent_config: %{"allowed_subagents" => []}}, "agents"), do: false
+  defp listed?(session, name), do: allowed_tool?(session, name)
+
+  defp glob_match?(pattern, name) do
+    String.contains?(pattern, "*") and
+      pattern
+      |> String.split("*")
+      |> Enum.map_join(".*", &Regex.escape/1)
+      |> then(&Regex.match?(~r/\A#{&1}\z/, name))
+  end
+
   defp effort(session),
     do:
       Enum.find(
@@ -1073,24 +1116,28 @@ defmodule Yach.Session.Server do
   end
 
   defp start_tool_tasks(data, calls, snapshot) do
-    %{id: session_id, cwd: cwd} = data.session
+    %{id: session_id, cwd: cwd, team_id: team_id} = session = data.session
     timeout = Yach.Hooks.budget(snapshot, "before_tool_call") + data.tool_timeout
 
-    context = %{
-      session_id: session_id,
-      cwd: cwd,
-      server: self(),
-      source: "core",
-      deadline_ms: System.monotonic_time(:millisecond) + timeout,
-      mode: mode(data.session),
-      model: data.session.model,
-      turn_id: data.turn_id
-    }
+    context =
+      Map.merge(agent_context(session), %{
+        session_id: session_id,
+        cwd: cwd,
+        server: self(),
+        ui_server: Registry.whereis({:server, team_id}) || self(),
+        source: "core",
+        deadline_ms: System.monotonic_time(:millisecond) + timeout,
+        mode: effective_mode(session),
+        model: session.model,
+        turn_id: data.turn_id
+      })
 
     pending =
       Map.new(calls, fn call ->
         task =
-          Task.Supervisor.async_nolink(data.tasks, fn -> run_tool(call, context, snapshot) end)
+          Task.Supervisor.async_nolink(data.tasks, fn ->
+            run_tool(call, context, snapshot, session)
+          end)
 
         broadcast(data, :tool_call_started, %{tool_call: call})
         {task.ref, {call, task.pid}}
@@ -1109,29 +1156,39 @@ defmodule Yach.Session.Server do
     {%{data | pending: Map.merge(data.pending, pending)}, actions}
   end
 
-  defp run_tool(call, context, snapshot) do
+  defp run_tool(call, context, snapshot, session) do
     context = Map.put(context, :tool_call_id, call.id)
     metadata = %{session_id: context.session_id, tool_call_id: call.id, tool_name: call.name}
 
     :telemetry.span([:yach, :tool_call], metadata, fn ->
-      {result, audit} = execute_tool(call, context, snapshot)
+      {result, audit} = execute_tool(call, context, snapshot, session)
       stop = Map.merge(metadata, %{policy: audit.policy, hook_id: audit.hook_id})
       {{result, audit}, stop}
     end)
   end
 
-  defp execute_tool(call, context, snapshot) do
+  defp execute_tool(call, context, snapshot, session) do
     with {:ok, call, entry} <- Yach.MCP.Proxy.resolve(call, snapshot),
+         :ok <- check_allowed(session, call.name),
          {:ok, arguments, hook_id} <- Yach.Hooks.before_tool(snapshot, entry, call, context) do
       GenServer.cast(context.server, {:prepared, call.id, call.name, arguments})
       {Yach.Tool.Entry.call(entry, arguments, context), %{policy: "allowed", hook_id: hook_id}}
     else
+      {:error, reason} when is_binary(reason) ->
+        {{:error, reason}, %{policy: "denied", hook_id: nil}}
+
       {:error, %Yach.Error.Hook.Denied{} = error} ->
         {{:error, error}, %{policy: "denied", hook_id: error.hook_id}}
 
       {:error, error} ->
         {{:error, error}, %{policy: "failed", hook_id: Map.get(error, :hook_id)}}
     end
+  end
+
+  defp check_allowed(session, name) do
+    if allowed_tool?(session, name),
+      do: :ok,
+      else: {:error, "tool #{name} is not available to agent #{session.handle}"}
   end
 
   defp run_command(entry, args, context) do
