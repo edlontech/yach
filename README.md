@@ -56,7 +56,7 @@ Process.exit(Yach.Session.Registry.whereis({:server, id}), :kill)
 
 The TUI shows `session recovered` and the next prompt works without restarting. `Yach.Sessions.list/0` returns the most recently updated session first, so this targets the session you are using.
 
-## Agent definitions
+## Agents
 
 `Yach.Agents.list/2` discovers `*.md` files in `<project>/.yach/agents`,
 `<project>/.agents/agents`, `~/.yach/agents`, then `~/.agents/agents`.
@@ -94,8 +94,44 @@ or comma-separated strings; entries are trimmed. `model` uses `provider:id`;
 `max_turns` is a positive integer, `isolation` is `none` (default) or `workspace`,
 `idle_timeout` is a positive integer followed by `s`, `m` or `h` (parsed to
 milliseconds), and `budget_warning` is a float strictly between 0 and 1.
-Omitted scalar options remain `nil`. This defines discovery only, not agent
-execution or new slash commands.
+Omitted scalar options remain `nil`.
+
+Use `/agent <name> <task>`, for example `/agent engineer fix the flaky test`,
+to spawn from the current session and receive its handle. The model uses the
+`agents` tool: `spawn` takes `agent`, `task` and optional `context` (`fresh`, the
+default, or `fork` to inherit history); `list` shows descendants; `wait` takes a
+non-empty `handles` list and returns results or still-running handles before the
+call deadline; `stop` takes a `handle` and stops it and its descendants. Handles
+are scoped to the team, and callers can only list, wait for or stop descendants.
+
+Team limits live in application config, not settings:
+
+```elixir
+config :yach, Yach.Team,
+  depth: 3,
+  live: 8,
+  generating: 4,
+  max_hops: 6,
+  sends_per_turn: 5,
+  budget_warning: 0.8,
+  idle_timeout: :timer.minutes(30)
+```
+
+The root is depth 1; live caps agents per team, and generating caps simultaneous
+agent model requests (the root never takes a slot). Frontmatter may lower limits
+where applicable, never raise them. The default workspaces directory is
+`~/.yach/workspaces`.
+
+`max_turns` counts model requests per task. Each request gets a step line; at
+`budget_warning` the agent is told to wrap up, and its final step has tools
+disabled. Exhausting the budget marks its result partial. Agent questions route
+to the root, labeled with the handle. The permission ceiling is the strictest
+mode up the parent chain; protected writes still require a human.
+
+Tool allowlists accept exact names, `*`, and globs such as `server__*`.
+A `server__*` pattern keeps the `mcp` proxy usable for `search`, `describe` and
+`servers` across all servers, while proxied calls stay allowlisted. Listing
+`mcp` alone allows no proxied calls.
 
 Interactive `Yach.UI.confirm/3`, `input/3` and `select/4` requests target
 `context.ui_server` when present, otherwise `context.server`. Their `:ui_request`
@@ -132,7 +168,14 @@ when { context.project == "/absolute/project" &&
 
 Always guard prefix shell rules with `context has compound && !context.compound` so chained commands, substitutions and redirects do not inherit approval. Compound detection is conservative, including quoted shell punctuation.
 
-The schema is `apps/yach/priv/permissions/schema.cedarschema`: principal `Yach::Session`, action `Yach::Action::"call"`, resource `Yach::Tool`. Context always has `project`, `kind` (`builtin`, `mcp`, `plugin`) and JSON-string `arguments`. Optional attributes are `command`, `compound`, resolved `path`, `inside_project`, `path_error`, `protected` and `mcp_pass`. Use `context has <attribute>` before accessing an optional attribute.
+The schema is `apps/yach/priv/permissions/schema.cedarschema`: principal `Yach::Session`, action `Yach::Action::"call"`, resource `Yach::Tool`. Context always has `project`, `kind` (`builtin`, `mcp`, `plugin`) and JSON-string `arguments`. Optional attributes are `command`, `compound`, resolved `path`, `inside_project`, `path_error`, `protected`, `mcp_pass`, `agent`, `handle`, `parent_agent` and `isolated`. Use `context has <attribute>` before accessing an optional attribute.
+
+For example, deny a tool to a named agent:
+
+```cedar
+forbid (principal, action == Yach::Action::"call", resource == Yach::Tool::"bash")
+when { context has agent && context.agent == "researcher" };
+```
 
 **Always allow** appends a validated exact-match rule to the global file, scoped to the current project: an exact shell command, resolved write path, or MCP tool name. Compound commands and protected writes offer no persistent approval. If saving fails, the call is allowed once and a notice reports the failure. Generated rules never use shell prefixes.
 

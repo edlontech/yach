@@ -1,0 +1,167 @@
+defmodule Yach.Tools.AgentsTest do
+  use ExUnit.Case, async: true
+  use Mimic
+
+  alias Yach.Team
+  alias Yach.Tools.Agents
+
+  test "spawns with fresh or forked context" do
+    for {input, expected} <- [{%{}, :fresh}, {%{"context" => "fork"}, :fork}] do
+      expect(Team, :spawn, fn "root", "engineer", "fix the flaky test", opts ->
+        assert opts == [context: expected]
+        {:ok, "engineer-1"}
+      end)
+
+      assert {:ok, "spawned engineer-1"} =
+               Agents.call(
+                 Map.merge(
+                   %{"action" => "spawn", "agent" => "engineer", "task" => "fix the flaky test"},
+                   input
+                 ),
+                 %{session_id: "root"}
+               )
+    end
+  end
+
+  test "renders spawn errors, including all cap reasons and other failures" do
+    errors = [
+      {%Yach.Error.Invalid.AgentNotFound{name: "missing"}, "Agent not found: missing"},
+      {%Yach.Error.Invalid.AgentLimit{reason: :depth}, "maximum depth"},
+      {%Yach.Error.Invalid.AgentLimit{reason: :live}, "maximum of agents"},
+      {%Yach.Error.Invalid.AgentLimit{reason: :not_allowed}, "may not spawn"},
+      {%Yach.Error.Invalid.AgentLimit{reason: :isolation_unavailable}, "neither jj nor git"},
+      {:failed_start, ":failed_start"}
+    ]
+
+    for {error, message} <- errors do
+      expect(Team, :spawn, fn _, _, _, _ -> {:error, error} end)
+
+      assert {:error, text} =
+               Agents.call(%{"action" => "spawn", "agent" => "missing", "task" => "work"}, %{
+                 session_id: "root"
+               })
+
+      assert text =~ message
+    end
+  end
+
+  test "rejects missing fields, invalid context and unknown actions" do
+    for args <- [
+          %{"action" => "spawn"},
+          %{"action" => "spawn", "agent" => "e", "task" => " "},
+          %{"action" => "spawn", "agent" => "e", "task" => "work", "context" => "bad"},
+          %{"action" => "stop"},
+          %{"action" => "dance"}
+        ] do
+      assert {:error, text} = Agents.call(args, %{})
+      assert is_binary(text)
+    end
+  end
+
+  test "rejects empty and foreign handles" do
+    for args <- [
+          %{"action" => "wait", "handles" => []},
+          %{"action" => "wait"},
+          %{"action" => "wait", "handles" => [12]}
+        ] do
+      assert {:error, text} = Agents.call(args, %{})
+      assert is_binary(text)
+    end
+
+    expect(Team, :wait, fn "child", ["sibling-1"], _ -> {:error, "unknown agent sibling-1"} end)
+
+    assert {:error, "unknown agent sibling-1"} =
+             Agents.call(%{"action" => "wait", "handles" => ["sibling-1"]}, %{session_id: "child"})
+  end
+
+  test "wait renders terminal results and still-running handles using the jobs deadline" do
+    now = System.monotonic_time(:millisecond)
+
+    expect(Team, :wait, fn "root", ["e-1", "e-2", "e-3", "e-4", "e-5"], timeout ->
+      assert timeout in 2_900..3_000
+
+      {:ok,
+       [
+         %{handle: "e-1", status: :done, text: "fixed", change: nil},
+         %{handle: "e-2", status: :partial, text: "progress", change: nil},
+         %{handle: "e-3", status: :failed, text: "error", change: nil},
+         %{handle: "e-4", status: :cancelled, text: "stopped", change: nil},
+         {:running, "e-5"}
+       ]}
+    end)
+
+    assert {:ok,
+            "[e-1 done]\nfixed\n\n[e-2 partial]\nprogress\n\n[e-3 failed]\nerror\n\n[e-4 cancelled]\nstopped\n\n[e-5 still running, call wait again or continue]"} =
+             Agents.call(
+               %{"action" => "wait", "handles" => ["e-1", "e-2", "e-3", "e-4", "e-5"]},
+               %{session_id: "root", deadline_ms: now + 5_000}
+             )
+  end
+
+  test "wait uses the jobs minimum and default timeout" do
+    for {context, range} <- [
+          {%{deadline_ms: System.monotonic_time(:millisecond)}, 1_000..1_000},
+          {%{}, 118_000..118_000}
+        ] do
+      expect(Team, :wait, fn "root", ["e-1"], timeout ->
+        assert timeout in range
+        {:ok, [{:running, "e-1"}]}
+      end)
+
+      assert {:ok, _} =
+               Agents.call(
+                 %{"action" => "wait", "handles" => ["e-1"]},
+                 Map.put(context, :session_id, "root")
+               )
+    end
+  end
+
+  test "lists descendants and stops only known descendants" do
+    expect(Team, :roster, fn "root" -> [] end)
+    assert {:ok, "no agents"} = Agents.call(%{"action" => "list"}, %{session_id: "root"})
+
+    expect(Team, :roster, fn "root" ->
+      [%{handle: "engineer-1", agent: "engineer", status: :asking}]
+    end)
+
+    assert {:ok, "engineer-1 (engineer) asking"} =
+             Agents.call(%{"action" => "list"}, %{session_id: "root"})
+
+    expect(Team, :stop, fn "root", "engineer-1" -> :ok end)
+
+    assert {:ok, "stopped engineer-1"} =
+             Agents.call(%{"action" => "stop", "handle" => "engineer-1"}, %{session_id: "root"})
+
+    expect(Team, :stop, fn "root", "other-1" -> {:error, :unknown} end)
+
+    assert {:error, "unknown agent other-1"} =
+             Agents.call(%{"action" => "stop", "handle" => "other-1"}, %{session_id: "root"})
+  end
+
+  test "exposes the agents schema" do
+    spec = Agents.spec()
+    assert spec.name == "agents"
+    assert spec.function == nil
+    assert spec.parameters["required"] == ["action"]
+    assert spec.parameters["properties"]["action"]["enum"] == ["spawn", "list", "wait", "stop"]
+    assert spec.parameters["properties"]["context"]["enum"] == ["fresh", "fork"]
+    assert spec.parameters["properties"]["handles"]["items"] == %{"type" => "string"}
+  end
+end
+
+defmodule Yach.Tools.AgentsScopeTest do
+  use Yach.DataCase
+
+  @moduletag :tmp_dir
+
+  test "rejects non-descendants immediately through the real team", %{tmp_dir: cwd} do
+    {:ok, root} = Yach.Sessions.start(model: "fake:m", cwd: cwd)
+    on_exit(fn -> Yach.Sessions.stop(root) end)
+
+    assert {:error, "unknown agent foreign-1"} =
+             Yach.Tools.Agents.call(
+               %{"action" => "wait", "handles" => ["foreign-1"]},
+               %{session_id: root}
+             )
+  end
+end
