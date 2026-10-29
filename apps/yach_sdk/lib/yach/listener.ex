@@ -20,8 +20,9 @@ defmodule Yach.Listener do
       session runs, including after a restart. Set initial segments here.
     * `turn_finished`: `%{"turn_id", "outcome", "model", "usage",
       "context_tokens"}`. `"outcome"` is `"completed"`, `"error"`,
-      or `"cancelled"`, `"usage"` is the latest assistant usage map (or `%{}`) and
-      `"context_tokens"` an integer or `nil`.
+      `"cancelled"` or `"budget_exhausted"`, `"usage"` is the latest
+      assistant usage map (or `%{}`) and `"context_tokens"` an integer or
+      `nil`.
     * `model_changed`: `%{"model" => String.t()}`.
     * `tool_call_finished`: `%{"tool", "call_id", "ok"}`. `"tool"` is the name
       the model called (`mcp` for proxied MCP calls) and `"ok"` a boolean.

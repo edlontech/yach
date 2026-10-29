@@ -25,6 +25,7 @@ defmodule Yach.Session.Server do
       :started_at,
       :compaction,
       overflow_retried?: false,
+      steps: 0,
       tool_timeout: 120_000,
       command_timeout: 60_000,
       pending: %{},
@@ -215,11 +216,19 @@ defmodule Yach.Session.Server do
     Process.demonitor(ref, [:flush])
     data = persist(%{data | request_ref: nil, request_pid: nil}, assistant)
 
-    case assistant.tool_calls || [] do
-      [] ->
+    case {assistant.tool_calls || [], exhausted?(data)} do
+      {[], false} ->
         {:next_state, :idle, data, [{:next_event, :internal, {:turn_finished, :completed}}]}
 
-      calls ->
+      {[], true} ->
+        {:next_state, :idle, data,
+         [{:next_event, :internal, {:turn_finished, :budget_exhausted}}]}
+
+      {calls, true} ->
+        {data, actions} = fail_tools(data, calls, "budget exhausted")
+        {:next_state, :running_tools, data, actions}
+
+      {calls, false} ->
         {data, actions} = start_tools(data, calls)
         {:next_state, :running_tools, data, actions}
     end
@@ -362,7 +371,8 @@ defmodule Yach.Session.Server do
       data
       | turn_id: turn_id,
         turn_started_at: System.monotonic_time(),
-        skills: []
+        skills: [],
+        steps: 0
     }
 
     data = persist(data, Yach.Prompt.user(text, armed), false)
@@ -385,7 +395,7 @@ defmodule Yach.Session.Server do
   # A turn the user did not prompt, started to deliver held job notices.
   defp start_runtime_turn(data) do
     turn_id = Ecto.UUID.generate()
-    data = %{data | turn_id: turn_id, turn_started_at: System.monotonic_time()}
+    data = %{data | turn_id: turn_id, turn_started_at: System.monotonic_time(), steps: 0}
     broadcast(data, :turn_started, %{turn_id: turn_id})
 
     :telemetry.execute(
@@ -481,9 +491,8 @@ defmodule Yach.Session.Server do
              context.model,
              fn _chunk -> :ok end,
              context,
-             nil,
-             :compaction,
-             [instruction]
+             kind: :compaction,
+             extra: [instruction]
            ) do
       {:ok, text}
     else
@@ -968,6 +977,8 @@ defmodule Yach.Session.Server do
   defp handle_common(_state, _event, _content, data), do: {:keep_state, data}
 
   defp request_model(data) do
+    data = %{data | steps: data.steps + 1}
+    {extra, tool_choice} = budget_decoration(data)
     server = self()
     stream_ref = make_ref()
     stream = &send(server, {:chunk, stream_ref, &1})
@@ -975,19 +986,21 @@ defmodule Yach.Session.Server do
     %{id: session_id, model: model, cwd: cwd} = session = data.session
     metadata = %{session_id: session_id, model: model}
     context = %{session_id: session_id, cwd: cwd, model: model, server: server, source: "core"}
-    effort = effort(data.session)
+    opts = [effort: effort(data.session), kind: :turn, extra: extra, tool_choice: tool_choice]
 
     task =
       Task.Supervisor.async_nolink(data.tasks, fn ->
         :telemetry.span([:yach, :model_request], metadata, fn ->
-          {prepare_request(session, rows, model, stream, context, effort, :turn), metadata}
+          {prepare_request(session, rows, model, stream, context, opts), metadata}
         end)
       end)
 
     %{data | request_ref: task.ref, request_pid: task.pid, stream_ref: stream_ref}
   end
 
-  defp prepare_request(session, rows, model, stream, context, effort, kind, extra \\ []) do
+  # `opts` holds `:kind`, `:effort`, `:extra` (messages appended to the
+  # outgoing history only, never persisted) and `:tool_choice`.
+  defp prepare_request(session, rows, model, stream, context, opts) do
     with {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
          specs = snapshot.tools |> Enum.map(& &1.spec) |> Enum.filter(&listed?(session, &1.name)),
          system_prompt =
@@ -1003,9 +1016,9 @@ defmodule Yach.Session.Server do
          payload = Yach.Plugin.Payload.model_payload(system_prompt, rows, model, specs),
          {:ok, %{system_prompt: prompt, context: blocks}} <-
            Yach.Hooks.before_model(snapshot, payload, context) do
-      history = Enum.map(rows, & &1.message) ++ extra
+      history = Enum.map(rows, & &1.message) ++ Keyword.get(opts, :extra, [])
       prompt = join_prompt([prompt | blocks])
-      safe_request(model, prompt, history, stream, specs, context, effort, kind)
+      safe_request(model, prompt, history, stream, specs, context, opts)
     end
   end
 
@@ -1032,15 +1045,61 @@ defmodule Yach.Session.Server do
 
   # Re-raises any provider crash as a generic error so the original reason,
   # which may carry request contents, never reaches the crash log.
-  defp safe_request(model, system_prompt, history, stream, specs, context, effort, kind) do
+  defp safe_request(model, system_prompt, history, stream, specs, context, opts) do
     Yach.Provider.request(model, system_prompt, history, stream,
       tools: specs,
       session: context.session_id,
-      reasoning_effort: effort,
-      usage: %{kind: kind, session_id: context.session_id, cwd: context.cwd}
+      reasoning_effort: opts[:effort],
+      tool_choice: opts[:tool_choice],
+      usage: %{
+        kind: Keyword.fetch!(opts, :kind),
+        session_id: context.session_id,
+        cwd: context.cwd
+      }
     )
   catch
     _, _ -> raise request_failed()
+  end
+
+  # Agents with `max_turns` see where they stand on every request: a plain
+  # step line, a wrap-up instruction from the warning threshold, and on the
+  # final step an order to report with tools disabled.
+  defp budget_decoration(data) do
+    case max_turns(data.session) do
+      nil ->
+        {[], nil}
+
+      m ->
+        n = data.steps
+        wrap_up = "nearly out: finish, or report done / remaining / needs"
+
+        cond do
+          n >= m ->
+            {[budget_message("final step #{n} of #{m}, tools disabled: report now")], :none}
+
+          n >= trunc(m * budget_warning(data.session)) ->
+            {[budget_message("step #{n} of #{m}, #{wrap_up}")], nil}
+
+          true ->
+            {[budget_message("step #{n} of #{m}")], nil}
+        end
+    end
+  end
+
+  defp budget_message(text),
+    do: %{Sycophant.Message.user(text) | metadata: %{"ephemeral" => true}}
+
+  defp max_turns(%{agent_config: %{"max_turns" => max_turns}}), do: max_turns
+  defp max_turns(_session), do: nil
+
+  defp budget_warning(%{agent_config: config}) do
+    team = Application.get_env(:yach, Yach.Team, [])
+    config["budget_warning"] || team[:budget_warning] || 0.8
+  end
+
+  defp exhausted?(data) do
+    max_turns = max_turns(data.session)
+    max_turns != nil and data.steps >= max_turns
   end
 
   defp request_failed do
@@ -1271,9 +1330,21 @@ defmodule Yach.Session.Server do
       effective = audit_metadata["effective_arguments"] || call.arguments
       maybe_skill_loaded(data, %{call | arguments: effective}, result)
 
-      if turn_pending?(data),
-        do: {:keep_state, data, actions},
-        else: next_request(data, actions)
+      continue_turn(data, actions)
+    end
+  end
+
+  defp continue_turn(data, actions) do
+    cond do
+      turn_pending?(data) ->
+        {:keep_state, data, actions}
+
+      exhausted?(data) ->
+        {:next_state, :idle, data,
+         actions ++ [{:next_event, :internal, {:turn_finished, :budget_exhausted}}]}
+
+      true ->
+        next_request(data, actions)
     end
   end
 

@@ -1,0 +1,159 @@
+defmodule Yach.Session.BudgetTest do
+  use Yach.DataCase
+
+  alias Yach.Session
+  alias Yach.Sessions
+  alias Yach.Store
+
+  @moduletag :tmp_dir
+
+  @wrap_up "nearly out: finish, or report done / remaining / needs"
+
+  setup %{tmp_dir: cwd} do
+    Mimic.set_mimic_global()
+    File.mkdir_p!(Path.join(cwd, ".yach"))
+    File.write!(Path.join(cwd, ".yach/plugins.exs"), "%{plugins: []}")
+    :ok = Yach.ProjectTrust.grant(cwd)
+    owner = self()
+
+    Mimic.stub(Yach.Tools.Bash, :call, fn %{"command" => command}, _ ->
+      send(owner, {:bash, command})
+      {:ok, command}
+    end)
+
+    %{cwd: cwd}
+  end
+
+  test "decorates each step and forces a final answer", ctx do
+    script(fn n, opts -> if opts[:tool_choice] == :none, do: [], else: [bash(n)] end)
+    child = start_child(start_root(ctx), max_turns: 5)
+    :ok = Session.prompt(child.id, "work")
+
+    for n <- 1..3, do: assert_step(n, "step #{n} of 5", nil)
+    assert_step(4, "step 4 of 5, #{@wrap_up}", nil)
+    assert_step(5, "final step 5 of 5, tools disabled: report now", :none)
+
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :budget_exhausted}}, 2_000
+    history = Session.history(child.id)
+    assert List.last(history).message.content == "done"
+    refute Enum.any?(history, &(&1.message.metadata["ephemeral"] || budget?(&1.message)))
+
+    :ok = Session.prompt(child.id, "again")
+    assert_step(1, "step 1 of 5", nil)
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :budget_exhausted}}, 2_000
+  end
+
+  test "fails tool calls returned on the final step", ctx do
+    script(fn n, _opts -> [bash(n)] end)
+    child = start_child(start_root(ctx), max_turns: 2)
+    :ok = Session.prompt(child.id, "work")
+
+    assert_step(1, "step 1 of 2, #{@wrap_up}", nil)
+    assert_step(2, "final step 2 of 2, tools disabled: report now", :none)
+    assert_receive {:bash, "echo 1"}, 2_000
+
+    assert_receive %Yach.Event{
+                     type: :tool_call_finished,
+                     data: %{tool_call: %{id: "c2"}, result: {:error, error}}
+                   },
+                   2_000
+
+    assert Exception.message(error) =~ "budget exhausted"
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :budget_exhausted}}, 2_000
+    refute_received {:bash, "echo 2"}
+    refute_received {:request, _, _}
+    assert %{role: :tool_result} = List.last(Session.history(child.id)).message
+  end
+
+  test "budget_warning moves the wrap-up line", ctx do
+    script(fn n, opts -> if opts[:tool_choice] == :none, do: [], else: [bash(n)] end)
+    child = start_child(start_root(ctx), max_turns: 4, budget_warning: 0.5)
+    :ok = Session.prompt(child.id, "work")
+
+    assert_step(1, "step 1 of 4", nil)
+    assert_step(2, "step 2 of 4, #{@wrap_up}", nil)
+    assert_step(3, "step 3 of 4, #{@wrap_up}", nil)
+    assert_step(4, "final step 4 of 4, tools disabled: report now", :none)
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :budget_exhausted}}, 2_000
+  end
+
+  test "agents without max_turns and roots send no budget line", ctx do
+    script(fn n, _opts -> if n == 1, do: [bash(n)], else: [] end)
+    root = start_root(ctx)
+    child = start_child(root, [])
+    :ok = Session.prompt(child.id, "work")
+
+    for _ <- 1..2 do
+      assert_receive {:request, messages, opts}, 2_000
+      refute Keyword.has_key?(opts, :tool_choice)
+      refute Enum.any?(messages, &budget?/1)
+    end
+
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 2_000
+
+    :ok = Session.prompt(root.id, "hi")
+    assert_receive {:request, messages, opts}, 2_000
+    refute Keyword.has_key?(opts, :tool_choice)
+    assert List.last(messages).content == "hi"
+  end
+
+  defp assert_step(n, line, tool_choice) do
+    assert_receive {:request, messages, opts}, 2_000, "missing request #{n}"
+    assert %{role: :user, content: ^line} = List.last(messages)
+    assert Enum.count(messages, &budget?/1) == 1
+    assert opts[:tool_choice] == tool_choice
+  end
+
+  defp budget?(%Sycophant.Message{role: :user, content: content}) when is_binary(content),
+    do: content =~ ~r/^(final )?step \d+ of \d+/
+
+  defp budget?(_message), do: false
+
+  defp bash(n),
+    do: %Sycophant.ToolCall{id: "c#{n}", name: "bash", arguments: %{"command" => "echo #{n}"}}
+
+  defp script(respond) do
+    owner = self()
+    counter = :counters.new(1, [])
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, opts ->
+      :counters.add(counter, 1, 1)
+      send(owner, {:request, messages, opts})
+      calls = respond.(:counters.get(counter, 1), opts)
+      assistant = %Sycophant.Message{role: :assistant, content: "done", tool_calls: calls}
+
+      {:ok,
+       %Sycophant.Response{
+         model: model,
+         text: "done",
+         tool_calls: calls,
+         context: %Sycophant.Context{messages: messages ++ [assistant]}
+       }}
+    end)
+  end
+
+  defp start_root(ctx) do
+    {:ok, id} = Sessions.start(model: "fake:m", cwd: ctx.cwd, mode: :yolo)
+    on_exit(fn -> Sessions.stop(id) end)
+    :ok = Session.subscribe(id)
+    {:ok, _} = Session.attach_client(id)
+    {:ok, root} = Store.fetch_session(id)
+    root
+  end
+
+  defp start_child(parent, fields) do
+    agent =
+      struct!(
+        %Yach.Agent{name: "worker", description: "Works", body: "You work.", tools: ["*"]},
+        fields
+      )
+
+    {:ok, id} =
+      Sessions.start_agent(%{parent: parent, agent: agent, handle: "worker-1", context: :fresh})
+
+    on_exit(fn -> Sessions.stop(id) end)
+    :ok = Session.subscribe(id)
+    {:ok, child} = Store.fetch_session(id)
+    child
+  end
+end
