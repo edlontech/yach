@@ -385,7 +385,7 @@ defmodule Yach.Session.UITest do
     server = Yach.Session.Registry.whereis({:server, id})
     assert_raise ArgumentError, fn -> Yach.UI.confirm(%{server: server}, "x", timeout: -5) end
 
-    assert GenStateMachine.call(server, {:ui, :confirm, "core", "x", -5}) ==
+    assert GenStateMachine.call(server, {:ui, :confirm, "core", "x", -5, %{agent: nil}}) ==
              {:error, :unsupported}
 
     assert Process.alive?(server)
