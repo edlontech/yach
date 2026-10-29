@@ -4,9 +4,10 @@ defmodule Yach.Team do
 
   The caller is identified by its session id; its team is the one named by
   the session's `team_id`, whose `Yach.Team.Server` is started on first use.
-  `wait`, `stop` and `roster` only see the caller's descendants.
+  `wait`, `stop` and `roster` only see the caller's descendants, while
+  `send` and `post` reach any running member.
   """
-  import Kernel, except: [spawn: 3]
+  import Kernel, except: [spawn: 3, send: 2]
 
   alias Yach.Error.Invalid.AgentLimit
   alias Yach.Error.Invalid.AgentNotFound
@@ -68,6 +69,27 @@ defmodule Yach.Team do
           }
         ]
   def roster(session_id), do: GenServer.call(team(session_id), {:roster, session_id})
+
+  @doc """
+  Sends `text` to the teammate `to`, `"root"` or the caller's `:parent`,
+  waking it when idle. A message from a parent to its own child is a
+  follow-up: the child's next result reports back like a task's. Fails with
+  a readable reason, starting with `"loop guard: "` when the message would
+  exceed the team's `max_hops` or the caller's `sends_per_turn`.
+  """
+  @spec send(String.t(), handle() | :parent, String.t()) :: :ok | {:error, String.t()}
+  def send(session_id, to, text),
+    do: GenServer.call(team(session_id), {:send, session_id, to, text}, :infinity)
+
+  @doc """
+  Posts `text` to every other running member without waking anyone; each
+  sees it at its next model request. A post counts as one send. With
+  `as: :operator` it comes from `"operator"`, reaches every running member
+  including the root and is not subject to the loop guards.
+  """
+  @spec post(String.t(), String.t(), as: :operator) :: :ok | {:error, String.t()}
+  def post(session_id, text, opts \\ []),
+    do: GenServer.call(team(session_id), {:post, session_id, text, opts[:as]}, :infinity)
 
   @doc """
   Blocks until the calling process holds one of the team's `generating`
