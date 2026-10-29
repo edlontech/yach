@@ -1,7 +1,7 @@
 defmodule Yach.Prompt do
   @moduledoc """
   Builds the text sent to the model: the system prompt with its skills
-  listing and AGENTS.md instructions, and user messages that carry armed skills. Pure functions, no IO.
+  listing, agent catalog and AGENTS.md instructions, and user messages that carry armed skills. Pure functions, no IO.
   """
 
   alias Yach.Skill
@@ -13,6 +13,13 @@ defmodule Yach.Prompt do
   skill's description, read its SKILL.md with the read tool before doing the \
   work and follow it. Relative paths inside a skill resolve against the skill's \
   folder.
+  """
+
+  @agents_intro """
+  # Agents
+
+  Agents are specialists you can spawn with the `agents` tool to work in \
+  parallel. Spawn one when a task matches its description.
   """
 
   @codemode """
@@ -47,24 +54,31 @@ defmodule Yach.Prompt do
   The system prompt: `base` when given, otherwise a short default naming
   `cwd`, followed by guidance on when to use `codemode` when `tools` (the
   advertised tool names) include it, the `{path, text}` `instructions`
-  (AGENTS.md files) and an `<available_skills>` listing when `skills` is not
+  (AGENTS.md files), an `<available_skills>` listing when `skills` is not
+  empty and an `<available_agents>` listing when `agents[:catalog]` is not
   empty.
+
+  `agents[:identity]`, a `%{handle: _, parent: _}` map given to agent
+  sessions, adds a paragraph right after `base` naming the agent and the
+  parent its final messages are returned to.
   """
   @spec system(
           String.t() | nil,
           Path.t(),
           [Skill.t()],
           [{Path.t(), String.t()}],
-          [String.t()]
+          [String.t()],
+          catalog: [Yach.Agent.t()],
+          identity: %{handle: String.t(), parent: String.t()} | nil
         ) :: String.t()
-  def system(base, cwd, skills, instructions \\ [], tools \\ []) do
+  def system(base, cwd, skills, instructions \\ [], tools \\ [], agents \\ []) do
     base = if is_binary(base) and base != "", do: base, else: default(cwd)
-    base = base <> codemode(tools) <> instructions(instructions)
 
-    case skills do
-      [] -> base
-      skills -> base <> "\n\n" <> @skills_intro <> "\n" <> listing(skills)
-    end
+    base <>
+      identity(agents[:identity]) <>
+      codemode(tools) <>
+      instructions(instructions) <>
+      skills(skills) <> catalog(Keyword.get(agents, :catalog, []))
   end
 
   @doc """
@@ -133,6 +147,32 @@ defmodule Yach.Prompt do
       end)
 
     "\n\n" <> @instructions_intro <> "\n" <> blocks
+  end
+
+  defp identity(nil), do: ""
+
+  defp identity(%{handle: handle, parent: parent}) do
+    "\n\nYou are `#{handle}`, spawned by `#{parent}`. " <>
+      "Your final message of each task is returned to your parent."
+  end
+
+  defp skills([]), do: ""
+  defp skills(skills), do: "\n\n" <> @skills_intro <> "\n" <> listing(skills)
+
+  defp catalog([]), do: ""
+
+  defp catalog(agents) do
+    entries =
+      Enum.map_join(agents, "\n", fn agent ->
+        """
+          <agent>
+            <name>#{escape(agent.name)}</name>
+            <description>#{escape(agent.description)}</description>
+          </agent>\
+        """
+      end)
+
+    "\n\n" <> @agents_intro <> "\n<available_agents>\n#{entries}\n</available_agents>"
   end
 
   defp listing(skills) do

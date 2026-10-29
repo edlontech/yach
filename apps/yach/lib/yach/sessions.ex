@@ -4,6 +4,7 @@ defmodule Yach.Sessions do
 
   alias Yach.Error.Invalid.MessageNotFound
   alias Yach.Error.Invalid.SessionNotFound
+  alias Yach.Session.History
   alias Yach.Session.Registry
   alias Yach.Store
 
@@ -68,6 +69,53 @@ defmodule Yach.Sessions do
     end
   end
 
+  @doc """
+  Creates and starts a child session running `agent` under `parent`, in the
+  parent's team, lineage and `cwd`.
+
+  The agent's body is the system prompt; its `model` and `effort` default to
+  the parent's, and a nil `mode` stores a nil `permission_mode` (inherit).
+  The rest of the definition is snapshotted in `agent_config` with string
+  keys. `:fresh` starts with an empty history; `:fork` starts at the parent's
+  head, or just before the earliest assistant message in the parent's chain
+  whose tool calls are still unanswered (such as the in-flight spawn call,
+  possibly with some results already saved), so the child never repairs them
+  as orphans. `parent` must be its current row, since its head is the fork point.
+  """
+  @spec start_agent(%{
+          parent: Store.Session.t(),
+          agent: Yach.Agent.t(),
+          handle: String.t(),
+          context: :fresh | :fork
+        }) :: {:ok, String.t()} | {:error, term()}
+  def start_agent(%{
+        parent: %Store.Session{team_id: team_id} = parent,
+        agent: %Yach.Agent{} = agent,
+        handle: handle,
+        context: context
+      })
+      when is_binary(team_id) do
+    with {:ok, session} <-
+           Store.insert_session(%{
+             id: Ecto.UUID.generate(),
+             root_session_id: parent.root_session_id,
+             team_id: team_id,
+             parent_session_id: parent.id,
+             agent: agent.name,
+             handle: handle,
+             agent_config: agent_config(agent),
+             model: agent.model || parent.model,
+             permission_mode: agent.mode && Atom.to_string(agent.mode),
+             reasoning_effort:
+               if(agent.effort, do: Atom.to_string(agent.effort), else: parent.reasoning_effort),
+             system_prompt: agent.body,
+             cwd: parent.cwd,
+             head_message_id: agent_head(parent, context)
+           }) do
+      start_child(session, [])
+    end
+  end
+
   @spec stop(String.t()) :: :ok
   def stop(id) do
     case Registry.whereis({:supervisor, id}) do
@@ -92,6 +140,35 @@ defmodule Yach.Sessions do
       ])
     end)
   end
+
+  defp agent_config(agent) do
+    %{
+      "max_turns" => agent.max_turns,
+      "tools" => agent.tools,
+      "allowed_subagents" => agent.allowed_subagents,
+      "budget_warning" => agent.budget_warning,
+      "idle_timeout" => agent.idle_timeout,
+      "isolation" => Atom.to_string(agent.isolation)
+    }
+  end
+
+  defp agent_head(_parent, :fresh), do: nil
+  defp agent_head(%{head_message_id: nil}, :fork), do: nil
+
+  defp agent_head(%{head_message_id: head_id}, :fork) do
+    chain = History.load(head_id)
+    open = chain |> History.orphaned_tool_calls() |> MapSet.new(& &1.id)
+
+    case Enum.find(chain, &holds_any?(&1, open)) do
+      nil -> head_id
+      batch -> batch.parent_id
+    end
+  end
+
+  defp holds_any?(%{message: %{role: :assistant, tool_calls: [_ | _] = calls}}, ids),
+    do: Enum.any?(calls, &MapSet.member?(ids, &1.id))
+
+  defp holds_any?(_row, _ids), do: false
 
   defp find_session(id) do
     case Store.fetch_session(id) do

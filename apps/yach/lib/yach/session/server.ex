@@ -101,7 +101,7 @@ defmodule Yach.Session.Server do
       }
     )
 
-    Yach.Plugins.reload(session.cwd)
+    if is_nil(session.parent_session_id), do: Yach.Plugins.reload(session.cwd)
     Yach.Plugins.subscribe(session.cwd)
     data = refresh_listeners(data)
 
@@ -428,7 +428,7 @@ defmodule Yach.Session.Server do
         :noop
 
       {:ok, first_kept_id} ->
-        %{id: session_id, model: model, system_prompt: base, cwd: cwd} = data.session
+        %{id: session_id, model: model, cwd: cwd} = session = data.session
         tokens_before = Compaction.context_size(data.history, model)
 
         context = %{
@@ -444,7 +444,7 @@ defmodule Yach.Session.Server do
 
         task =
           Task.Supervisor.async_nolink(data.tasks, fn ->
-            run_compaction(base, view, reason, payload, context)
+            run_compaction(session, view, reason, payload, context)
           end)
 
         compaction = %{
@@ -460,23 +460,23 @@ defmodule Yach.Session.Server do
     end
   end
 
-  defp run_compaction(base, view, reason, payload, context) do
+  defp run_compaction(session, view, reason, payload, context) do
     metadata = %{session_id: context.session_id, model: context.model, reason: reason}
 
     :telemetry.span([:yach, :compaction], metadata, fn ->
-      result = summarize(base, view, reason, payload, context)
+      result = summarize(session, view, reason, payload, context)
       {result, Map.put(metadata, :outcome, elem(result, 0))}
     end)
   end
 
-  defp summarize(base, view, reason, payload, context) do
+  defp summarize(session, view, reason, payload, context) do
     with {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
          {:ok, %{summary: nil, instructions: instructions}} <-
            Yach.Hooks.before_compact(snapshot, payload, context),
          {rows, instruction} = Compaction.request(view, reason, instructions),
          {:ok, %Sycophant.Message{content: text}} when is_binary(text) and text != "" <-
            prepare_request(
-             base,
+             session,
              rows,
              context.model,
              fn _chunk -> :ok end,
@@ -972,7 +972,7 @@ defmodule Yach.Session.Server do
     stream_ref = make_ref()
     stream = &send(server, {:chunk, stream_ref, &1})
     rows = Compaction.model_view(data.history)
-    %{id: session_id, model: model, system_prompt: base, cwd: cwd} = data.session
+    %{id: session_id, model: model, cwd: cwd} = session = data.session
     metadata = %{session_id: session_id, model: model}
     context = %{session_id: session_id, cwd: cwd, model: model, server: server, source: "core"}
     effort = effort(data.session)
@@ -980,24 +980,25 @@ defmodule Yach.Session.Server do
     task =
       Task.Supervisor.async_nolink(data.tasks, fn ->
         :telemetry.span([:yach, :model_request], metadata, fn ->
-          {prepare_request(base, rows, model, stream, context, effort, :turn), metadata}
+          {prepare_request(session, rows, model, stream, context, effort, :turn), metadata}
         end)
       end)
 
     %{data | request_ref: task.ref, request_pid: task.pid, stream_ref: stream_ref}
   end
 
-  defp prepare_request(base, rows, model, stream, context, effort, kind, extra \\ []) do
+  defp prepare_request(session, rows, model, stream, context, effort, kind, extra \\ []) do
     with {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
          specs = Enum.map(snapshot.tools, & &1.spec),
          system_prompt =
            Yach.Prompt.system(
-             base,
+             session.system_prompt,
              context.cwd,
              # `enabled/2` drops blacklisted skills, so the listing never offers one.
              Yach.Skills.enabled(context.cwd),
              Yach.Instructions.list(context.cwd),
-             Enum.map(specs, & &1.name)
+             Enum.map(specs, & &1.name),
+             agents_prompt(session)
            ),
          payload = Yach.Plugin.Payload.model_payload(system_prompt, rows, model, specs),
          {:ok, %{system_prompt: prompt, context: blocks}} <-
@@ -1006,6 +1007,20 @@ defmodule Yach.Session.Server do
       prompt = join_prompt([prompt | blocks])
       safe_request(model, prompt, history, stream, specs, context, effort, kind)
     end
+  end
+
+  defp agents_prompt(%{parent_session_id: nil, cwd: cwd}), do: [catalog: Yach.Agents.list(cwd)]
+
+  defp agents_prompt(session) do
+    {:ok, parent} = Store.fetch_session(session.parent_session_id)
+
+    catalog =
+      case Map.fetch!(session.agent_config, "allowed_subagents") do
+        [] -> []
+        allowed -> Enum.filter(Yach.Agents.list(session.cwd), &(&1.name in allowed))
+      end
+
+    [catalog: catalog, identity: %{handle: session.handle, parent: parent.handle || "root"}]
   end
 
   defp join_prompt(parts) do

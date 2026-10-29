@@ -69,6 +69,36 @@ defmodule Yach.PromptTest do
     end
   end
 
+  describe "system/6 agents" do
+    @agent %Yach.Agent{name: "engineer", description: "Writes <code> & tests"}
+
+    test "lists the agent catalog after the skills listing" do
+      text = Prompt.system("base", "/work", [@skill], [], [], catalog: [@agent])
+
+      assert text =~ "</available_skills>\n\n# Agents\n\n"
+      assert text =~ "<name>engineer</name>"
+      assert text =~ "<description>Writes &lt;code&gt; &amp; tests</description>"
+      refute text =~ "You are `"
+    end
+
+    test "has no agent listing without a catalog" do
+      for agents <- [[], [catalog: []]] do
+        text = Prompt.system("base", "/work", [], [], [], agents)
+        refute text =~ "# Agents"
+        refute text =~ "<available_agents>"
+      end
+    end
+
+    test "follows the base with the identity paragraph" do
+      identity = %{handle: "engineer-1", parent: "root"}
+      text = Prompt.system("body", "/work", [], [], [], identity: identity)
+
+      assert text ==
+               "body\n\nYou are `engineer-1`, spawned by `root`. " <>
+                 "Your final message of each task is returned to your parent."
+    end
+  end
+
   describe "user/2" do
     test "without skills it is a plain user message" do
       assert %Sycophant.Message{role: :user, content: "hi", metadata: metadata} =
