@@ -4,8 +4,8 @@ defmodule Yach.Team do
 
   The caller is identified by its session id; its team is the one named by
   the session's `team_id`, whose `Yach.Team.Server` is started on first use.
-  `wait`, `stop` and `roster` only see the caller's descendants, while
-  `send` and `post` reach any running member.
+  `wait` and `stop` only see the caller's descendants, while `roster` lists
+  the whole team and `send` and `post` reach any running member.
   """
   import Kernel, except: [spawn: 3, send: 2]
 
@@ -64,7 +64,7 @@ defmodule Yach.Team do
     do: GenServer.call(team(session_id), {:stop, session_id, handle}, :infinity)
 
   @doc """
-  The caller's descendants in spawn order, with their `Yach.Usage.totals/1`.
+  The whole team, excluding the root, in spawn order, with their `Yach.Usage.totals/1`.
   `status` is the session status, or `:waiting_slot` while its model request
   waits for a generation slot and `:asking` while it has a dialog open.
   """

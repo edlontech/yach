@@ -1139,7 +1139,8 @@ defmodule Yach.Session.Server do
   # outgoing history only, never persisted) and `:tool_choice`.
   defp prepare_request(session, rows, model, stream, context, opts) do
     with {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
-         specs = snapshot.tools |> Enum.map(& &1.spec) |> Enum.filter(&listed?(session, &1.name)),
+         specs =
+           snapshot.tools |> Enum.map(& &1.spec) |> Enum.filter(&allowed_tool?(session, &1.name)),
          system_prompt =
            Yach.Prompt.system(
              session.system_prompt,
@@ -1279,15 +1280,13 @@ defmodule Yach.Session.Server do
     }
   end
 
+  defp allowed_tool?(_session, "agents"), do: true
   defp allowed_tool?(%{agent_config: nil}, _name), do: true
 
   defp allowed_tool?(%{agent_config: %{"tools" => patterns}}, name) do
     Enum.any?(patterns, &(&1 == "*" or &1 == name or glob_match?(&1, name))) or
       (name == "mcp" and Enum.any?(patterns, &String.contains?(&1, "__")))
   end
-
-  defp listed?(%{agent_config: %{"allowed_subagents" => []}}, "agents"), do: false
-  defp listed?(session, name), do: allowed_tool?(session, name)
 
   defp glob_match?(pattern, name) do
     String.contains?(pattern, "*") and

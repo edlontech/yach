@@ -104,11 +104,19 @@ stopped agent is resumed from `/agents`.
 Use `/agent <name> <task>`, for example `/agent engineer fix the flaky test`,
 to spawn from the current session and receive its handle. The model uses the
 `agents` tool: `spawn` takes `agent`, `task` and optional `context` (`fresh`, the
-default, or `fork` to inherit history); `list` shows descendants; `wait` takes a
+default, or `fork` to inherit history); `list` shows the whole team, root first,
+then each agent with its parent, status and definition description; `wait` takes a
 non-empty `handles` list and returns results or still-running handles before the
 call deadline; `stop` takes a `handle` and stops it and its descendants. Handles
-are scoped to the team, and callers can only list, wait for or stop descendants.
-The `agents` tool is hidden from agents whose `allowed_subagents` is empty.
+are scoped to the team; only `wait` and `stop` are limited to the caller's descendants.
+The `agents` tool is always available to agents, regardless of their tool allowlist
+or `allowed_subagents`. An empty `allowed_subagents` still forbids spawning.
+
+`send` takes `to` (a handle, `parent` or `root`) and `text`. Direct messages wake
+idle recipients and arrive as `[message from <from>]`. Sending to your own child
+is a follow-up: its result reports back to you. `post` takes `text` and posts to
+the team channel as `[team post from <from>]`, without waking anyone; teammates
+see posts at their next model request.
 A session resumed after its agents died before reporting (for example with the
 VM) gets one `[<handle> interrupted: resume it from /agents]` notice per agent.
 A resumed agent rejoins its running team, idle, and stops with its root.
@@ -138,8 +146,10 @@ config :yach, Yach.Team,
 ```
 
 The root is depth 1; live caps agents per team, and generating caps simultaneous
-agent model requests (the root never takes a slot). `max_hops` and
-`sends_per_turn` are reserved for team messaging and are not active yet.
+agent model requests (the root never takes a slot). Messaging is limited by
+`max_hops` (6) and `sends_per_turn` (5); a post counts as one send. Loop-guard
+errors reach the model unchanged, for example `loop guard: send limit` or
+`loop guard: 7 hops`.
 `max_turns` and `budget_warning` are per-agent settings; an agent's
 `budget_warning` may be higher or lower than the 0.8 default.
 

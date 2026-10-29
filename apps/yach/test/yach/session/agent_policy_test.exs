@@ -146,7 +146,8 @@ defmodule Yach.Session.AgentPolicyTest do
     :ok = Session.subscribe(child.id)
     :ok = Session.prompt(child.id, "run")
 
-    assert_receive {:tools, ["read"]}, 2_000
+    assert_receive {:tools, names}, 2_000
+    assert Enum.sort(names) == ["agents", "read"]
     assert_receive %Yach.Event{type: :tool_call_finished, data: %{result: {:error, e}}}, 2_000
     assert Exception.message(e) =~ "tool bash is not available to agent worker-1"
     assert_receive %Yach.Event{type: :turn_finished}, 2_000
@@ -156,7 +157,7 @@ defmodule Yach.Session.AgentPolicyTest do
     assert result.message.metadata["policy"] == "denied"
   end
 
-  test "server globs keep the mcp proxy and gate its calls; agents hides without subagents",
+  test "server globs keep the mcp proxy and gate its calls; agents stays visible without subagents",
        ctx do
     owner = self()
     proxy = Yach.Tool.Entry.from_module(Yach.Tools.MCP)
@@ -178,7 +179,8 @@ defmodule Yach.Session.AgentPolicyTest do
     :ok = Session.subscribe(child.id)
     :ok = Session.prompt(child.id, "search")
 
-    assert_receive {:tools, ["mcp"]}, 2_000
+    assert_receive {:tools, names}, 2_000
+    assert names |> Enum.uniq() |> Enum.sort() == ["agents", "mcp"]
     assert_receive {:mcp_called, %{"query" => "x"}}, 2_000
 
     results =
@@ -197,11 +199,147 @@ defmodule Yach.Session.AgentPolicyTest do
     open = start_child(root, "worker-2", tools: ["*"], allowed_subagents: [])
     :ok = Session.subscribe(open.id)
     :ok = Session.prompt(open.id, "list")
-    assert_receive {:tools, names} when names != ["mcp"], 2_000
+    assert_receive {:tools, names} when names != ["agents", "mcp", "agents"], 2_000
     assert "mcp" in names and "read" in names
-    refute "agents" in names
+    assert "agents" in names
     open_id = open.id
     assert_receive %Yach.Event{session_id: ^open_id, type: :turn_finished}, 2_000
+  end
+
+  test "lists the whole team to any member", ctx do
+    root = messaging_team(ctx)
+    [first, second] = Yach.Team.roster(root.id)
+
+    expected =
+      "root (operator session)\nengineer-1 (engineer) idle, parent root: Builds things\nengineer-2 (engineer) idle, parent root: Builds things"
+
+    for caller <- [root.id, first.session_id, second.session_id] do
+      assert {:ok, ^expected} =
+               Yach.Tools.Agents.call(%{"action" => "list"}, %{session_id: caller, cwd: ctx.cwd})
+    end
+
+    assert {:error, "unknown agent engineer-1"} =
+             Yach.Tools.Agents.call(%{"action" => "wait", "handles" => ["engineer-1"]}, %{
+               session_id: second.session_id
+             })
+
+    assert {:error, "unknown agent engineer-1"} =
+             Yach.Tools.Agents.call(%{"action" => "stop", "handle" => "engineer-1"}, %{
+               session_id: second.session_id
+             })
+
+    File.rm!(Path.join(ctx.cwd, ".yach/agents/engineer.md"))
+    Mimic.stub(Yach.Agents, :list, fn _cwd -> [] end)
+
+    assert {:ok, text} =
+             Yach.Tools.Agents.call(%{"action" => "list"}, %{
+               session_id: second.session_id,
+               cwd: ctx.cwd
+             })
+
+    assert text ==
+             "root (operator session)\nengineer-1 (engineer) idle, parent root\nengineer-2 (engineer) idle, parent root"
+  end
+
+  test "an agent messages its sibling through the tool", ctx do
+    root = messaging_team(ctx)
+    [first, second] = Yach.Team.roster(root.id)
+    assert Session.status(second.session_id) == :idle
+    :ok = Session.subscribe(first.session_id)
+    :ok = Session.prompt(first.session_id, "message sibling")
+
+    assert_receive %Yach.Event{
+                     type: :tool_call_finished,
+                     data: %{result: {:ok, "sent to engineer-2"}}
+                   },
+                   2_000
+
+    assert_receive {:sibling_request, messages}, 2_000
+    assert Enum.any?(messages, &(&1.content == "[message from engineer-1]\nhello sibling"))
+    second_id = second.session_id
+    :ok = Session.subscribe(second_id)
+
+    if Session.status(second_id) != :idle do
+      assert_receive %Yach.Event{session_id: ^second_id, type: :turn_finished}, 2_000
+    end
+
+    first_id = first.session_id
+    assert_receive %Yach.Event{session_id: ^first_id, type: :turn_finished}, 2_000
+  end
+
+  test "agents is available to every agent", ctx do
+    root = messaging_team(ctx)
+    [first, _second] = Yach.Team.roster(root.id)
+    :ok = Session.subscribe(first.session_id)
+    :ok = Session.prompt(first.session_id, "try spawn")
+    assert_receive {:messaging_tools, names}, 2_000
+    assert Enum.sort(names) == ["agents", "read"]
+    assert_receive %Yach.Event{type: :tool_call_finished, data: %{result: {:error, text}}}, 2_000
+    assert %Yach.Error.Tool.Failed{reason: reason} = text
+    assert reason == Exception.message(%Yach.Error.Invalid.AgentLimit{reason: :not_allowed})
+    first_id = first.session_id
+    assert_receive %Yach.Event{session_id: ^first_id, type: :turn_finished}, 2_000
+  end
+
+  defp messaging_team(ctx) do
+    owner = self()
+    File.mkdir_p!(Path.join(ctx.cwd, ".yach/agents"))
+
+    File.write!(
+      Path.join(ctx.cwd, ".yach/agents/engineer.md"),
+      "---\nname: engineer\ndescription: Builds things\ntools: read\n---\nBuild things.\n"
+    )
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, opts ->
+      calls =
+        case List.last(messages) do
+          %{role: :user, content: "message sibling"} ->
+            [
+              %Sycophant.ToolCall{
+                id: "send",
+                name: "agents",
+                arguments: %{"action" => "send", "to" => "engineer-2", "text" => "hello sibling"}
+              }
+            ]
+
+          %{role: :user, content: "try spawn"} ->
+            send(owner, {:messaging_tools, Enum.map(opts[:tools], & &1.name)})
+
+            [
+              %Sycophant.ToolCall{
+                id: "spawn",
+                name: "agents",
+                arguments: %{"action" => "spawn", "agent" => "engineer", "task" => "work"}
+              }
+            ]
+
+          %{role: :user, content: "[message from engineer-1]" <> _} ->
+            send(owner, {:sibling_request, messages})
+            []
+
+          _ ->
+            []
+        end
+
+      assistant = %Sycophant.Message{role: :assistant, content: "done", tool_calls: calls}
+
+      {:ok,
+       %Sycophant.Response{
+         model: model,
+         text: "done",
+         tool_calls: calls,
+         context: %Sycophant.Context{messages: messages ++ [assistant]}
+       }}
+    end)
+
+    root = start_root(ctx, :yolo)
+
+    for _ <- 1..2 do
+      assert {:ok, _handle} = Yach.Team.spawn(root.id, "engineer", "work")
+    end
+
+    assert {:ok, _} = Yach.Team.wait(root.id, ["engineer-1", "engineer-2"], 2_000)
+    root
   end
 
   def mcp_tool(owner, arguments, _context) do

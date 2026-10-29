@@ -5,6 +5,52 @@ defmodule Yach.Tools.AgentsTest do
   alias Yach.Team
   alias Yach.Tools.Agents
 
+  test "sends to parent and handles and preserves loop guard errors" do
+    for {to, target, result, expected} <- [
+          {"parent", :parent, :ok, {:ok, "sent to parent"}},
+          {"reviewer-1", "reviewer-1", :ok, {:ok, "sent to reviewer-1"}},
+          {"root", "root", {:error, "loop guard: send limit"}, {:error, "loop guard: send limit"}}
+        ] do
+      expect(Team, :send, fn "child", ^target, "hello" -> result end)
+
+      assert Agents.call(%{"action" => "send", "to" => to, "text" => "hello"}, %{
+               session_id: "child"
+             }) == expected
+    end
+  end
+
+  test "posts to the team and preserves errors" do
+    expect(Team, :post, fn "child", "hello" -> :ok end)
+
+    assert {:ok, "posted to the team"} =
+             Agents.call(%{"action" => "post", "text" => "hello"}, %{session_id: "child"})
+
+    expect(Team, :post, fn "child", "hello" -> {:error, "loop guard: send limit"} end)
+
+    assert {:error, "loop guard: send limit"} =
+             Agents.call(%{"action" => "post", "text" => "hello"}, %{session_id: "child"})
+  end
+
+  test "rejects missing and non-binary messaging fields without calling the team" do
+    reject(Team, :send, 3)
+    reject(Team, :post, 2)
+
+    for args <- [
+          %{},
+          %{"to" => "root"},
+          %{"text" => "hello"},
+          %{"to" => nil, "text" => "hello"},
+          %{"to" => 1, "text" => "hello"},
+          %{"to" => "root", "text" => []}
+        ] do
+      assert {:error, "missing to or text"} = Agents.call(Map.put(args, "action", "send"), %{})
+    end
+
+    for args <- [%{}, %{"text" => nil}, %{"text" => 1}] do
+      assert {:error, "missing text"} = Agents.call(Map.put(args, "action", "post"), %{})
+    end
+  end
+
   test "spawns with fresh or forked context" do
     for {input, expected} <- [{%{}, :fresh}, {%{"context" => "fork"}, :fork}] do
       expect(Team, :spawn, fn "root", "engineer", "fix the flaky test", opts ->
@@ -128,15 +174,18 @@ defmodule Yach.Tools.AgentsTest do
   end
 
   test "lists descendants and stops only known descendants" do
+    stub(Yach.Agents, :list, fn _cwd -> [] end)
     expect(Team, :roster, fn "root" -> [] end)
-    assert {:ok, "no agents"} = Agents.call(%{"action" => "list"}, %{session_id: "root"})
+
+    assert {:ok, "no agents"} =
+             Agents.call(%{"action" => "list"}, %{session_id: "root", cwd: System.tmp_dir!()})
 
     expect(Team, :roster, fn "root" ->
-      [%{handle: "engineer-1", agent: "engineer", status: :asking}]
+      [%{handle: "engineer-1", agent: "engineer", status: :asking, parent: :root}]
     end)
 
-    assert {:ok, "engineer-1 (engineer) asking"} =
-             Agents.call(%{"action" => "list"}, %{session_id: "root"})
+    assert {:ok, "root (operator session)\nengineer-1 (engineer) asking, parent root"} =
+             Agents.call(%{"action" => "list"}, %{session_id: "root", cwd: System.tmp_dir!()})
 
     expect(Team, :stop, fn "root", "engineer-1" -> :ok end)
 
@@ -172,7 +221,16 @@ defmodule Yach.Tools.AgentsTest do
     assert spec.name == "agents"
     assert spec.function == nil
     assert spec.parameters["required"] == ["action"]
-    assert spec.parameters["properties"]["action"]["enum"] == ["spawn", "list", "wait", "stop"]
+
+    assert spec.parameters["properties"]["action"]["enum"] == [
+             "spawn",
+             "list",
+             "wait",
+             "stop",
+             "send",
+             "post"
+           ]
+
     assert spec.parameters["properties"]["context"]["enum"] == ["fresh", "fork"]
     assert spec.parameters["properties"]["handles"]["items"] == %{"type" => "string"}
   end

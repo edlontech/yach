@@ -241,11 +241,9 @@ defmodule Yach.Team.Server do
     end
   end
 
-  def handle_call({:roster, caller_id}, _from, state) do
-    ids = Enum.filter(state.order, &descendant?(state, &1, caller_id))
-
+  def handle_call({:roster, _caller_id}, _from, state) do
     roster =
-      for id <- ids, m = state.members[id] do
+      for id <- state.order, m = state.members[id] do
         %{
           handle: m.handle,
           session_id: id,

@@ -1,6 +1,7 @@
 defmodule Yach.Tools.Agents do
   @moduledoc """
-  Spawns agents and inspects, waits for or stops the caller's descendants.
+  Spawns agents, lists the team and sends direct messages or channel posts.
+  Waits for or stops only the caller's descendants.
   A `wait` cut short by a team crash returns an error asking to wait again.
   """
   @behaviour Yach.Tool
@@ -12,16 +13,21 @@ defmodule Yach.Tools.Agents do
     %Sycophant.Tool{
       name: "agents",
       description:
-        "Spawn an agent for a task, list descendants, wait for results or stop an agent.",
+        "Spawn an agent, list the team, send direct messages or post to the team channel, wait for results or stop descendants.",
       parameters: %{
         "type" => "object",
         "properties" => %{
-          "action" => %{"type" => "string", "enum" => ["spawn", "list", "wait", "stop"]},
+          "action" => %{
+            "type" => "string",
+            "enum" => ["spawn", "list", "wait", "stop", "send", "post"]
+          },
           "agent" => %{"type" => "string"},
           "task" => %{"type" => "string"},
           "context" => %{"type" => "string", "enum" => ["fresh", "fork"]},
           "handles" => %{"type" => "array", "items" => %{"type" => "string"}},
-          "handle" => %{"type" => "string"}
+          "handle" => %{"type" => "string"},
+          "to" => %{"type" => "string", "description" => "A handle, parent or root"},
+          "text" => %{"type" => "string"}
         },
         "required" => ["action"]
       },
@@ -39,10 +45,32 @@ defmodule Yach.Tools.Agents do
 
   def call(%{"action" => "list"}, context) do
     case Team.roster(context.session_id) do
-      [] -> {:ok, "no agents"}
-      agents -> {:ok, Enum.map_join(agents, "\n", &"#{&1.handle} (#{&1.agent}) #{&1.status}")}
+      [] ->
+        {:ok, "no agents"}
+
+      agents ->
+        descriptions = Map.new(Yach.Agents.list(context.cwd), &{&1.name, &1.description})
+
+        lines = Enum.map(agents, &render_member(&1, descriptions))
+
+        {:ok, Enum.join(["root (operator session)" | lines], "\n")}
     end
   end
+
+  def call(%{"action" => "send", "to" => to, "text" => text}, context)
+      when is_binary(to) and is_binary(text) do
+    target = if to == "parent", do: :parent, else: to
+
+    with :ok <- Team.send(context.session_id, target, text), do: {:ok, "sent to #{to}"}
+  end
+
+  def call(%{"action" => "send"}, _context), do: {:error, "missing to or text"}
+
+  def call(%{"action" => "post", "text" => text}, context) when is_binary(text) do
+    with :ok <- Team.post(context.session_id, text), do: {:ok, "posted to the team"}
+  end
+
+  def call(%{"action" => "post"}, _context), do: {:error, "missing text"}
 
   def call(%{"action" => "wait", "handles" => [_ | _] = handles}, context) do
     if Enum.all?(handles, &is_binary/1) do
@@ -111,6 +139,16 @@ defmodule Yach.Tools.Agents do
   defp error_text(reason) when is_exception(reason), do: Exception.message(reason)
   defp error_text(reason) when is_binary(reason), do: reason
   defp error_text(reason), do: inspect(reason)
+
+  defp render_member(member, descriptions) do
+    description =
+      case Map.fetch(descriptions, member.agent) do
+        {:ok, text} -> ": #{text}"
+        :error -> ""
+      end
+
+    "#{member.handle} (#{member.agent}) #{member.status}, parent #{member.parent}#{description}"
+  end
 
   defp render({:running, handle}), do: "[#{handle} still running, call wait again or continue]"
   defp render(result), do: "[#{result.handle} #{result.status}]\n#{result.text}"
