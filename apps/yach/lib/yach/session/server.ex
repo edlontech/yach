@@ -46,6 +46,8 @@ defmodule Yach.Session.Server do
       nested_audit: %{},
       nested_seq: 0,
       jobs: %{},
+      keepalive: nil,
+      keepalive_until: nil,
       notices: [],
       stamps: %{},
       queue: :queue.new()
@@ -206,6 +208,21 @@ defmodule Yach.Session.Server do
     {:keep_state, data}
   end
 
+  def idle({:timeout, :keepalive}, :ping, data), do: {:keep_state, start_ping(data)}
+
+  def idle(:info, {:keepalive_chunk, ref}, %{keepalive: %{stream_ref: ref}} = data),
+    do: ping_succeeded(data)
+
+  def idle(:info, {ref, result}, %{keepalive: %{ref: ref}} = data) do
+    case result do
+      {:ok, _message} -> ping_succeeded(data)
+      _failed -> {:keep_state, ping_failed(data)}
+    end
+  end
+
+  def idle(:info, {:DOWN, ref, :process, _pid, _reason}, %{keepalive: %{ref: ref}} = data),
+    do: {:keep_state, ping_failed(data)}
+
   def idle(event, content, data), do: handle_common(:idle, event, content, data)
 
   defp idle_expiry(%{parent_session_id: nil}), do: []
@@ -231,7 +248,10 @@ defmodule Yach.Session.Server do
     end
   end
 
-  def generating(:enter, _old_state, data), do: {:keep_state, status(data, :generating)}
+  def generating(:enter, _old_state, data) do
+    {data, actions} = stop_keepalive(data)
+    {:keep_state, status(data, :generating), actions}
+  end
 
   def generating(
         :info,
@@ -265,7 +285,8 @@ defmodule Yach.Session.Server do
     {state, data, actions} =
       case {assistant.tool_calls || [], exhausted?(data)} do
         {[], false} ->
-          {:idle, data, [{:next_event, :internal, {:turn_finished, :completed}}]}
+          {data, keepalive} = arm_keepalive(data)
+          {:idle, data, [{:next_event, :internal, {:turn_finished, :completed}} | keepalive]}
 
         {[], true} ->
           {:idle, data, [{:next_event, :internal, {:turn_finished, :budget_exhausted}}]}
@@ -316,7 +337,10 @@ defmodule Yach.Session.Server do
 
   def generating(event, content, data), do: handle_common(:generating, event, content, data)
 
-  def compacting(:enter, _old_state, data), do: {:keep_state, status(data, :compacting)}
+  def compacting(:enter, _old_state, data) do
+    {data, actions} = stop_keepalive(data)
+    {:keep_state, status(data, :compacting), actions}
+  end
 
   def compacting(:info, {ref, result}, %{compaction: %{ref: ref} = compaction} = data) do
     Process.demonitor(ref, [:flush])
@@ -1107,18 +1131,9 @@ defmodule Yach.Session.Server do
     stream_ref = make_ref()
     stream = &send(server, {:chunk, stream_ref, &1})
     rows = Compaction.model_view(data.history)
-    %{id: session_id, model: model, cwd: cwd} = session = data.session
+    %{id: session_id, model: model} = session = data.session
     metadata = %{session_id: session_id, model: model}
-
-    context = %{
-      session_id: session_id,
-      cwd: cwd,
-      model: model,
-      server: server,
-      ui_server: ui_server(session),
-      source: "core"
-    }
-
+    context = request_context(session, server)
     opts = [effort: effort(data.session), kind: :turn, extra: extra, tool_choice: tool_choice]
 
     task =
@@ -1131,6 +1146,17 @@ defmodule Yach.Session.Server do
       end)
 
     %{data | request_ref: task.ref, request_pid: task.pid, stream_ref: stream_ref}
+  end
+
+  defp request_context(session, server) do
+    %{
+      session_id: session.id,
+      cwd: session.cwd,
+      model: session.model,
+      server: server,
+      ui_server: ui_server(session),
+      source: "core"
+    }
   end
 
   # Runs in the request task, which holds the slot until it exits. A call cut
@@ -1206,11 +1232,7 @@ defmodule Yach.Session.Server do
       session: context.session_id,
       reasoning_effort: opts[:effort],
       tool_choice: opts[:tool_choice],
-      usage: %{
-        kind: Keyword.fetch!(opts, :kind),
-        session_id: context.session_id,
-        cwd: context.cwd
-      }
+      usage: usage_attribution(Keyword.fetch!(opts, :kind), context)
     )
   catch
     _, _ -> raise request_failed()
@@ -1755,6 +1777,90 @@ defmodule Yach.Session.Server do
 
     broadcast(data, :ui_segment, %{source: "core", key: "jobs", segment: segment})
     %{data | segments: segments}
+  end
+
+  # Keepalive pings are aborted before the provider reports usage.
+  defp usage_attribution(:keepalive, _context), do: nil
+
+  defp usage_attribution(kind, context),
+    do: %{kind: kind, session_id: context.session_id, cwd: context.cwd}
+
+  # After a completed root turn, opens the keepalive window and schedules the
+  # first ping. Agents and providers with configured retention are not pinged.
+  defp arm_keepalive(%{session: %{parent_session_id: nil, model: model}} = data) do
+    case Yach.PromptCache.keepalive(model) do
+      :off ->
+        {data, []}
+
+      {_interval, window} ->
+        data = %{data | keepalive_until: System.monotonic_time(:millisecond) + window}
+        {data, next_ping(data)}
+    end
+  end
+
+  defp arm_keepalive(data), do: {data, []}
+
+  defp next_ping(%{keepalive_until: until} = data) when is_integer(until) do
+    case Yach.PromptCache.keepalive(data.session.model) do
+      {interval, _window} ->
+        if System.monotonic_time(:millisecond) + interval <= until,
+          do: [{{:timeout, :keepalive}, interval, :ping}],
+          else: []
+
+      :off ->
+        []
+    end
+  end
+
+  defp next_ping(_data), do: []
+
+  # Replays the turn's exact prefix plus one unpersisted user message, so the
+  # provider reads the cached prefix and resets its TTL. The message is unique
+  # per ping: a repeated one would hit the previous ping's cache entry and
+  # leave the turn's own entry to expire. The first streamed chunk means the
+  # prefix was read; the task is then killed.
+  defp start_ping(data) do
+    server = self()
+    stream_ref = make_ref()
+    rows = Compaction.model_view(data.history)
+    session = data.session
+    context = request_context(session, server)
+    stream = fn _chunk -> send(server, {:keepalive_chunk, stream_ref}) end
+
+    opts = [
+      effort: effort(session),
+      kind: :keepalive,
+      extra: [
+        Sycophant.Message.user("Keepalive #{System.unique_integer([:positive])}. Reply with OK.")
+      ]
+    ]
+
+    task =
+      Task.Supervisor.async_nolink(data.tasks, fn ->
+        prepare_request(session, rows, session.model, stream, context, opts)
+      end)
+
+    %{data | keepalive: %{ref: task.ref, pid: task.pid, stream_ref: stream_ref}}
+  end
+
+  defp ping_succeeded(data) do
+    data = kill_ping(data)
+    {data, cache_actions} = touch_cache(data)
+    {:keep_state, data, cache_actions ++ next_ping(data)}
+  end
+
+  # A ping that fails before streaming ends keepalive until the next turn.
+  defp ping_failed(data), do: %{kill_ping(data) | keepalive_until: nil}
+
+  defp stop_keepalive(data),
+    do: {%{kill_ping(data) | keepalive_until: nil}, [{{:timeout, :keepalive}, :cancel}]}
+
+  defp kill_ping(%{keepalive: nil} = data), do: data
+
+  defp kill_ping(%{keepalive: %{ref: ref, pid: pid}} = data) do
+    Task.Supervisor.terminate_child(data.tasks, pid)
+    Process.demonitor(ref, [:flush])
+    %{data | keepalive: nil}
   end
 
   # Marks the prompt cache warm and schedules the estimated expiry, after each
