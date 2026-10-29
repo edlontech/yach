@@ -51,7 +51,11 @@ defmodule Yach.Team do
   def stop(session_id, handle),
     do: GenServer.call(team(session_id), {:stop, session_id, handle}, :infinity)
 
-  @doc "The caller's descendants in spawn order. `usage` is always empty for now."
+  @doc """
+  The caller's descendants in spawn order, with their `Yach.Usage.totals/1`.
+  `status` is the session status, or `:waiting_slot` while its model request
+  waits for a generation slot and `:asking` while it has a dialog open.
+  """
   @spec roster(String.t()) :: [
           %{
             handle: handle(),
@@ -59,10 +63,30 @@ defmodule Yach.Team do
             agent: String.t(),
             parent: handle() | :root,
             status: atom(),
-            usage: map()
+            usage: Yach.Usage.session_total()
           }
         ]
   def roster(session_id), do: GenServer.call(team(session_id), {:roster, session_id})
+
+  @doc """
+  Blocks until the calling process holds one of the team's `generating`
+  slots, which it keeps until it exits. Called by an agent's model request
+  task, never by the session server, so the team can call sessions freely.
+  """
+  @spec acquire_slot(String.t()) :: :ok
+  def acquire_slot(session_id),
+    do: GenServer.call(team(session_id), {:acquire_slot, session_id}, :infinity)
+
+  @doc """
+  Cancels the turns of the caller's live descendants, which stay alive and
+  idle. The caller gets its children's `:cancelled` results; deeper
+  descendants do not report to parents cancelled in the same cascade.
+  Session servers cast to a running team directly instead, since this may
+  start one.
+  """
+  @spec cancel_descendants(String.t()) :: :ok
+  def cancel_descendants(session_id),
+    do: GenServer.cast(team(session_id), {:cancel_descendants, session_id})
 
   defp team(session_id) do
     {:ok, session} = Store.fetch_session(session_id)

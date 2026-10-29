@@ -18,6 +18,24 @@ defmodule Yach.Team.Server do
   stopped in the same cascade. The team stops when the root's supervisor
   goes down, after stopping every member deepest first.
 
+  At most `generating` agents' model requests run at once: each request task
+  calls `acquire_slot` and holds its slot until it exits, and waiting tasks
+  are served in order. Slots are not rebuilt after a restart, so tasks
+  holding one then briefly exceed the limit. The root never takes a slot.
+
+  `cancel_descendants` cancels the live descendants' turns from tasks, so
+  the team never waits on a session. Only the children of the cancelled
+  session report their `:cancelled` results; deeper ones stay quiet, so no
+  parent in the cascade starts a turn to read them.
+
+  The root's server gets the `agents` widget as `{:team, :widget, lines}`,
+  one `<handle> <status> $<cost>` line per live member, or nil when none is
+  left. Usage is kept in memory: seeded from `Yach.Usage.totals/1` when a
+  member is tracked, then summed from its assistant `:message` events, so
+  the team reads no usage rows on events. Statuses include the `:waiting_slot` and `:asking` labels, the latter
+  from `:ui_request` events naming the member, so the team also follows the
+  root's events.
+
   Limits come from `config :yach, Yach.Team`, merged over the defaults.
   """
   use GenServer, restart: :transient
@@ -59,10 +77,16 @@ defmodule Yach.Team.Server do
       handles: %{},
       counters: %{},
       waiters: %{},
+      slots: %{},
+      slot_queue: :queue.new(),
+      asking: %{},
+      quiet: MapSet.new(),
+      widget: :unpushed,
+      usage: %{},
       limits: Map.new(Keyword.merge(@defaults, Application.get_env(:yach, Yach.Team, [])))
     }
 
-    {:ok, Enum.reduce(rows, state, &restore(&2, &1, depth(by_id, &1)))}
+    {:ok, rows |> Enum.reduce(state, &restore(&2, &1, depth(by_id, &1))) |> push_widget()}
   end
 
   # A member whose server is restarting comes back idle, so it counts as idle.
@@ -72,6 +96,7 @@ defmodule Yach.Team.Server do
   defp restore(state, %{parent_session_id: nil} = row, 1) do
     sup = Registry.whereis({:supervisor, row.id})
     ref = sup && Process.monitor(sup)
+    if sup, do: :ok = Session.subscribe(row.id)
     member = member(row, 1, ref, if(sup, do: :idle, else: :stopped))
     %{state | members: Map.put(state.members, row.id, member)}
   end
@@ -115,9 +140,12 @@ defmodule Yach.Team.Server do
   defp add(state, member) do
     {n, ""} = member.handle |> String.replace_prefix(member.agent <> "-", "") |> Integer.parse()
 
+    id = member.session_id
+
     %{
       state
-      | members: Map.put(state.members, member.session_id, member),
+      | members: Map.put(state.members, id, member),
+        usage: Map.put(state.usage, id, Map.fetch!(Yach.Usage.totals([id]), id)),
         order: state.order ++ [member.session_id],
         handles: Map.put(state.handles, member.handle, member.session_id),
         counters: Map.update(state.counters, member.agent, n, &max(&1, n))
@@ -144,7 +172,8 @@ defmodule Yach.Team.Server do
 
       case Yach.Sessions.start_agent(params) do
         {:ok, child_id} ->
-          {:reply, {:ok, handle}, start_task(state, child_id, params, depth, task)}
+          state = start_task(state, child_id, params, depth, task)
+          {:reply, {:ok, handle}, push_widget(state)}
 
         {:error, _} = error ->
           {:reply, error, state}
@@ -183,17 +212,18 @@ defmodule Yach.Team.Server do
   def handle_call({:stop, caller_id, handle}, _from, state) do
     if descendant_handle?(state, handle, caller_id) do
       id = state.handles[handle]
-      {:reply, :ok, stop_members(state, running_descendants(state, id) ++ [id])}
+      state = stop_members(state, running_descendants(state, id) ++ [id])
+      {:reply, :ok, push_widget(state)}
     else
       {:reply, {:error, :unknown}, state}
     end
   end
 
   def handle_call({:roster, caller_id}, _from, state) do
+    ids = Enum.filter(state.order, &descendant?(state, &1, caller_id))
+
     roster =
-      for id <- state.order,
-          descendant?(state, id, caller_id),
-          m = state.members[id] do
+      for id <- ids, m = state.members[id] do
         %{
           handle: m.handle,
           session_id: id,
@@ -203,17 +233,45 @@ defmodule Yach.Team.Server do
               do: :root,
               else: state.members[m.parent_id].handle
             ),
-          status: m.status,
-          usage: %{}
+          status: label(state, m),
+          usage: Map.fetch!(state.usage, id)
         }
       end
 
     {:reply, roster, state}
   end
 
+  def handle_call({:acquire_slot, session_id}, {pid, _tag} = from, state) do
+    ref = Process.monitor(pid)
+
+    if map_size(state.slots) < state.limits.generating do
+      {:reply, :ok, put_in(state.slots[pid], ref)}
+    else
+      queue = :queue.in({from, ref, session_id}, state.slot_queue)
+      {:noreply, push_widget(%{state | slot_queue: queue})}
+    end
+  end
+
+  @impl true
+  def handle_cast({:cancel_descendants, caller_id}, state) do
+    ids = running_descendants(state, caller_id)
+
+    quiet =
+      for id <- ids,
+          m = state.members[id],
+          m.awaiting? and m.parent_id != caller_id,
+          into: state.quiet,
+          do: id
+
+    for id <- ids, do: Task.start(fn -> Session.cancel(id) end)
+    {:noreply, %{state | quiet: quiet}}
+  end
+
   @impl true
   def handle_info(%Event{type: :turn_finished, session_id: id, data: data}, state) do
     %{outcome: outcome, head_message_id: head} = data
+    quiet? = outcome == :cancelled and MapSet.member?(state.quiet, id)
+    state = %{state | quiet: MapSet.delete(state.quiet, id)}
 
     case state.members do
       %{^id => %{awaiting?: true, status: status} = m} when status != :stopped ->
@@ -226,33 +284,80 @@ defmodule Yach.Team.Server do
           change: nil
         }
 
-        {:noreply, report(state, id, result, true)}
+        {:noreply, report(state, id, result, not quiet?)}
 
       _ ->
         {:noreply, state}
     end
   end
 
+  def handle_info(%Event{type: :status_changed, session_id: id}, %{root_id: id} = state),
+    do: {:noreply, state}
+
+  def handle_info(%Event{type: :session_started, session_id: id}, %{root_id: id} = state),
+    do: {:noreply, push_widget(%{state | widget: :unpushed})}
+
   def handle_info(%Event{type: :status_changed, session_id: id, data: %{status: status}}, state) do
     case state.members do
       %{^id => %{status: old}} when old != :stopped ->
-        {:noreply, put_in(state.members[id].status, status)}
+        {:noreply, push_widget(put_in(state.members[id].status, status))}
 
       _ ->
         {:noreply, state}
+    end
+  end
+
+  def handle_info(%Event{type: :message, session_id: id, data: %{message: row}}, state)
+      when is_map_key(state.usage, id) do
+    case row.message do
+      %{role: :assistant, metadata: %{"usage" => usage, "model" => model}}
+      when is_binary(model) and map_size(usage) > 0 ->
+        total = Yach.Usage.add(state.usage[id], Yach.Usage.call_total(model, usage))
+        {:noreply, push_widget(put_in(state.usage[id], total))}
+
+      _other ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info(%Event{type: :ui_request, data: %{request_id: request, agent: handle}}, state)
+      when is_binary(handle) do
+    case state.handles do
+      %{^handle => id} -> {:noreply, push_widget(put_in(state.asking[request], id))}
+      _ -> {:noreply, state}
+    end
+  end
+
+  def handle_info(%Event{type: :ui_request_closed, data: %{request_id: request}}, state) do
+    case Map.pop(state.asking, request) do
+      {nil, _asking} -> {:noreply, state}
+      {_id, asking} -> {:noreply, push_widget(%{state | asking: asking})}
     end
   end
 
   def handle_info(%Event{}, state), do: {:noreply, state}
 
-  def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
-    case Enum.find(state.members, fn {_id, m} -> m.sup_ref == ref end) do
-      nil ->
-        {:noreply, state}
+  def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
+    queue = :queue.delete_with(fn {_from, queued, _id} -> queued == ref end, state.slot_queue)
 
-      {id, _member} ->
+    cond do
+      state.slots[pid] == ref ->
+        state = %{state | slots: Map.delete(state.slots, pid)}
+        {:noreply, state |> grant_slots() |> push_widget()}
+
+      queue != state.slot_queue ->
+        {:noreply, push_widget(%{state | slot_queue: queue})}
+
+      member = Enum.find(Map.values(state.members), &(&1.sup_ref == ref)) ->
+        id = member.session_id
         state = stop_members(state, running_descendants(state, id) ++ [id])
-        if id == state.root_id, do: {:stop, :normal, state}, else: {:noreply, state}
+
+        if id == state.root_id,
+          do: {:stop, :normal, state},
+          else: {:noreply, push_widget(state)}
+
+      true ->
+        {:noreply, state}
     end
   end
 
@@ -267,6 +372,60 @@ defmodule Yach.Team.Server do
         {:noreply, %{state | waiters: waiters}}
     end
   end
+
+  # Queued tasks that died before their DOWN arrived are skipped.
+  defp grant_slots(state) do
+    with true <- map_size(state.slots) < state.limits.generating,
+         {{:value, {{pid, _tag} = from, ref, _id}}, queue} <- :queue.out(state.slot_queue) do
+      state = %{state | slot_queue: queue}
+
+      if Process.alive?(pid) do
+        GenServer.reply(from, :ok)
+        grant_slots(put_in(state.slots[pid], ref))
+      else
+        Process.demonitor(ref, [:flush])
+        grant_slots(state)
+      end
+    else
+      _full_or_empty -> state
+    end
+  end
+
+  defp label(_state, %{status: :stopped}), do: :stopped
+
+  defp label(state, %{session_id: id, status: status}) do
+    cond do
+      Enum.any?(:queue.to_list(state.slot_queue), &(elem(&1, 2) == id)) -> :waiting_slot
+      id in Map.values(state.asking) -> :asking
+      true -> status
+    end
+  end
+
+  # Sent only when the lines change, and always once after a (re)start, so a
+  # stale widget is cleared; kept unsent while the root is down.
+  defp push_widget(state) do
+    live = for id <- state.order, m = state.members[id], m.status != :stopped, do: m
+    lines = widget_lines(state, live)
+
+    with false <- lines == state.widget,
+         pid when is_pid(pid) <- Registry.whereis({:server, state.root_id}) do
+      send(pid, {:team, :widget, lines})
+      %{state | widget: lines}
+    else
+      _unchanged_or_no_root -> state
+    end
+  end
+
+  defp widget_lines(_state, []), do: nil
+
+  defp widget_lines(state, members) do
+    for m <- members,
+        do: "#{m.handle} #{label(state, m)} #{money(state.usage[m.session_id].cost)}"
+  end
+
+  defp money(nil), do: "$-"
+  defp money(cost) when cost < 1, do: "$" <> :erlang.float_to_binary(cost, decimals: 4)
+  defp money(cost), do: "$" <> :erlang.float_to_binary(cost, decimals: 2)
 
   defp start_task(state, child_id, params, depth, task) do
     sup = Registry.whereis({:supervisor, child_id})
@@ -337,6 +496,7 @@ defmodule Yach.Team.Server do
       member = state.members[id]
       if member.sup_ref, do: Process.demonitor(member.sup_ref, [:flush])
       state = put_in(state.members[id], %{member | status: :stopped, sup_ref: nil})
+      state = %{state | quiet: MapSet.delete(state.quiet, id)}
 
       if member.awaiting? do
         result = %{

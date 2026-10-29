@@ -140,7 +140,10 @@ defmodule Yach.Session.Server do
     end
   end
 
-  def idle({:call, from}, :cancel, data), do: {:keep_state, data, [{:reply, from, :ok}]}
+  def idle({:call, from}, :cancel, data) do
+    cancel_descendants(data)
+    {:keep_state, data, [{:reply, from, :ok}]}
+  end
 
   def idle(:internal, {:turn_finished, outcome}, data) do
     head = List.last(data.history)
@@ -264,6 +267,7 @@ defmodule Yach.Session.Server do
   def generating({:call, from}, {:prompt, text}, data), do: enqueue(from, text, data)
 
   def generating({:call, from}, :cancel, data) do
+    cancel_descendants(data)
     Task.Supervisor.terminate_child(data.tasks, data.request_pid)
     Process.demonitor(data.request_ref, [:flush])
     data = %{data | request_ref: nil, request_pid: nil}
@@ -311,6 +315,7 @@ defmodule Yach.Session.Server do
   def compacting({:call, from}, {:prompt, text}, data), do: enqueue(from, text, data)
 
   def compacting({:call, from}, :cancel, %{compaction: compaction} = data) do
+    cancel_descendants(data)
     Task.Supervisor.terminate_child(data.tasks, compaction.pid)
     Process.demonitor(compaction.ref, [:flush])
     data = %{data | compaction: nil}
@@ -335,6 +340,8 @@ defmodule Yach.Session.Server do
 
   # Calls nested under a background job outlive the turn, so cancel leaves them.
   def running_tools({:call, from}, :cancel, data) do
+    cancel_descendants(data)
+
     {kept, cancelled} =
       Enum.split_with(data.pending, fn {_, {call, _}} -> job_nested?(data, call.id) end)
 
@@ -748,13 +755,7 @@ defmodule Yach.Session.Server do
 
   defp handle_common(_state, {:call, from}, {:ui, :widget, source, key, lines}, data)
        when is_binary(key) and (is_nil(lines) or is_list(lines)) do
-    widgets =
-      if lines,
-        do: Map.put(data.widgets, {source, key}, lines),
-        else: Map.delete(data.widgets, {source, key})
-
-    broadcast(data, :ui_widget, %{source: source, key: key, lines: lines})
-    {:keep_state, %{data | widgets: widgets}, [{:reply, from, :ok}]}
+    {:keep_state, put_widget(data, source, key, lines), [{:reply, from, :ok}]}
   end
 
   defp handle_common(_state, {:call, from}, {:ui, kind, source, prompt, timeout, extra}, data)
@@ -968,6 +969,9 @@ defmodule Yach.Session.Server do
     {:keep_state, data}
   end
 
+  defp handle_common(_state, :info, {:team, :widget, lines}, data),
+    do: {:keep_state, put_widget(data, "core", "agents", lines)}
+
   defp handle_common(_state, :info, {:job, :closed, id, call_id}, data) do
     {data, actions} = interrupt_children(data, id, [])
 
@@ -1003,12 +1007,33 @@ defmodule Yach.Session.Server do
 
     task =
       Task.Supervisor.async_nolink(data.tasks, fn ->
+        :ok = acquire_slot(session)
+
         :telemetry.span([:yach, :model_request], metadata, fn ->
           {prepare_request(session, rows, model, stream, context, opts), metadata}
         end)
       end)
 
     %{data | request_ref: task.ref, request_pid: task.pid, stream_ref: stream_ref}
+  end
+
+  # Runs in the request task, which holds the slot until it exits. A call cut
+  # short by a team restart is retried once against the new team.
+  defp acquire_slot(%{parent_session_id: nil}), do: :ok
+
+  defp acquire_slot(session) do
+    Yach.Team.acquire_slot(session.id)
+  catch
+    :exit, _team_restarted -> Yach.Team.acquire_slot(session.id)
+  end
+
+  # Cast straight to a running team: `Yach.Team` could start one, whose init
+  # calls back into this server.
+  defp cancel_descendants(%{session: %{id: id, team_id: team_id}}) do
+    case Registry.whereis({:team, team_id}) do
+      nil -> :ok
+      team -> GenServer.cast(team, {:cancel_descendants, id})
+    end
   end
 
   # `opts` holds `:kind`, `:effort`, `:extra` (messages appended to the
@@ -1551,6 +1576,16 @@ defmodule Yach.Session.Server do
   end
 
   defp status(data, status), do: tap(data, &broadcast(&1, :status_changed, %{status: status}))
+
+  defp put_widget(data, source, key, lines) do
+    widgets =
+      if lines,
+        do: Map.put(data.widgets, {source, key}, lines),
+        else: Map.delete(data.widgets, {source, key})
+
+    broadcast(data, :ui_widget, %{source: source, key: key, lines: lines})
+    %{data | widgets: widgets}
+  end
 
   defp todo_widget(widgets, todo) do
     case Todo.widget_lines(todo) do

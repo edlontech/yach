@@ -1,4 +1,5 @@
 Mimic.copy(Sycophant)
+Mimic.copy(Yach.Team)
 Mimic.copy(Yach.Tools.Read)
 Mimic.copy(Yach.Plugins)
 Mimic.copy(Yach.VCS)

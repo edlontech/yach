@@ -92,4 +92,21 @@ defmodule Yach.UsageTest do
 
     assert log =~ "usage not recorded"
   end
+
+  test "totals sums cost and tokens per session" do
+    record = fn session, usage ->
+      Usage.record("openai:m", usage, %{@attribution | session_id: session})
+    end
+
+    record.("a", %{"input_tokens" => 10, "output_tokens" => 2, "total_cost" => 0.25})
+    record.("a", %{"input_tokens" => 5, "output_tokens" => 1, "total_cost" => 0.5})
+    record.("b", %{"input_tokens" => 7, "output_tokens" => 3})
+    record.("other", %{"input_tokens" => 100, "total_cost" => 9})
+
+    assert Usage.totals(["a", "b", "none"]) == %{
+             "a" => %{cost: 0.75, input_tokens: 15, output_tokens: 3},
+             "b" => %{cost: nil, input_tokens: 7, output_tokens: 3},
+             "none" => %{cost: nil, input_tokens: 0, output_tokens: 0}
+           }
+  end
 end

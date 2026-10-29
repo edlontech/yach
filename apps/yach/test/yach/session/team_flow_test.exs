@@ -131,6 +131,7 @@ defmodule Yach.Session.TeamFlowTest do
 
   test "reports the task turn's text when a steer is queued behind it", %{tmp_dir: cwd} do
     stub_model()
+    Mimic.stub(Yach.Team, :acquire_slot, fn _session_id -> :ok end)
     root = start_root(cwd)
 
     assert {:ok, "engineer-1"} = Team.spawn(root, "engineer", "block the task text")

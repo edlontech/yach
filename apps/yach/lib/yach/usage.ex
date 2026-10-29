@@ -34,6 +34,13 @@ defmodule Yach.Usage do
           requests: non_neg_integer()
         }
 
+  @typedoc "A session's summed usage. `cost` is nil when no call reported one."
+  @type session_total :: %{
+          cost: float() | nil,
+          input_tokens: non_neg_integer(),
+          output_tokens: non_neg_integer()
+        }
+
   @type report :: %{
           period: period(),
           first_recorded: DateTime.t() | nil,
@@ -54,19 +61,17 @@ defmodule Yach.Usage do
   def record(_model, usage, _attribution) when usage == nil or usage == %{}, do: :ok
 
   def record(model, usage, attribution) do
-    attrs = %{
-      session_id: attribution.session_id,
-      cwd: attribution.cwd,
-      model: model,
-      kind: Atom.to_string(attribution.kind),
-      input_tokens: Compaction.prompt_tokens(usage, model),
-      output_tokens: Map.get(usage, "output_tokens", 0),
-      cache_read_tokens: Map.get(usage, "cache_read_input_tokens", 0),
-      cache_write_tokens: Map.get(usage, "cache_creation_input_tokens", 0),
-      reasoning_tokens: Map.get(usage, "reasoning_tokens", 0),
-      cost: cost(usage["total_cost"]),
-      plan: String.starts_with?(model, "chatgpt:")
-    }
+    attrs =
+      Map.merge(call_total(model, usage), %{
+        session_id: attribution.session_id,
+        cwd: attribution.cwd,
+        model: model,
+        kind: Atom.to_string(attribution.kind),
+        cache_read_tokens: Map.get(usage, "cache_read_input_tokens", 0),
+        cache_write_tokens: Map.get(usage, "cache_creation_input_tokens", 0),
+        reasoning_tokens: Map.get(usage, "reasoning_tokens", 0),
+        plan: String.starts_with?(model, "chatgpt:")
+      })
 
     case %UsageRecord{} |> UsageRecord.changeset(attrs) |> Repo.insert() do
       {:ok, _record} -> :ok
@@ -106,6 +111,54 @@ defmodule Yach.Usage do
       by_model: scoped |> group_by([u], u.model) |> grouped(dynamic([u], u.model)) |> by_cost(),
       by_project: scoped |> group_by([u], u.cwd) |> grouped(dynamic([u], u.cwd)) |> by_cost()
     }
+  end
+
+  @doc """
+  One call's usage map (`Yach.Provider` metadata) as `record/3` counts it,
+  for callers that keep running totals without reading the history.
+  """
+  @spec call_total(String.t(), map()) :: session_total()
+  def call_total(model, usage) do
+    %{
+      cost: cost(usage["total_cost"]),
+      input_tokens: Compaction.prompt_tokens(usage, model),
+      output_tokens: Map.get(usage, "output_tokens", 0)
+    }
+  end
+
+  @doc "Adds two totals; the cost stays nil only when both are."
+  @spec add(session_total(), session_total()) :: session_total()
+  def add(a, b) do
+    %{
+      cost: if(a.cost || b.cost, do: (a.cost || 0.0) + (b.cost || 0.0)),
+      input_tokens: a.input_tokens + b.input_tokens,
+      output_tokens: a.output_tokens + b.output_tokens
+    }
+  end
+
+  @doc """
+  Sums cost and tokens over every recorded call of each of `session_ids`,
+  plan calls included. Every id gets an entry, zero when nothing was recorded.
+  """
+  @spec totals([String.t()]) :: %{String.t() => session_total()}
+  def totals(session_ids) do
+    found =
+      from(u in UsageRecord,
+        where: u.session_id in ^session_ids,
+        group_by: u.session_id,
+        select:
+          {u.session_id,
+           %{
+             cost: sum(u.cost),
+             input_tokens: sum(u.input_tokens),
+             output_tokens: sum(u.output_tokens)
+           }}
+      )
+      |> Repo.all()
+      |> Map.new(fn {id, total} -> {id, %{total | cost: total.cost && total.cost / 1}} end)
+
+    empty = %{cost: nil, input_tokens: 0, output_tokens: 0}
+    Map.new(session_ids, &{&1, Map.get(found, &1, empty)})
   end
 
   defp scoped(:all), do: UsageRecord

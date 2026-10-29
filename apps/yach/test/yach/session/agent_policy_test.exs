@@ -18,6 +18,7 @@ defmodule Yach.Session.AgentPolicyTest do
 
   setup %{tmp_dir: cwd} do
     Mimic.set_mimic_global()
+    Mimic.stub(Yach.Team, :acquire_slot, fn _session_id -> :ok end)
     File.mkdir_p!(Path.join(cwd, ".yach"))
     File.write!(Path.join(cwd, ".yach/plugins.exs"), "%{plugins: []}")
     :ok = Yach.ProjectTrust.grant(cwd)
