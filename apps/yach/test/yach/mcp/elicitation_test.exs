@@ -4,7 +4,9 @@ defmodule Yach.MCP.ElicitationTest do
 
   @moduletag :tmp_dir
 
+  alias Yach.MCP.Catalog
   alias Yach.MCP.Elicitation
+  alias Yach.MCP.Server
 
   defmodule StubSession do
     @moduledoc "Answers every input request with a fixed reply."
@@ -29,7 +31,7 @@ defmodule Yach.MCP.ElicitationTest do
   setup do
     forward_telemetry([[:yach, :mcp, :elicitation]])
     server = start_owner!(fake_declaration())
-    :ok = Yach.MCP.Server.checkout(server, %{server: self(), source: "core"})
+    :ok = Server.checkout(server, %{server: self(), source: "core"})
     %{server: server}
   end
 
@@ -94,9 +96,9 @@ defmodule Yach.MCP.ElicitationTest do
   test "each dialog gets only what is left of the deadline, and none once it passed", %{
     server: server
   } do
-    :ok = Yach.MCP.Server.checkin(server)
+    :ok = Server.checkin(server)
     deadline = System.monotonic_time(:millisecond) + 400
-    :ok = Yach.MCP.Server.checkout(server, %{server: self(), deadline_ms: deadline})
+    :ok = Server.checkout(server, %{server: self(), deadline_ms: deadline})
 
     Mimic.stub(Yach.UI, :input, fn _ctx, prompt, opts ->
       send(self(), {:asked, prompt, opts[:timeout]})
@@ -113,14 +115,14 @@ defmodule Yach.MCP.ElicitationTest do
   test "no caller in flight cancels; several callers flag the request ambiguous", %{
     server: server
   } do
-    :ok = Yach.MCP.Server.checkin(server)
+    :ok = Server.checkin(server)
     assert Elicitation.handle(server, "Name?", @name_schema) == :cancel
 
-    :ok = Yach.MCP.Server.checkout(server, %{server: self()})
+    :ok = Server.checkout(server, %{server: self()})
     test = self()
 
     spawn(fn ->
-      :ok = Yach.MCP.Server.checkout(server, %{})
+      :ok = Server.checkout(server, %{})
       send(test, :second)
       Process.sleep(:infinity)
     end)
@@ -142,7 +144,7 @@ defmodule Yach.MCP.ElicitationTest do
         ~s|fake: [transport: {:stdio, command: "elixir", args: #{inspect([fake_script()])}}]|
       )
 
-      :ok = Yach.MCP.Catalog.reload(tmp)
+      :ok = Catalog.reload(tmp)
       :ok
     end
 

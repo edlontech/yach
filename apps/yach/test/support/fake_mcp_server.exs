@@ -97,7 +97,7 @@ defmodule FakeMCPServer do
     do:
       send_message(%{
         "id" => id,
-        "error" => %{"code" => -32601, "message" => "unknown method #{method}"}
+        "error" => %{"code" => -32_601, "message" => "unknown method #{method}"}
       })
 
   defp handle(_notification, _), do: :ok

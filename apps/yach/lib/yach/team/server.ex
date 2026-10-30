@@ -14,7 +14,7 @@ defmodule Yach.Team.Server do
 
   A turn started by a task the team delivered (`awaiting?`) reports back
   when it finishes: the head message text, capped with
-  `Yach.Tool.Output.tail/1`, goes to live `wait` callers or else to the
+  `Output.tail/1`, goes to live `wait` callers or else to the
   parent's server as `{:agent, :result, result}`, never both. Stopping an
   agent with a task in flight reports it `:cancelled`, except to a parent
   stopped in the same cascade. The team stops when the root's supervisor
@@ -78,6 +78,7 @@ defmodule Yach.Team.Server do
   alias Yach.Session
   alias Yach.Session.Registry
   alias Yach.Store
+  alias Yach.Tool.Output
 
   @statuses %{completed: :done, budget_exhausted: :partial, error: :failed, cancelled: :cancelled}
 
@@ -361,7 +362,7 @@ defmodule Yach.Team.Server do
 
     case state.members do
       %{^id => %{awaiting?: true, status: status} = m} when status != :stopped ->
-        text = head |> final_text(outcome) |> Yach.Tool.Output.tail()
+        text = head |> final_text(outcome) |> Output.tail()
 
         result = %{
           handle: m.handle,
@@ -783,7 +784,7 @@ defmodule Yach.Team.Server do
   defp rebuilt(member) do
     {:ok, session} = Store.fetch_session(member.session_id)
     status = if member.status == :stopped, do: :cancelled, else: :done
-    text = session.head_message_id |> final_text(status) |> Yach.Tool.Output.tail()
+    text = session.head_message_id |> final_text(status) |> Output.tail()
     %{handle: member.handle, status: status, text: text, change: nil}
   end
 

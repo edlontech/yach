@@ -1,8 +1,11 @@
 defmodule Yach.Session.HooksTest do
   use Yach.DataCase
 
+  alias Yach.MCP.Catalog
   alias Yach.Session
   alias Yach.Sessions
+  alias Yach.Tool.Entry
+  alias Yach.Tools.Read
 
   defmodule Rewrite do
     @moduledoc false
@@ -50,13 +53,13 @@ defmodule Yach.Session.HooksTest do
         ~s|fake: [transport: {:stdio, command: "elixir", args: #{inspect([Yach.MCPCase.fake_script()])}}]|
       )
 
-      :ok = Yach.MCP.Catalog.reload(tmp)
+      :ok = Catalog.reload(tmp)
 
       Mimic.stub(Yach.Plugins, :snapshot, fn _ ->
         {:ok,
          %{
            snapshot([hook("record", "before_tool_call", RecordTool)])
-           | tools: Yach.Tool.Registry.list() ++ [Yach.Tool.Entry.from_module(Yach.Tools.MCP)]
+           | tools: Yach.Tool.Registry.list() ++ [Entry.from_module(Yach.Tools.MCP)]
          }}
       end)
 
@@ -149,7 +152,7 @@ defmodule Yach.Session.HooksTest do
   test "a denying hook yields an error result and the turn continues" do
     stub_snapshot([hook("deny", "before_tool_call", Deny)])
     script_tool_turn(%Sycophant.ToolCall{id: "c1", name: "read", arguments: %{"path" => "x"}})
-    Mimic.reject(&Yach.Tools.Read.call/2)
+    Mimic.reject(&Read.call/2)
 
     id = start_session()
     assert :ok = Session.prompt(id, "read")
@@ -173,7 +176,7 @@ defmodule Yach.Session.HooksTest do
     Mimic.expect(Yach.Plugins, :snapshot, fn _ -> {:error, unavailable} end)
     Mimic.expect(Yach.Plugins, :snapshot, fn _ -> {:ok, snapshot([])} end)
     script_tool_turn(%Sycophant.ToolCall{id: "c1", name: "read", arguments: %{"path" => "x"}})
-    Mimic.reject(&Yach.Tools.Read.call/2)
+    Mimic.reject(&Read.call/2)
 
     id = start_session()
     assert :ok = Session.prompt(id, "read")

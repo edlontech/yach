@@ -56,25 +56,29 @@ defmodule Yach.Session.AgentResumeTest do
     owner = self()
 
     Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
-      case List.last(messages) do
-        %{role: :user, content: "block " <> text} ->
-          send(owner, {:blocked, self()})
-
-          receive do
-            :go -> response(model, messages, text)
-          end
-
-        %{role: :user, content: "task " <> text} ->
-          response(model, messages, "report " <> text)
-
-        last ->
-          case reply.(last) do
-            [] -> response(model, messages, "ok")
-            calls -> response(model, messages, nil, calls)
-          end
-      end
+      stub_reply(reply, owner, model, messages)
     end)
   end
+
+  defp stub_reply(reply, owner, model, messages) do
+    case List.last(messages) do
+      %{role: :user, content: "block " <> text} ->
+        send(owner, {:blocked, self()})
+
+        receive do
+          :go -> response(model, messages, text)
+        end
+
+      %{role: :user, content: "task " <> text} ->
+        response(model, messages, "report " <> text)
+
+      last ->
+        respond(reply.(last), model, messages)
+    end
+  end
+
+  defp respond([], model, messages), do: response(model, messages, "ok")
+  defp respond(calls, model, messages), do: response(model, messages, nil, calls)
 
   defp stop_team(root) do
     team = Registry.whereis({:team, root})

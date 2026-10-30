@@ -1,6 +1,7 @@
 defmodule Yach.Permissions.Request do
   @moduledoc "Converts effective tool calls to string-only Cedar requests and resolves write targets."
   alias ExCedar.EntityUid
+  alias Yach.MCP.Catalog
   @compound ~r/[;&|`<>\n]|\$\(/
 
   @doc "Builds a schema-compatible request from effective tool arguments and optional agent context."
@@ -37,7 +38,7 @@ defmodule Yach.Permissions.Request do
   end
 
   defp classification(cwd, tool) do
-    case Yach.MCP.Catalog.policy(cwd, tool) do
+    case Catalog.policy(cwd, tool) do
       :not_mcp ->
         %{
           "kind" =>

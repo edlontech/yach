@@ -2,6 +2,7 @@ defmodule Yach.Session.JobsFlowTest do
   use Yach.DataCase
 
   alias Yach.Session
+  alias Yach.Session.Jobs
   alias Yach.Sessions
 
   setup do
@@ -141,7 +142,7 @@ defmodule Yach.Session.JobsFlowTest do
 
     server = Yach.Session.Registry.whereis({:server, id})
     :ok = :sys.suspend(server)
-    wait_until(fn -> Enum.all?(Yach.Session.Jobs.list(id), &(&1.status != :running)) end)
+    wait_until(fn -> Enum.all?(Jobs.list(id), &(&1.status != :running)) end)
     :ok = :sys.resume(server)
 
     assert_receive %Yach.Event{type: :turn_started}, 3_000
@@ -230,7 +231,7 @@ defmodule Yach.Session.JobsFlowTest do
       result = Mimic.call_original(Yach.Tools.Bash, :call, [arguments, context])
 
       wait_until(fn ->
-        Enum.all?(Yach.Session.Jobs.list(context.session_id), &(&1.status != :running))
+        Enum.all?(Jobs.list(context.session_id), &(&1.status != :running))
       end)
 
       result

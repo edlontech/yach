@@ -7,6 +7,7 @@ defmodule Yach.TeamTest do
   alias Yach.Session.Registry
   alias Yach.Sessions
   alias Yach.Team
+  alias Yach.Tools.Agents
 
   @moduletag :tmp_dir
 
@@ -172,7 +173,7 @@ defmodule Yach.TeamTest do
 
   test "log reads a finished descendant's chat log only", %{tmp_dir: cwd} do
     root = start_root(cwd)
-    log = &Yach.Tools.Agents.call(%{"action" => "log", "handle" => &2}, %{session_id: &1})
+    log = &Agents.call(%{"action" => "log", "handle" => &2}, %{session_id: &1})
 
     assert {:ok, "engineer-1"} = Team.spawn(root, "engineer", "block engineer")
     assert_receive {:blocked, model}

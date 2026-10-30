@@ -67,19 +67,18 @@ defmodule Yach.Commands.MCP do
   end
 
   defp complete(id, url, context) do
-    with {:ok, target} <- Catalog.auth_target(context.cwd, id) do
-      case OAuth.complete_login(target.resource, url) do
-        :ok ->
-          :ok
-
-        {:error, :invalid_url} ->
-          Yach.UI.notify(context, "that URL does not match the pending sign-in for #{id}")
-
-        {:error, :no_pending_login} ->
-          Yach.UI.notify(context, "no sign-in in progress for #{id}; run /mcp login #{id}")
-      end
+    with {:ok, target} <- Catalog.auth_target(context.cwd, id),
+         :ok <- OAuth.complete_login(target.resource, url) do
+      :ok
     else
-      {:error, message} -> Yach.UI.notify(context, "login #{id}: #{message}")
+      {:error, :invalid_url} ->
+        Yach.UI.notify(context, "that URL does not match the pending sign-in for #{id}")
+
+      {:error, :no_pending_login} ->
+        Yach.UI.notify(context, "no sign-in in progress for #{id}; run /mcp login #{id}")
+
+      {:error, message} ->
+        Yach.UI.notify(context, "login #{id}: #{message}")
     end
   end
 

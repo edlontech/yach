@@ -315,15 +315,7 @@ defmodule Yach.MCP.Catalog do
       {key, decl} ->
         persist(fn -> Store.set_mcp_server_enabled(key, id, enabled?) end)
 
-        state =
-          update_scope(state, key, fn scope ->
-            set =
-              if enabled?,
-                do: MapSet.delete(scope.disabled_servers, id),
-                else: MapSet.put(scope.disabled_servers, id)
-
-            %{scope | disabled_servers: set}
-          end)
+        state = update_scope(state, key, &put_server_enabled(&1, id, enabled?))
 
         state = register_direct(state, key, id)
 
@@ -348,12 +340,7 @@ defmodule Yach.MCP.Catalog do
       {key, _decl} ->
         persist(fn -> Store.set_mcp_tool_enabled(key, id, name, enabled?) end)
 
-        state =
-          update_scope(state, key, fn scope ->
-            set = disabled(scope, id)
-            set = if enabled?, do: MapSet.delete(set, name), else: MapSet.put(set, name)
-            %{scope | disabled: Map.put(scope.disabled, id, set)}
-          end)
+        state = update_scope(state, key, &put_tool_enabled(&1, id, name, enabled?))
 
         state = register_direct(state, key, id)
         publish()
@@ -727,6 +714,21 @@ defmodule Yach.MCP.Catalog do
 
   defp cached_tools(scope, id), do: get_in(scope, [:catalogs, id, :tools])
 
+  defp put_server_enabled(scope, id, enabled?) do
+    set =
+      if enabled?,
+        do: MapSet.delete(scope.disabled_servers, id),
+        else: MapSet.put(scope.disabled_servers, id)
+
+    %{scope | disabled_servers: set}
+  end
+
+  defp put_tool_enabled(scope, id, name, enabled?) do
+    set = disabled(scope, id)
+    set = if enabled?, do: MapSet.delete(set, name), else: MapSet.put(set, name)
+    %{scope | disabled: Map.put(scope.disabled, id, set)}
+  end
+
   defp disabled(scope, id), do: Map.get(scope.disabled, id, MapSet.new())
   defp server_disabled?(scope, id), do: MapSet.member?(scope.disabled_servers, id)
 
@@ -740,35 +742,41 @@ defmodule Yach.MCP.Catalog do
     taken = taken_names(scope.root || state.home)
 
     issues =
-      Enum.flat_map(decl.direct_tools, fn name ->
-        full = "#{id}__#{name}"
-        tool = Enum.find(cached_tools(scope, id) || [], &(&1["name"] == name))
-
-        cond do
-          disabled?(scope, id, name) ->
-            []
-
-          tool == nil ->
-            ["#{id}: direct tool #{name} is not in the catalog"]
-
-          not Regex.match?(@provider_name, full) ->
-            ["#{id}: direct tool #{full} is not a valid tool name"]
-
-          full in taken ->
-            ["#{id}: direct tool #{full} collides with an existing tool"]
-
-          true ->
-            case Yach.Tool.Registry.register_scoped(tool_entry(key, id, tool), key, "mcp") do
-              :ok ->
-                []
-
-              {:error, reason} ->
-                ["#{id}: direct tool #{full} not registered: #{inspect(reason)}"]
-            end
-        end
-      end)
+      Enum.flat_map(decl.direct_tools, &direct_tool_issues(&1, key, id, scope, taken))
 
     update_scope(state, key, &%{&1 | issues: Map.put(&1.issues, id, issues)})
+  end
+
+  defp direct_tool_issues(name, key, id, scope, taken) do
+    full = "#{id}__#{name}"
+    tool = Enum.find(cached_tools(scope, id) || [], &(&1["name"] == name))
+
+    cond do
+      disabled?(scope, id, name) ->
+        []
+
+      tool == nil ->
+        ["#{id}: direct tool #{name} is not in the catalog"]
+
+      not Regex.match?(@provider_name, full) ->
+        ["#{id}: direct tool #{full} is not a valid tool name"]
+
+      full in taken ->
+        ["#{id}: direct tool #{full} collides with an existing tool"]
+
+      true ->
+        register_direct_tool(tool, key, id, full)
+    end
+  end
+
+  defp register_direct_tool(tool, key, id, full) do
+    case Yach.Tool.Registry.register_scoped(tool_entry(key, id, tool), key, "mcp") do
+      :ok ->
+        []
+
+      {:error, reason} ->
+        ["#{id}: direct tool #{full} not registered: #{inspect(reason)}"]
+    end
   end
 
   defp unregister_direct(key, decl) do
@@ -815,25 +823,27 @@ defmodule Yach.MCP.Catalog do
   defp find_tool(state, keys, name) do
     with [id, tool_name] <- String.split(name, "__", parts: 2),
          {key, decl} <- Enum.find(visible(state, keys), fn {_key, decl} -> decl.id == id end) do
-      case cached_tools(state.scopes[key], id) do
-        nil ->
-          if server_disabled?(state.scopes[key], id),
-            do: :error,
-            else: {:ok, key, decl, %{"name" => tool_name}}
-
-        tools ->
-          case Enum.find(tools, &(&1["name"] == tool_name)) do
-            nil ->
-              :error
-
-            tool ->
-              if disabled?(state.scopes[key], id, tool_name),
-                do: :error,
-                else: {:ok, key, decl, tool}
-          end
-      end
+      find_cached_tool(state.scopes[key], key, id, decl, tool_name)
     else
       _ -> :error
+    end
+  end
+
+  defp find_cached_tool(scope, key, id, decl, tool_name) do
+    case cached_tools(scope, id) do
+      nil -> declared_tool(scope, key, id, decl, tool_name)
+      tools -> matched_tool(scope, key, id, decl, tools, tool_name)
+    end
+  end
+
+  defp declared_tool(scope, key, id, decl, tool_name) do
+    if server_disabled?(scope, id), do: :error, else: {:ok, key, decl, %{"name" => tool_name}}
+  end
+
+  defp matched_tool(scope, key, id, decl, tools, tool_name) do
+    case Enum.find(tools, &(&1["name"] == tool_name)) do
+      nil -> :error
+      tool -> if disabled?(scope, id, tool_name), do: :error, else: {:ok, key, decl, tool}
     end
   end
 
@@ -858,17 +868,21 @@ defmodule Yach.MCP.Catalog do
   defp matcher(""), do: fn _text -> true end
 
   defp matcher("/" <> rest = query) when byte_size(query) > 2 do
-    if String.ends_with?(rest, "/") do
-      case Regex.compile(String.trim_trailing(rest, "/")) do
-        {:ok, regex} -> &Regex.match?(regex, &1)
-        {:error, _} -> fn _text -> false end
-      end
-    else
-      words_matcher(query)
-    end
+    if String.ends_with?(rest, "/"),
+      do: compile_matcher(String.trim_trailing(rest, "/")),
+      else: words_matcher(query)
   end
 
   defp matcher(query), do: words_matcher(query)
+
+  defp compile_matcher(source) do
+    case Regex.compile(source) do
+      {:ok, regex} -> &Regex.match?(regex, &1)
+      {:error, _} -> &match_nothing/1
+    end
+  end
+
+  defp match_nothing(_text), do: false
 
   defp words_matcher(query) do
     words = query |> String.downcase() |> String.split()

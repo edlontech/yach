@@ -21,7 +21,7 @@ defmodule Yach.MCP.OAuth do
   process, which races the callback against a pasted redirect URL
   (`complete_login/2`) for up to ten minutes. The code exchange and the
   keychain write run in a `Yach.Auth.Tasks` child; on success every server
-  using the resource is restarted (`Yach.MCP.Catalog.restart_resource/1`). The
+  using the resource is restarted (`Catalog.restart_resource/1`). The
   outcome goes to the caller's notify function in its own process, so a
   failing notification never takes this process down.
   """
@@ -29,6 +29,7 @@ defmodule Yach.MCP.OAuth do
 
   alias Yach.Auth.Callback
   alias Yach.Auth.Lease
+  alias Yach.MCP.Catalog
   alias Yach.MCP.Config
   alias Yach.MCP.OAuth.Flow
   alias Yach.MCP.OAuth.Store
@@ -119,18 +120,17 @@ defmodule Yach.MCP.OAuth do
   defp refresh_under_lease(resource, reject) do
     resource
     |> lease()
-    |> Lease.with_lease(
-      fn ->
-        case read(resource) do
-          {:ok, record} -> if usable?(record, reject), do: ok(record), else: refresh(record)
-          other -> other
-        end
-      end,
-      ttl: 30_000
-    )
+    |> Lease.with_lease(fn -> leased_refresh(resource, reject) end, ttl: 30_000)
     |> case do
       {:error, :lease_timeout} -> {:error, "timed out waiting for a token refresh"}
       result -> result
+    end
+  end
+
+  defp leased_refresh(resource, reject) do
+    case read(resource) do
+      {:ok, record} -> if usable?(record, reject), do: ok(record), else: refresh(record)
+      other -> other
     end
   end
 
@@ -250,7 +250,7 @@ defmodule Yach.MCP.OAuth do
     case Lease.with_lease(lease(resource), fn -> Store.delete(resource) end, ttl: 30_000) do
       :ok ->
         known(resource, false)
-        Yach.MCP.Catalog.restart_resource(resource)
+        Catalog.restart_resource(resource)
 
       {:error, :lease_timeout} ->
         {:error, "timed out waiting for a token refresh"}
@@ -428,7 +428,7 @@ defmodule Yach.MCP.OAuth do
   end
 
   defp finish(state, resource, login, :ok) do
-    Yach.MCP.Catalog.restart_resource(resource)
+    Catalog.restart_resource(resource)
 
     state = %{
       state

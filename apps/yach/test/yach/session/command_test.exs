@@ -165,10 +165,14 @@ defmodule Yach.Session.CommandTest do
   end
 
   defp await_free(names) do
-    Enum.each(names, fn name ->
-      unless eventually(fn -> Yach.Command.Registry.lookup(name) == :error end),
-        do: flunk("command #{name} is still registered by a previous test")
-    end)
+    Enum.each(names, &await_free_name/1)
+  end
+
+  defp await_free_name(name) do
+    free = fn -> Yach.Command.Registry.lookup(name) == :error end
+
+    unless eventually(free),
+      do: flunk("command #{name} is still registered by a previous test")
   end
 
   defp eventually(check, attempts \\ 50) do

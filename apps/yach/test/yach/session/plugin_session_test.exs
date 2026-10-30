@@ -9,6 +9,7 @@ defmodule Yach.Session.PluginSessionTest do
   import Yach.PluginCase
   import ExUnit.CaptureLog
 
+  alias Ecto.Adapters.SQL.Sandbox
   alias Yach.Plugins
   alias Yach.ProjectTrust
   alias Yach.Session
@@ -26,7 +27,7 @@ defmodule Yach.Session.PluginSessionTest do
     install_row(ProjectTrust.scope_key(cwd))
 
     on_exit(fn ->
-      Ecto.Adapters.SQL.Sandbox.checkout(Yach.Repo)
+      Sandbox.checkout(Yach.Repo)
       Plugins.reload(cwd)
     end)
 

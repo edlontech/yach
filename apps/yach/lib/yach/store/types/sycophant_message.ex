@@ -1,6 +1,7 @@
 defmodule Yach.Store.Types.SycophantMessage do
   @moduledoc "Stores a Sycophant message as a JSON map in SQLite."
   use Ecto.Type
+  alias Sycophant.Serializable.Decoder
 
   @impl true
   def type, do: :map
@@ -15,6 +16,6 @@ defmodule Yach.Store.Types.SycophantMessage do
   def dump(_), do: :error
 
   @impl true
-  def load(%{} = map), do: {:ok, Sycophant.Serializable.Decoder.from_map(map)}
+  def load(%{} = map), do: {:ok, Decoder.from_map(map)}
   def load(_), do: :error
 end

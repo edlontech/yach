@@ -36,6 +36,8 @@ defmodule Yach.Test.OAuthMCP do
     @moduledoc false
     use Plug.Router
 
+    alias Anubis.Server.Transport.StreamableHTTP.Plug, as: StreamablePlug
+    alias Plug.Conn.Query
     alias Yach.Test.OAuthMCP
 
     plug(:match)
@@ -64,7 +66,7 @@ defmodule Yach.Test.OAuthMCP do
     end
 
     get "/authorize" do
-      params = Plug.Conn.Query.decode(conn.query_string)
+      params = Query.decode(conn.query_string)
       base = OAuthMCP.get(:base)
 
       if params["code_challenge_method"] == "S256" and params["resource"] == base <> "/mcp" do
@@ -95,8 +97,8 @@ defmodule Yach.Test.OAuthMCP do
       conn = %{conn | body_params: message}
 
       if authorized?(conn, message) do
-        opts = Anubis.Server.Transport.StreamableHTTP.Plug.init(server: Server)
-        Anubis.Server.Transport.StreamableHTTP.Plug.call(conn, opts)
+        opts = StreamablePlug.init(server: Server)
+        StreamablePlug.call(conn, opts)
       else
         metadata = OAuthMCP.get(:base) <> "/.well-known/oauth-protected-resource/mcp"
 

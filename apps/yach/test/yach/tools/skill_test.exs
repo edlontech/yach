@@ -18,7 +18,7 @@ defmodule Yach.Tools.SkillTest do
     assert {:ok, text} = Skill.call(%{"name" => "demo"}, ctx)
 
     assert text ==
-             "<skill name=\"demo\" path=\"#{path}\">\n# Demo\n\nFollow me.\n</skill>\n" <>
+             ~s(<skill name="demo" path="#{path}">\n# Demo\n\nFollow me.\n</skill>\n) <>
                "Relative paths in this skill resolve against #{dir}"
   end
 

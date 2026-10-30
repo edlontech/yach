@@ -294,13 +294,13 @@ defmodule YachTui.Picker do
 
       tool ->
         tool = %{tool | enabled: not tool.enabled}
-
-        replace =
-          &for {label, v} <- &1,
-               do: if(v.name == tool.name, do: {tool_label(tool), tool}, else: {label, v})
-
-        %{picker | items: replace.(picker.items), all: replace.(picker.all)}
+        %{picker | items: replace_tool(picker.items, tool), all: replace_tool(picker.all, tool)}
     end
+  end
+
+  defp replace_tool(rows, tool) do
+    for {label, v} <- rows,
+        do: if(v.name == tool.name, do: {tool_label(tool), tool}, else: {label, v})
   end
 
   @doc "The searchable text of a label."
@@ -346,8 +346,9 @@ defmodule YachTui.Picker do
 
     items =
       picker.all
-      |> Enum.filter(&selectable?/1)
-      |> Enum.filter(fn {label, spec} -> String.downcase(plain(label) <> spec) =~ query end)
+      |> Enum.filter(fn {label, spec} = item ->
+        selectable?(item) and String.downcase(plain(label) <> spec) =~ query
+      end)
       |> with_headers()
 
     %{picker | items: items, selected: first_selectable(items)}

@@ -21,6 +21,8 @@ defmodule Yach.MCP.Config do
   wins and a warning is reported.
   """
 
+  alias Yach.Plugin.Config
+
   @type value :: String.t() | {:env, String.t()} | {:env, String.t(), String.t()}
   @type transport ::
           {:stdio,
@@ -90,7 +92,7 @@ defmodule Yach.MCP.Config do
     path = Path.join([dir, ".yach", "mcp.exs"])
 
     with true <- File.regular?(path) || {:ok, {[], []}},
-         {:ok, value} <- Yach.Plugin.Config.evaluate(path, timeout),
+         {:ok, value} <- Config.evaluate(path, timeout),
          {:ok, entries} <- exs_entries(value, dir) do
       {:ok, split(entries)}
     else
@@ -252,14 +254,14 @@ defmodule Yach.MCP.Config do
   defp expand(id, list) when is_list(list), do: collect(list, &expand_value(id, &1))
 
   defp expand(id, %{} = map) do
-    with {:ok, pairs} <-
-           collect(map, fn {key, value} ->
-             with {:ok, v} <- expand_value(id, value), do: {:ok, {key, v}}
-           end),
-         do: {:ok, Map.new(pairs)}
+    with {:ok, pairs} <- collect(map, &expand_pair(id, &1)), do: {:ok, Map.new(pairs)}
   end
 
   defp expand(id, value), do: expand_value(id, value)
+
+  defp expand_pair(id, {key, value}) do
+    with {:ok, v} <- expand_value(id, value), do: {:ok, {key, v}}
+  end
 
   defp expand_value(id, value) when is_binary(value) do
     case Regex.run(@env_ref, value, capture: :all_but_first) do

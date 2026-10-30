@@ -171,23 +171,25 @@ defmodule Yach.VCS do
   defp jj_changed(diff), do: diff |> String.split("\n", trim: true) |> length()
 
   defp shell(command, args, dir) do
-    with path when is_binary(path) <- System.find_executable(command) do
-      task =
-        Task.async(fn ->
-          System.cmd(path, args,
-            cd: dir,
-            stderr_to_stdout: true,
-            env: [{"GIT_OPTIONAL_LOCKS", "0"}, {"GIT_TERMINAL_PROMPT", "0"}]
-          )
-        end)
+    case System.find_executable(command) do
+      nil ->
+        {:error, :enoent}
 
-      case Task.yield(task, @timeout) || Task.shutdown(task, :brutal_kill) do
-        {:ok, {output, 0}} -> {:ok, output}
-        {:ok, {output, _status}} -> {:error, output}
-        _timeout -> {:error, :timeout}
-      end
-    else
-      nil -> {:error, :enoent}
+      path ->
+        task =
+          Task.async(fn ->
+            System.cmd(path, args,
+              cd: dir,
+              stderr_to_stdout: true,
+              env: [{"GIT_OPTIONAL_LOCKS", "0"}, {"GIT_TERMINAL_PROMPT", "0"}]
+            )
+          end)
+
+        case Task.yield(task, @timeout) || Task.shutdown(task, :brutal_kill) do
+          {:ok, {output, 0}} -> {:ok, output}
+          {:ok, {output, _status}} -> {:error, output}
+          _timeout -> {:error, :timeout}
+        end
     end
   end
 end

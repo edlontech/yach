@@ -7,6 +7,8 @@ defmodule YachTui.CLI do
   module must not depend on Mix.
   """
 
+  alias Yach.Permissions.Mode
+
   @placeholder_model "openai:gpt-5"
 
   @doc """
@@ -22,9 +24,8 @@ defmodule YachTui.CLI do
     {:ok, _apps} = Application.ensure_all_started(:yach_tui)
 
     id =
-      with {:ok, id} <- open_session(opts) do
-        id
-      else
+      case open_session(opts) do
+        {:ok, id} -> id
         {:error, error} -> fail("could not open the session: #{message(error)}")
       end
 
@@ -53,22 +54,34 @@ defmodule YachTui.CLI do
   def open_session(opts) do
     with {:ok, mode} <- parse_mode(opts[:mode]),
          {:ok, model} <- model(opts[:resume], opts[:model]) do
-      case opts[:resume] do
-        nil ->
-          Yach.Sessions.start(
-            model: model,
-            cwd: Path.expand(opts[:cwd] || File.cwd!()),
-            mode: mode,
-            effort: fresh_effort()
-          )
-
-        id ->
-          with {:ok, ^id} <- Yach.Sessions.resume(id),
-               :ok <- if(opts[:mode], do: Yach.Session.set_mode(id, mode), else: :ok),
-               do: {:ok, id}
-      end
+      start_or_resume(opts, mode, model)
     end
   end
+
+  defp start_or_resume(opts, mode, model) do
+    case opts[:resume] do
+      nil -> start_session(opts, mode, model)
+      id -> resume_session(id, mode, opts[:mode])
+    end
+  end
+
+  defp start_session(opts, mode, model) do
+    Yach.Sessions.start(
+      model: model,
+      cwd: Path.expand(opts[:cwd] || File.cwd!()),
+      mode: mode,
+      effort: fresh_effort()
+    )
+  end
+
+  defp resume_session(id, mode, mode_opt) do
+    with {:ok, ^id} <- Yach.Sessions.resume(id),
+         :ok <- set_mode(id, mode, mode_opt),
+         do: {:ok, id}
+  end
+
+  defp set_mode(_id, _mode, nil), do: :ok
+  defp set_mode(id, mode, _mode_opt), do: Yach.Session.set_mode(id, mode)
 
   defp model(resume, _model) when is_binary(resume), do: {:ok, nil}
   defp model(nil, model) when is_binary(model), do: {:ok, model}
@@ -83,14 +96,14 @@ defmodule YachTui.CLI do
 
   # `--mode` wins, then YACH_MODE, then the mode the last session ran with.
   defp parse_mode(nil) do
-    case Yach.Permissions.Mode.parse(System.get_env("YACH_MODE") || last_used(:permission_mode)) do
+    case Mode.parse(System.get_env("YACH_MODE") || last_used(:permission_mode)) do
       {:ok, mode} -> {:ok, mode}
-      :error -> {:ok, Yach.Permissions.Mode.default()}
+      :error -> {:ok, Mode.default()}
     end
   end
 
   defp parse_mode(text) do
-    case Yach.Permissions.Mode.parse(text) do
+    case Mode.parse(text) do
       {:ok, _} = ok -> ok
       :error -> {:error, "unknown mode #{text}; use ask, auto or yolo"}
     end

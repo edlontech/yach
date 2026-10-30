@@ -110,35 +110,15 @@ defmodule Yach.Permissions do
 
   defp ask_user(request, args, context, ids, broken, note \\ nil) do
     rule = Rule.for_request(request)
-
-    options =
-      [%{label: "Allow once"}] ++
-        if(match?({:ok, _}, rule),
-          do: [%{label: "Always allow", description: "add a rule to ~/.yach/permissions.cedar"}],
-          else: []
-        ) ++ [%{label: "Deny"}]
-
-    prompt = if note, do: note <> "\n\n" <> prompt(request, args), else: prompt(request, args)
-
-    prompt =
-      if broken == [],
-        do: prompt,
-        else: "Permission rules are broken:\n" <> Enum.join(broken, "\n") <> "\n\n" <> prompt
+    prompt = prompt_text(request, args, note, broken)
 
     result =
-      case Yach.UI.select(context, prompt, options, timeout: remaining(context)) do
+      case Yach.UI.select(context, prompt, options_for(rule), timeout: remaining(context)) do
         {:ok, ["Allow once"]} ->
           :ok
 
         {:ok, ["Always allow"]} when elem(rule, 0) == :ok ->
-          {:ok, text} = rule
-
-          case Rule.append(text) do
-            :ok -> :ok
-            {:error, error} -> Yach.UI.notify(context, "could not save rule: " <> message(error))
-          end
-
-          :ok
+          allow_always(rule, context)
 
         {:ok, ["Deny"]} ->
           {:deny, "user declined"}
@@ -154,6 +134,35 @@ defmodule Yach.Permissions do
       end
 
     {result, "user", ids, nil}
+  end
+
+  defp options_for(rule) do
+    always =
+      if match?({:ok, _}, rule),
+        do: [%{label: "Always allow", description: "add a rule to ~/.yach/permissions.cedar"}],
+        else: []
+
+    [%{label: "Allow once"}] ++ always ++ [%{label: "Deny"}]
+  end
+
+  defp allow_always(rule, context) do
+    {:ok, text} = rule
+
+    case Rule.append(text) do
+      :ok -> :ok
+      {:error, error} -> Yach.UI.notify(context, "could not save rule: " <> message(error))
+    end
+
+    :ok
+  end
+
+  defp prompt_text(request, args, note, broken) do
+    prompt = prompt(request, args)
+    prompt = if note, do: note <> "\n\n" <> prompt, else: prompt
+
+    if broken == [],
+      do: prompt,
+      else: "Permission rules are broken:\n" <> Enum.join(broken, "\n") <> "\n\n" <> prompt
   end
 
   defp prompt(%{context: %{"protected" => true, "path" => path}}, _),

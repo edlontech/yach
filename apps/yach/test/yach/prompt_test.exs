@@ -122,7 +122,7 @@ defmodule Yach.PromptTest do
       assert String.ends_with?(message.content, "\nhi")
 
       assert message.content =~
-               "<skill name=\"elixir\" path=\"/home/me/.agents/skills/elixir/SKILL.md\">\n" <>
+               ~s(<skill name="elixir" path="/home/me/.agents/skills/elixir/SKILL.md">\n) <>
                  "# Elixir\n\nDo this.\n</skill>\n"
 
       assert message.metadata == %{"skills" => ["elixir"], "prompt" => "hi"}

@@ -4,12 +4,14 @@ defmodule Yach.Tools.Agents do
   Waits for, stops or reads the persisted chat log (`log`) of only the
   caller's descendants; `log` refuses an agent with a task in flight.
   Tool results in a log are cut to 2000 characters and the whole log is
-  capped with `Yach.Tool.Output.tail/1`.
+  capped with `Output.tail/1`.
   A `wait` cut short by a team crash returns an error asking to wait again.
   """
   @behaviour Yach.Tool
 
+  alias Yach.Session.History
   alias Yach.Team
+  alias Yach.Tool.Output
 
   @result_limit 2_000
 
@@ -87,9 +89,7 @@ defmodule Yach.Tools.Agents do
 
       case wait(context.session_id, handles, timeout) do
         {:ok, results} ->
-          for %{handle: handle} <- results,
-              do: send(context.server, {:agent, :closed, handle, context.tool_call_id})
-
+          notify_closed(results, context)
           {:ok, Enum.map_join(results, "\n\n", &render/1)}
 
         {:error, text} ->
@@ -111,12 +111,12 @@ defmodule Yach.Tools.Agents do
     with {:ok, id} <- Team.finished_session(context.session_id, handle) do
       {:ok, session} = Yach.Store.fetch_session(id)
 
-      case Yach.Session.History.load(session.head_message_id) do
+      case History.load(session.head_message_id) do
         [] ->
           {:ok, "#{handle} has no messages"}
 
         rows ->
-          {:ok, rows |> Enum.map_join("\n\n", &entry(&1.message)) |> Yach.Tool.Output.tail()}
+          {:ok, rows |> Enum.map_join("\n\n", &entry(&1.message)) |> Output.tail()}
       end
     end
   end
@@ -206,4 +206,9 @@ defmodule Yach.Tools.Agents do
 
   defp render({:running, handle}), do: "[#{handle} still running, call wait again or continue]"
   defp render(result), do: "[#{result.handle} #{result.status}]\n#{result.text}"
+
+  defp notify_closed(results, context) do
+    for %{handle: handle} <- results,
+        do: send(context.server, {:agent, :closed, handle, context.tool_call_id})
+  end
 end

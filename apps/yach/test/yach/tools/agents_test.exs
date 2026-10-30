@@ -240,6 +240,8 @@ end
 defmodule Yach.Tools.AgentsScopeTest do
   use Yach.DataCase
 
+  alias Yach.Tools.Agents
+
   @moduletag :tmp_dir
 
   test "rejects non-descendants immediately through the real team", %{tmp_dir: cwd} do
@@ -247,7 +249,7 @@ defmodule Yach.Tools.AgentsScopeTest do
     on_exit(fn -> Yach.Sessions.stop(root) end)
 
     assert {:error, "unknown agent foreign-1"} =
-             Yach.Tools.Agents.call(
+             Agents.call(
                %{"action" => "wait", "handles" => ["foreign-1"]},
                %{session_id: root}
              )

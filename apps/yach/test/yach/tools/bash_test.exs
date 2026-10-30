@@ -1,6 +1,7 @@
 defmodule Yach.Tools.BashTest do
   use ExUnit.Case, async: true
 
+  alias Yach.Session.Jobs
   alias Yach.Tools.Bash
 
   @tag :tmp_dir
@@ -47,7 +48,7 @@ defmodule Yach.Tools.BashTest do
              Bash.call(%{"command" => "sleep 1", "background" => true}, ctx)
 
     assert System.monotonic_time(:millisecond) - started < 500
-    assert [%{status: :running}] = Yach.Session.Jobs.list(id)
+    assert [%{status: :running}] = Jobs.list(id)
     assert_receive {:job, :started, "j1", "c"}
     refute_receive {:job, :started, _, _}
   end
@@ -59,7 +60,7 @@ defmodule Yach.Tools.BashTest do
     ctx = %{session_id: id, tool_call_id: "c", cwd: cwd, server: self()}
     command = "#" <> String.duplicate("x", 100) <> "\necho hi"
     assert {:ok, text} = Bash.call(%{"command" => command, "background" => true}, ctx)
-    {:ok, job} = Yach.Session.Jobs.output(id, "j1")
+    {:ok, job} = Jobs.output(id, "j1")
     assert String.length(job.summary) == 80
 
     assert text ==

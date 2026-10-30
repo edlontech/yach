@@ -9,6 +9,7 @@ defmodule Yach.MCP.OAuthE2ETest do
   alias Yach.MCP.Catalog
   alias Yach.MCP.OAuth
   alias Yach.MCP.OAuth.Store
+  alias Yach.MCP.Server
   alias Yach.Test.OAuthMCP
 
   setup :set_mimic_global
@@ -74,7 +75,7 @@ defmodule Yach.MCP.OAuthE2ETest do
     assert echo() == {:ok, "echo: hi"}
     assert %{status: :ready, auth: :signed_in} = row()
 
-    :ok = Yach.MCP.Server.stop(Yach.MCP.Server.name("global", "remote"), :test)
+    :ok = Server.stop(Server.name("global", "remote"), :test)
     {:ok, record} = Store.fetch(url)
     :ok = Store.put(%{record | expires_at: DateTime.add(DateTime.utc_now(), -10)})
     assert echo() == {:ok, "echo: hi"}

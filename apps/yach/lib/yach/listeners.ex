@@ -16,20 +16,22 @@ defmodule Yach.Listeners do
   @spec notify([Yach.Plugins.listener_ref()], String.t(), map(), map(), pid()) :: :ok
   def notify(listeners, event, payload, context, tasks) do
     for %{event: ^event} = ref <- listeners do
-      Task.Supervisor.start_child(tasks, fn ->
-        context = Map.put(context, :source, ref.plugin_id)
-        id = "listener:" <> ref.listener_id
-
-        with {:error, error} <- Call.listener(ref.node, id, event, payload, context, ref.timeout) do
-          Logger.warning(
-            "listener #{ref.plugin_id}/#{ref.listener_id} failed on #{event}: " <>
-              Exception.message(error)
-          )
-        end
-      end)
+      Task.Supervisor.start_child(tasks, fn -> run_listener(ref, event, payload, context) end)
     end
 
     :ok
+  end
+
+  defp run_listener(ref, event, payload, context) do
+    context = Map.put(context, :source, ref.plugin_id)
+    id = "listener:" <> ref.listener_id
+
+    with {:error, error} <- Call.listener(ref.node, id, event, payload, context, ref.timeout) do
+      Logger.warning(
+        "listener #{ref.plugin_id}/#{ref.listener_id} failed on #{event}: " <>
+          Exception.message(error)
+      )
+    end
   end
 
   @doc "The listeners in `new` not in `old`, compared by plugin, listener and node."

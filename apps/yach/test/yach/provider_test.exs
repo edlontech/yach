@@ -1,5 +1,6 @@
 defmodule Yach.ProviderTest do
   use ExUnit.Case, async: false
+  alias Yach.Tools.Read
 
   setup do
     Mimic.set_mimic_global()
@@ -7,7 +8,7 @@ defmodule Yach.ProviderTest do
   end
 
   test "to_sycophant/1 builds a provider tool without a callable" do
-    spec = Yach.Tools.Read.spec() |> Yach.Tool.normalize_spec!()
+    spec = Read.spec() |> Yach.Tool.normalize_spec!()
 
     assert %Sycophant.Tool{name: "read", function: nil, parameters: parameters} =
              Yach.Provider.to_sycophant(spec)
@@ -101,7 +102,7 @@ defmodule Yach.ProviderTest do
     end
 
     test "disables tool use without changing the advertised tools" do
-      specs = [Yach.Tool.normalize_spec!(Yach.Tools.Read.spec())]
+      specs = [Yach.Tool.normalize_spec!(Read.spec())]
       stream = fn _ -> :ok end
 
       assert {:ok, _} = Yach.Provider.request("fake:model", nil, [], stream, tools: specs)

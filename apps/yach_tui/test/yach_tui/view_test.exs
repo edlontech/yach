@@ -224,7 +224,7 @@ defmodule YachTui.ViewTest do
 
     assert rect.height == 5
     assert [blank, painted, plain, blank] = text
-    assert blank.spans |> Enum.map(& &1.content) |> Enum.join() == ""
+    assert Enum.map_join(blank.spans, & &1.content) == ""
     assert [%{content: " scout-1 ", style: chip}, %{content: " idle $0.0100"}] = painted.spans
     assert chip.bg == {:rgb, 255, 136, 0}
     assert chip.fg == :black

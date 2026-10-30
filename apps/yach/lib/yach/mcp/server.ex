@@ -5,7 +5,7 @@ defmodule Yach.MCP.Server do
   Clients start on demand: `ensure_ready/3` from `:stopped` or `:failed`
   resolves environment references, starts an `Anubis.Client` tree under
   `Yach.MCP.ClientSupervisor`, waits for the handshake and the tool list in a
-  task, hands the catalog to `Yach.MCP.Catalog.put_catalog/4` and replies to
+  task, hands the catalog to `Catalog.put_catalog/4` and replies to
   every caller that arrived while it was `:starting`. Calls themselves run
   in the caller; the owner only tracks
   in-flight callers (`checkout/2`, `checkin/1`) and stops a lazy client once
@@ -35,8 +35,11 @@ defmodule Yach.MCP.Server do
   use GenServer
 
   alias Yach.Error.Tool.Failed
+  alias Yach.MCP.Catalog
   alias Yach.MCP.Config
+  alias Yach.MCP.Elicitation
   alias Yach.MCP.OAuth
+  alias Yach.MCP.Stdio
 
   @type status :: :stopped | :starting | :ready | :failed | :needs_auth
 
@@ -188,7 +191,7 @@ defmodule Yach.MCP.Server do
 
   @impl true
   def handle_info({:booted, client, {:ok, tools, info}}, %{client: client} = s) do
-    Yach.MCP.Catalog.put_catalog(s.scope_key, s.declaration.id, tools, info)
+    Catalog.put_catalog(s.scope_key, s.declaration.id, tools, info)
     register_elicitation(client, name(s.scope_key, s.declaration.id))
     reply_waiters(s, {:ok, client})
     {:noreply, arm_idle(%{s | status: :ready, waiters: [], auth_retried: false, reject_fp: nil})}
@@ -295,20 +298,23 @@ defmodule Yach.MCP.Server do
 
   defp prepare_transport(declaration, reject) do
     with {:ok, transport} <- resolve_transport(declaration.transport) do
-      case OAuth.resource_of(declaration) do
-        :none ->
-          {:ok, transport, %{resource: nil, fp: nil}}
+      authorize(transport, declaration, reject)
+    end
+  end
 
-        {:ok, resource} ->
-          case OAuth.access_token(resource, reject: reject) do
-            {:ok, token, fp} -> {:ok, bearer(transport, token), %{resource: resource, fp: fp}}
-            :signed_out -> {:ok, transport, %{resource: resource, fp: nil}}
-            {:error, message} -> {:error, message}
-          end
+  defp authorize(transport, declaration, reject) do
+    case OAuth.resource_of(declaration) do
+      :none -> {:ok, transport, %{resource: nil, fp: nil}}
+      {:ok, resource} -> with_token(transport, resource, reject)
+      {:error, message} -> {:error, message}
+    end
+  end
 
-        {:error, message} ->
-          {:error, message}
-      end
+  defp with_token(transport, resource, reject) do
+    case OAuth.access_token(resource, reject: reject) do
+      {:ok, token, fp} -> {:ok, bearer(transport, token), %{resource: resource, fp: fp}}
+      :signed_out -> {:ok, transport, %{resource: resource, fp: nil}}
+      {:error, message} -> {:error, message}
     end
   end
 
@@ -346,7 +352,7 @@ defmodule Yach.MCP.Server do
       opts = if stdio.cwd, do: [{:cwd, stdio.cwd} | opts], else: opts
 
       with {:ok, opts} <-
-             Yach.MCP.Stdio.redirect_stderr(opts, Path.expand("~/.yach/logs/mcp.log")) do
+             Stdio.redirect_stderr(opts, Path.expand("~/.yach/logs/mcp.log")) do
         {:ok, {:stdio, opts}}
       end
     end
@@ -414,7 +420,7 @@ defmodule Yach.MCP.Server do
 
   defp register_elicitation(client, owner) do
     Anubis.Client.register_elicitation_callback(client, fn message, schema ->
-      Yach.MCP.Elicitation.handle(owner, message, schema)
+      Elicitation.handle(owner, message, schema)
     end)
   catch
     :exit, _reason -> :ok

@@ -5,6 +5,7 @@ defmodule Yach.MCPTest do
   @moduletag :tmp_dir
 
   alias Yach.Error.Tool.Failed
+  alias Yach.MCP.Catalog
   alias Yach.MCP.Server
 
   setup %{tmp_dir: tmp} do
@@ -17,7 +18,7 @@ defmodule Yach.MCPTest do
       ~s|fake: [transport: {:stdio, command: "elixir", args: #{inspect([fake_script(), "--pid-file", pid_file])}}]|
     )
 
-    :ok = Yach.MCP.Catalog.reload(tmp)
+    :ok = Catalog.reload(tmp)
     forward_telemetry([[:yach, :mcp, :call, :stop]])
     %{server: Server.name("global", "fake")}
   end

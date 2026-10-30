@@ -6,7 +6,9 @@ defmodule Yach.MCP.ProxyTest do
 
   alias Yach.Error.Tool.Failed
   alias Yach.Error.Tool.UnknownTool
+  alias Yach.MCP.Catalog
   alias Yach.MCP.Proxy
+  alias Yach.Tool.Entry
 
   setup %{tmp_dir: tmp} do
     home = Path.join(tmp, "home")
@@ -17,12 +19,12 @@ defmodule Yach.MCP.ProxyTest do
       ~s|fake: [transport: {:stdio, command: "x", env: %{"X" => {:env, "YACH_MCP_NEVER_SET"}}}]|
     )
 
-    :ok = Yach.MCP.Catalog.reload(tmp)
-    Yach.MCP.Catalog.put_catalog("global", "fake", [%{"name" => "echo"}], %{})
+    :ok = Catalog.reload(tmp)
+    Catalog.put_catalog("global", "fake", [%{"name" => "echo"}], %{})
     :sys.get_state(Yach.MCP.Catalog)
 
-    read = Yach.Tool.Entry.from_module(Yach.Tools.Read)
-    proxy = Yach.Tool.Entry.from_module(Yach.Tools.MCP)
+    read = Entry.from_module(Yach.Tools.Read)
+    proxy = Entry.from_module(Yach.Tools.MCP)
     %{snapshot: %{scope_keys: ["global"], tools: [read, proxy]}, read: read, proxy: proxy}
   end
 

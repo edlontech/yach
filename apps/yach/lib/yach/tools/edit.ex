@@ -52,7 +52,7 @@ defmodule Yach.Tools.Edit do
          {:ok, matches} <- locate(content, edits),
          updated = apply_edits(content, matches),
          :ok <- write(full, updated) do
-      lines = matches |> Enum.map(&line_of(content, elem(&1, 0))) |> Enum.join(", ")
+      lines = Enum.map_join(matches, ", ", &line_of(content, elem(&1, 0)))
       diff = content |> TextDiff.format(updated, color: false) |> IO.iodata_to_binary()
       {:ok, "edited #{path}: #{length(matches)} replacements (lines #{lines})\n#{diff}"}
     end

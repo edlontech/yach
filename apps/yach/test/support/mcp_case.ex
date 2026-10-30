@@ -5,6 +5,8 @@ defmodule Yach.MCPCase do
   """
   use ExUnit.CaseTemplate
 
+  alias Yach.MCP.Server
+
   using do
     quote do
       import Yach.MCPCase
@@ -95,7 +97,7 @@ defmodule Yach.MCPCase do
       )
 
     on_exit(fn -> DynamicSupervisor.terminate_child(Yach.MCP.ServerSupervisor, pid) end)
-    Yach.MCP.Server.name(scope_key, declaration.id)
+    Server.name(scope_key, declaration.id)
   end
 
   @doc "Forwards the given telemetry events to the test process as `{:telemetry, event, meta}`."

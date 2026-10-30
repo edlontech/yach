@@ -33,7 +33,7 @@ defmodule Yach.Tools.Skill do
     with {:ok, skill} <- find(context.cwd, name),
          {:ok, skill} <- Yach.Skills.load(skill) do
       {:ok,
-       "<skill name=\"#{skill.name}\" path=\"#{skill.path}\">\n" <>
+       ~s(<skill name="#{skill.name}" path="#{skill.path}">\n) <>
          String.trim_trailing(skill.body) <>
          "\n</skill>\nRelative paths in this skill resolve against #{skill.dir}"}
     end

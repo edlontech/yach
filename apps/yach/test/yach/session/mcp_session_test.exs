@@ -13,6 +13,7 @@ defmodule Yach.Session.MCPSessionTest do
   alias Yach.MCP.Server
   alias Yach.Session
   alias Yach.Sessions
+  alias Yach.Tools.MCP, as: MCPTool
 
   setup %{tmp_dir: tmp} do
     Mimic.set_mimic_global()
@@ -46,12 +47,18 @@ defmodule Yach.Session.MCPSessionTest do
     {:ok, agent} = Agent.start_link(fn -> steps end)
 
     Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
-      case Agent.get_and_update(agent, fn [step | rest] -> {step, rest} end) do
-        {:calls, calls} -> response(model, messages, nil, calls)
-        :done -> response(model, messages, "done")
-      end
+      scripted(agent, model, messages)
     end)
   end
+
+  defp scripted(agent, model, messages) do
+    case next_step(agent) do
+      {:calls, calls} -> response(model, messages, nil, calls)
+      :done -> response(model, messages, "done")
+    end
+  end
+
+  defp next_step(agent), do: Agent.get_and_update(agent, fn [step | rest] -> {step, rest} end)
 
   defp tool_call(id, name, arguments),
     do: %Sycophant.ToolCall{id: id, name: name, arguments: arguments}
@@ -94,7 +101,7 @@ defmodule Yach.Session.MCPSessionTest do
     assert Enum.sort(mcp_names) == ["fake__echo", "mcp"]
 
     await(fn -> Enum.all?(Catalog.servers(["global"]), &(&1.status == :stopped)) end)
-    assert byte_size(JSON.encode!(Yach.Tool.normalize_spec!(Yach.Tools.MCP.spec()))) < 1_200
+    assert byte_size(JSON.encode!(Yach.Tool.normalize_spec!(MCPTool.spec()))) < 1_200
   end
 
   test "search then call through the proxy runs the server, which stops when idle", ctx do

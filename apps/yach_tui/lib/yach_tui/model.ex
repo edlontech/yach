@@ -42,6 +42,7 @@ defmodule YachTui.Model do
   alias Sycophant.Error.Invalid.OAuthFailed
   alias Yach.Error.Invalid.SessionBusy
   alias Yach.Error.Invalid.SessionNotFound
+  alias Yach.Permissions.Mode
   alias YachTui.Commands
   alias YachTui.Completion
   alias YachTui.Picker
@@ -600,7 +601,7 @@ defmodule YachTui.Model do
     do: dialog_key(m, request, key)
 
   defp key(m, %Key{code: "back_tab"}),
-    do: {m, [{:set_mode, Yach.Permissions.Mode.next(m.permission_mode)}]}
+    do: {m, [{:set_mode, Mode.next(m.permission_mode)}]}
 
   defp key(m, %Key{code: "t", modifiers: ["ctrl"]}), do: {toggle_reasoning(m), []}
 
@@ -755,23 +756,7 @@ defmodule YachTui.Model do
 
   defp key(%__MODULE__{focus: :picker, picker: picker} = m, %Key{code: "enter"}) do
     closed = %{m | picker: nil, focus: :input}
-
-    case {picker.kind, Picker.selected_value(picker)} do
-      {_kind, nil} -> {closed, []}
-      {:sessions, id} -> {closed, [{:resume, id}]}
-      {:messages, row_id} -> {closed, [{:fork, row_id}]}
-      {:models, spec} -> {closed, [{:set_model, spec}]}
-      {:skills, %{enabled: true, name: name}} -> {closed, [{:command, "skill", name}]}
-      {:skills, skill} -> disabled_skill(m, skill)
-      {:mcp, server} -> {m, [{:open_picker, {:mcp_tools, server.id}}]}
-      {:login, %{id: :chatgpt}} -> {closed, [{:login, :start}]}
-      {:login, provider} -> {ask_api_key(closed, provider), []}
-      {:logout, %{id: :chatgpt}} -> {closed, [:logout]}
-      {:logout, provider} -> {closed, [{:delete_api_key, provider}]}
-      {:agents, :root} -> {closed, [{:view, m.root_id}]}
-      {:agents, %{status: :stopped, session_id: id}} -> {closed, [{:resume_view, id}]}
-      {:agents, %{session_id: id}} -> {closed, [{:view, id}]}
-    end
+    picker_enter(picker.kind, Picker.selected_value(picker), closed, m)
   end
 
   defp key(%__MODULE__{focus: :picker} = m, %Key{code: "esc"}),
@@ -791,6 +776,30 @@ defmodule YachTui.Model do
     do: {%{m | focus: :input}, []}
 
   defp key(m, _key), do: {m, []}
+
+  defp picker_enter(_kind, nil, closed, _m), do: {closed, []}
+  defp picker_enter(:sessions, id, closed, _m), do: {closed, [{:resume, id}]}
+  defp picker_enter(:messages, row_id, closed, _m), do: {closed, [{:fork, row_id}]}
+  defp picker_enter(:models, spec, closed, _m), do: {closed, [{:set_model, spec}]}
+
+  defp picker_enter(:skills, %{enabled: true, name: name}, closed, _m),
+    do: {closed, [{:command, "skill", name}]}
+
+  defp picker_enter(:skills, skill, _closed, m), do: disabled_skill(m, skill)
+
+  defp picker_enter(:mcp, server, _closed, m),
+    do: {m, [{:open_picker, {:mcp_tools, server.id}}]}
+
+  defp picker_enter(:login, %{id: :chatgpt}, closed, _m), do: {closed, [{:login, :start}]}
+  defp picker_enter(:login, provider, closed, _m), do: {ask_api_key(closed, provider), []}
+  defp picker_enter(:logout, %{id: :chatgpt}, closed, _m), do: {closed, [:logout]}
+  defp picker_enter(:logout, provider, closed, _m), do: {closed, [{:delete_api_key, provider}]}
+  defp picker_enter(:agents, :root, closed, m), do: {closed, [{:view, m.root_id}]}
+
+  defp picker_enter(:agents, %{status: :stopped, session_id: id}, closed, _m),
+    do: {closed, [{:resume_view, id}]}
+
+  defp picker_enter(:agents, %{session_id: id}, closed, _m), do: {closed, [{:view, id}]}
 
   defp disabled_skill(m, skill),
     do: {notice(m, "#{skill.name} is disabled, press space to enable it"), []}

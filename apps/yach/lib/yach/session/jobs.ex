@@ -3,7 +3,7 @@ defmodule Yach.Session.Jobs do
   Runs a session's background jobs and keeps their output.
 
   A shell job runs `sh -c` through a port with stdin closed and stderr merged
-  into stdout. A script job runs `Yach.Tools.Codemode.run/3` in a session
+  into stdout. A script job runs `Codemode.run/3` in a session
   task, with the job id as the parent of its nested calls. This process sends
   the session server `{:job, :started, id, call_id}` and, when a job ends with
   no live waiter, `{:job, :finished, job}`, so the two arrive in order;
@@ -14,6 +14,7 @@ defmodule Yach.Session.Jobs do
   use GenServer
 
   alias Yach.Session.Registry
+  alias Yach.Tools.Codemode
 
   @type status :: :running | {:exit, non_neg_integer()} | :error | :killed | :timeout
   @type job :: %{
@@ -111,7 +112,7 @@ defmodule Yach.Session.Jobs do
 
     task =
       Task.Supervisor.async_nolink(state.tasks, fn ->
-        Yach.Tools.Codemode.run(code, target, state.job_timeout + 1_000)
+        Codemode.run(code, target, state.job_timeout + 1_000)
       end)
 
     register(state, context, id, :codemode, code, %{task: task})

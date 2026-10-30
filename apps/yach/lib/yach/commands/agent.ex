@@ -1,6 +1,7 @@
 defmodule Yach.Commands.Agent do
   @moduledoc "`/agent <name> <task>`: spawns an agent from the current session."
   @behaviour Yach.Command
+  alias Yach.Tools.Agents
 
   @impl true
   def name, do: "agent"
@@ -13,7 +14,7 @@ defmodule Yach.Commands.Agent do
     case String.split(String.trim(args), ~r/\s+/, parts: 2) do
       [name, task] ->
         with {:ok, handle} <-
-               Yach.Tools.Agents.spawn_agent(%{"agent" => name, "task" => task}, context),
+               Agents.spawn_agent(%{"agent" => name, "task" => task}, context),
              do: Yach.UI.notify(context, "spawned #{handle}")
 
       _missing ->

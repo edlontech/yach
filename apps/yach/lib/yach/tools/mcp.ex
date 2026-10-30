@@ -9,6 +9,7 @@ defmodule Yach.Tools.MCP do
   session resolves it to the inner tool before hooks run.
   """
   @behaviour Yach.Tool
+  alias Yach.MCP.Catalog
 
   @actions ["search", "describe", "call", "servers"]
 
@@ -47,14 +48,14 @@ defmodule Yach.Tools.MCP do
   end
 
   defp run("search", query, keys) when is_binary(query) do
-    case Yach.MCP.Catalog.search(keys, query) do
+    case Catalog.search(keys, query) do
       [] -> {:ok, "no tools match"}
       results -> {:ok, Enum.map_join(results, "\n", &"#{&1.name}: #{&1.summary}")}
     end
   end
 
   defp run("describe", name, keys) when is_binary(name) do
-    case Yach.MCP.Catalog.describe(keys, name) do
+    case Catalog.describe(keys, name) do
       {:ok, %{spec: spec, annotations: annotations}} ->
         {:ok,
          Enum.join(
@@ -73,7 +74,7 @@ defmodule Yach.Tools.MCP do
   end
 
   defp run("servers", _value, keys) do
-    case Yach.MCP.Catalog.servers(keys) do
+    case Catalog.servers(keys) do
       [] ->
         {:ok, "no MCP servers declared"}
 

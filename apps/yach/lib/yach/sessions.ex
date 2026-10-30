@@ -4,6 +4,7 @@ defmodule Yach.Sessions do
 
   alias Yach.Error.Invalid.MessageNotFound
   alias Yach.Error.Invalid.SessionNotFound
+  alias Yach.Permissions.Mode
   alias Yach.Session.History
   alias Yach.Session.Registry
   alias Yach.Store
@@ -23,8 +24,7 @@ defmodule Yach.Sessions do
              root_session_id: id,
              team_id: id,
              model: Keyword.fetch!(opts, :model),
-             permission_mode:
-               Atom.to_string(Keyword.get(opts, :mode, Yach.Permissions.Mode.default())),
+             permission_mode: Atom.to_string(Keyword.get(opts, :mode, Mode.default())),
              reasoning_effort: opts[:effort] && Atom.to_string(opts[:effort]),
              cwd: Keyword.get(opts, :cwd) || File.cwd!(),
              system_prompt: Keyword.get(opts, :system_prompt)

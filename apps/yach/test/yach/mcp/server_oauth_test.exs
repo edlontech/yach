@@ -4,6 +4,7 @@ defmodule Yach.MCP.ServerOAuthTest do
   use Mimic
 
   alias Anubis.Client.Authorization.Challenge
+  alias Anubis.MCP.Error, as: MCPError
   alias Yach.Error.Tool.Failed
   alias Yach.MCP.OAuth
   alias Yach.MCP.Server
@@ -64,7 +65,7 @@ defmodule Yach.MCP.ServerOAuthTest do
   defp auth_error(challenge),
     do:
       {:error,
-       Anubis.MCP.Error.transport(:send_failure, %{
+       MCPError.transport(:send_failure, %{
          original_reason: {:authorization_required, challenge}
        })}
 

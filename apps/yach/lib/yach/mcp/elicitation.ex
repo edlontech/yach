@@ -36,24 +36,28 @@ defmodule Yach.MCP.Elicitation do
         reply =
           properties
           |> Enum.sort()
-          |> Enum.reduce_while({:accept, %{}}, fn {key, prop}, {:accept, acc} ->
-            case ask(context, prompt(message, key, prop), prop) do
-              {:ok, nil} ->
-                if key in required, do: {:halt, :decline}, else: {:cont, {:accept, acc}}
-
-              {:ok, value} ->
-                {:cont, {:accept, Map.put(acc, key, value)}}
-
-              {:error, :cancelled} ->
-                {:halt, :cancel}
-
-              {:error, reason} ->
-                {:halt, {:error, "elicitation failed: #{inspect(reason)}"}}
-            end
+          |> Enum.reduce_while({:accept, %{}}, fn {key, prop}, acc ->
+            collect({key, prop}, acc, message, context, required)
           end)
 
         emit(outcome(reply), ambiguous?, map_size(properties))
         reply
+    end
+  end
+
+  defp collect({key, prop}, {:accept, acc}, message, context, required) do
+    case ask(context, prompt(message, key, prop), prop) do
+      {:ok, nil} ->
+        if key in required, do: {:halt, :decline}, else: {:cont, {:accept, acc}}
+
+      {:ok, value} ->
+        {:cont, {:accept, Map.put(acc, key, value)}}
+
+      {:error, :cancelled} ->
+        {:halt, :cancel}
+
+      {:error, reason} ->
+        {:halt, {:error, "elicitation failed: #{inspect(reason)}"}}
     end
   end
 
@@ -79,25 +83,26 @@ defmodule Yach.MCP.Elicitation do
   end
 
   defp ask(context, prompt, prop) do
-    with {:ok, wait} <- wait(context) do
-      case prop do
-        %{"type" => "boolean"} ->
-          Yach.UI.confirm(context, prompt, timeout: wait)
+    with {:ok, wait} <- wait(context), do: ask_prop(prop, context, prompt, wait)
+  end
 
-        %{"enum" => options} when is_list(options) ->
-          with {:ok, answer} <- Yach.UI.input(context, prompt, timeout: wait) do
-            if answer in options, do: {:ok, answer}, else: ask_again(context, prompt, options)
-          end
+  defp ask_prop(%{"type" => "boolean"}, context, prompt, wait),
+    do: Yach.UI.confirm(context, prompt, timeout: wait)
 
-        %{"type" => type} when type in ["integer", "number"] ->
-          with {:ok, answer} <- Yach.UI.input(context, prompt, timeout: wait),
-               do: {:ok, parse(type, answer)}
-
-        _string ->
-          with {:ok, answer} <- Yach.UI.input(context, prompt, timeout: wait),
-               do: {:ok, if(answer == "", do: nil, else: answer)}
-      end
+  defp ask_prop(%{"enum" => options}, context, prompt, wait) when is_list(options) do
+    with {:ok, answer} <- Yach.UI.input(context, prompt, timeout: wait) do
+      if answer in options, do: {:ok, answer}, else: ask_again(context, prompt, options)
     end
+  end
+
+  defp ask_prop(%{"type" => type}, context, prompt, wait) when type in ["integer", "number"] do
+    with {:ok, answer} <- Yach.UI.input(context, prompt, timeout: wait),
+         do: {:ok, parse(type, answer)}
+  end
+
+  defp ask_prop(_string, context, prompt, wait) do
+    with {:ok, answer} <- Yach.UI.input(context, prompt, timeout: wait),
+         do: {:ok, if(answer == "", do: nil, else: answer)}
   end
 
   defp ask_again(context, prompt, options) do

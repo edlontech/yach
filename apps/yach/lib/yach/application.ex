@@ -1,7 +1,7 @@
 defmodule Yach.Application do
   @moduledoc """
   Starts the persistent headless runtime after applying migrations and loading
-  API keys stored in the OS keychain (`Yach.Auth.ApiKey.load/0`).
+  API keys stored in the OS keychain (`ApiKey.load/0`).
 
   Before anything else it removes the variables exported by the `erl` launcher
   and the release script (`ROOTDIR`, `BINDIR`, `EMU`, `PROGNAME`, `RELEASE_*`)
@@ -12,6 +12,7 @@ defmodule Yach.Application do
   releases in the user's projects (and would expose `RELEASE_COOKIE`).
   """
   use Application
+  alias Yach.Auth.ApiKey
 
   @impl true
   def start(_type, _args) do
@@ -24,7 +25,7 @@ defmodule Yach.Application do
         Ecto.Migrator.run(repo, :up, all: true)
       end)
 
-    if Application.get_env(:yach, :load_api_keys, true), do: Yach.Auth.ApiKey.load()
+    if Application.get_env(:yach, :load_api_keys, true), do: ApiKey.load()
 
     Supervisor.start_link(
       [

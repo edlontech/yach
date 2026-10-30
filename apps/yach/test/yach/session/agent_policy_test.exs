@@ -4,6 +4,7 @@ defmodule Yach.Session.AgentPolicyTest do
   alias Yach.Session
   alias Yach.Sessions
   alias Yach.Store
+  alias Yach.Tool.Entry
 
   @moduletag :tmp_dir
 
@@ -160,7 +161,7 @@ defmodule Yach.Session.AgentPolicyTest do
   test "server globs keep the mcp proxy and gate its calls; agents stays visible without subagents",
        ctx do
     owner = self()
-    proxy = Yach.Tool.Entry.from_module(Yach.Tools.MCP)
+    proxy = Entry.from_module(Yach.Tools.MCP)
     agents = %{proxy | spec: %{proxy.spec | name: "agents"}}
 
     Mimic.stub(Yach.Plugins, :snapshot, fn cwd ->
@@ -374,15 +375,7 @@ defmodule Yach.Session.AgentPolicyTest do
       send(owner, {:tools, Enum.map(opts[:tools], & &1.name)})
       turn = Enum.count(messages, &(&1.role == :user))
 
-      calls =
-        if List.last(messages).role == :user,
-          do:
-            batches
-            |> Enum.at(turn - 1, [])
-            |> Enum.with_index(fn call, i ->
-              if call.id == "", do: %{call | id: "c#{turn}-#{i}"}, else: call
-            end),
-          else: []
+      calls = if List.last(messages).role == :user, do: batch_calls(batches, turn), else: []
 
       assistant = %Sycophant.Message{role: :assistant, content: "done", tool_calls: calls}
 
@@ -395,6 +388,15 @@ defmodule Yach.Session.AgentPolicyTest do
        }}
     end)
   end
+
+  defp batch_calls(batches, turn) do
+    batches
+    |> Enum.at(turn - 1, [])
+    |> Enum.with_index(fn call, i -> name_call(call, turn, i) end)
+  end
+
+  defp name_call(%{id: ""} = call, turn, i), do: %{call | id: "c#{turn}-#{i}"}
+  defp name_call(call, _turn, _i), do: call
 
   defp start_root(ctx, mode) do
     {:ok, id} = Sessions.start(model: "fake:m", cwd: ctx.cwd, mode: mode)

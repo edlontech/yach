@@ -4,6 +4,7 @@ defmodule Yach.Tools.MCPTest do
 
   @moduletag :tmp_dir
 
+  alias Yach.MCP.Catalog
   alias Yach.Tools.MCP
 
   setup %{tmp_dir: tmp} do
@@ -15,9 +16,9 @@ defmodule Yach.Tools.MCPTest do
       ~s|fake: [transport: {:stdio, command: "elixir", env: %{"X" => {:env, "YACH_MCP_NEVER_SET"}}}]|
     )
 
-    :ok = Yach.MCP.Catalog.reload(tmp)
+    :ok = Catalog.reload(tmp)
 
-    Yach.MCP.Catalog.put_catalog(
+    Catalog.put_catalog(
       "global",
       "fake",
       [

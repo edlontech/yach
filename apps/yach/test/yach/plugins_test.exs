@@ -4,11 +4,15 @@ defmodule Yach.PluginsTest do
 
   @moduletag :tmp_dir
 
+  alias Ecto.Adapters.SQL.Sandbox
   alias Yach.Error.Plugin.Unavailable
+  alias Yach.MCP.Catalog
   alias Yach.Plugin.Build
+  alias Yach.Plugin.Call
   alias Yach.Plugins
   alias Yach.ProjectTrust
   alias Yach.Store
+  alias Yach.Tool.Entry
 
   @dep_dir "/nonexistent/fixture"
 
@@ -18,7 +22,7 @@ defmodule Yach.PluginsTest do
     Plugins.subscribe(cwd)
 
     on_exit(fn ->
-      Ecto.Adapters.SQL.Sandbox.checkout(Yach.Repo)
+      Sandbox.checkout(Yach.Repo)
       Plugins.reload(cwd)
     end)
 
@@ -81,7 +85,7 @@ defmodule Yach.PluginsTest do
     assert %Yach.Tool.Entry{} =
              entry = Enum.find(snapshot.tools, &(&1.spec.name == "fixture_echo"))
 
-    assert Yach.Tool.Entry.call(entry, %{"text" => "x"}, %{}) == {:ok, "x"}
+    assert Entry.call(entry, %{"text" => "x"}, %{}) == {:ok, "x"}
     assert [{"yach_fixture", dir}] = Plugins.skill_dirs(ctx.cwd)
     assert dir == Path.join([Build.artifacts_dir(home()), "fixture", "resources/0"])
 
@@ -94,7 +98,7 @@ defmodule Yach.PluginsTest do
     halt!(node)
 
     assert {:error, %Yach.Error.Plugin.CallbackFailed{code: "noconnection"}} =
-             Yach.Plugin.Call.tool(
+             Call.tool(
                node,
                "tool:fixture_echo",
                "yach_fixture",
@@ -355,7 +359,7 @@ defmodule Yach.PluginsTest do
 
     test "snapshots and entries include the proxy and direct tools", ctx do
       :ok = Plugins.reload(ctx.cwd)
-      Yach.MCP.Catalog.put_catalog("global", "fake", [%{"name" => "echo"}], %{})
+      Catalog.put_catalog("global", "fake", [%{"name" => "echo"}], %{})
       :sys.get_state(Yach.MCP.Catalog)
 
       names = Enum.map(Plugins.entries(ctx.cwd).tools, & &1.spec.name)
@@ -364,7 +368,7 @@ defmodule Yach.PluginsTest do
 
     test "a plugin tool may not take the name of a direct MCP tool", ctx do
       :ok = Plugins.reload(ctx.cwd)
-      Yach.MCP.Catalog.put_catalog("global", "fake", [%{"name" => "echo"}], %{})
+      Catalog.put_catalog("global", "fake", [%{"name" => "echo"}], %{})
       :sys.get_state(Yach.MCP.Catalog)
 
       assert GenServer.call(Plugins, {:check_names, {ctx.scope, "other"}, {["fake__echo"], []}}) ==

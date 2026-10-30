@@ -18,6 +18,7 @@ defmodule YachTui.App do
   alias ExRatatui.Event
   alias Yach.Auth.ApiKey
   alias Yach.Auth.ChatGPT
+  alias Yach.MCP.Catalog
   alias Yach.Session
   alias Yach.Sessions
   alias YachTui.Alert
@@ -145,16 +146,16 @@ defmodule YachTui.App do
   defp execute({:open_picker, :skills}, model), do: Yach.Skills.catalog(model.cwd)
 
   defp execute({:open_picker, :mcp}, model),
-    do: Yach.MCP.Catalog.servers(Yach.Plugins.scope_keys(model.cwd))
+    do: Catalog.servers(Yach.Plugins.scope_keys(model.cwd))
 
   defp execute({:open_picker, {:mcp_tools, server}}, model),
-    do: Yach.MCP.Catalog.tools(Yach.Plugins.scope_keys(model.cwd), server)
+    do: Catalog.tools(Yach.Plugins.scope_keys(model.cwd), server)
 
   defp execute({:mcp_server, server, enabled?}, model),
-    do: Yach.MCP.Catalog.set_server_enabled(model.cwd, server, enabled?)
+    do: Catalog.set_server_enabled(model.cwd, server, enabled?)
 
   defp execute({:mcp_tool, server, tool, enabled?}, model),
-    do: Yach.MCP.Catalog.set_tool_enabled(model.cwd, server, tool, enabled?)
+    do: Catalog.set_tool_enabled(model.cwd, server, tool, enabled?)
 
   defp execute({:skill, name, enabled?}, _model), do: Yach.Skills.set_enabled(name, enabled?)
 

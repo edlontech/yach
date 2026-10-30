@@ -7,12 +7,14 @@ defmodule Yach.Tools.Codemode do
   filter large output before it reaches the context.
 
   The script runs with the deadline of the tool call, or as a background job
-  (`Yach.Session.Jobs.start_script/2`) with the job timeout. Dune checks the
+  (`Jobs.start_script/2`) with the job timeout. Dune checks the
   reduction limit in a busy loop for the whole evaluation, so a script
   blocked on a long nested call keeps one scheduler spinning; the tool is
   opt-in (`/codemode`) for that reason among others.
   """
   @behaviour Yach.Tool
+  alias Yach.Session.Jobs
+  alias Yach.Tool.Output
 
   @max_length 50_000
   @max_reductions 500_000_000
@@ -20,7 +22,7 @@ defmodule Yach.Tools.Codemode do
 
   @impl true
   def spec do
-    {max_lines, _bytes} = Yach.Tool.Output.limits()
+    {max_lines, _bytes} = Output.limits()
 
     %Sycophant.Tool{
       name: "codemode",
@@ -49,8 +51,8 @@ defmodule Yach.Tools.Codemode do
 
   @impl true
   def call(%{"code" => code, "background" => true}, context) when is_binary(code) do
-    {:ok, id} = Yach.Session.Jobs.start_script(context, code)
-    {:ok, %{summary: summary}} = Yach.Session.Jobs.output(context.session_id, id)
+    {:ok, id} = Jobs.start_script(context, code)
+    {:ok, %{summary: summary}} = Jobs.output(context.session_id, id)
 
     {:ok,
      "job #{id} started (codemode): #{summary}. Use the jobs tool to check it; you will be notified when it finishes."}
@@ -99,8 +101,8 @@ defmodule Yach.Tools.Codemode do
   end
 
   defp format(%Dune.Success{stdio: stdio, inspected: inspected}),
-    do: {:ok, Yach.Tool.Output.tail(stdio <> "=> " <> inspected)}
+    do: {:ok, Output.tail(stdio <> "=> " <> inspected)}
 
   defp format(%Dune.Failure{type: type, message: message, stdio: stdio}),
-    do: {:error, Yach.Tool.Output.tail(stdio <> "Script failed (#{type}): #{message}")}
+    do: {:error, Output.tail(stdio <> "Script failed (#{type}): #{message}")}
 end

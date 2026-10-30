@@ -6,6 +6,7 @@ defmodule Yach.Commands.MCPTest do
   @moduletag :tmp_dir
 
   alias Yach.Commands.MCP
+  alias Yach.MCP.Catalog
 
   defmodule StubServer do
     @moduledoc "Reports notify calls to the test."
@@ -55,10 +56,10 @@ defmodule Yach.Commands.MCPTest do
     context: context
   } do
     write_mcp_exs(home, fake(~s|, direct_tools: ["missing"]|))
-    :ok = Yach.MCP.Catalog.reload(context.cwd)
+    :ok = Catalog.reload(context.cwd)
 
     await(fn ->
-      match?([%{tool_count: 8, status: :stopped}], Yach.MCP.Catalog.servers(["global"]))
+      match?([%{tool_count: 8, status: :stopped}], Catalog.servers(["global"]))
     end)
 
     assert run("", context) ==
@@ -70,8 +71,8 @@ defmodule Yach.Commands.MCPTest do
     context: context
   } do
     write_mcp_exs(home, fake(", lifecycle: :keep_alive"))
-    :ok = Yach.MCP.Catalog.reload(context.cwd)
-    await(fn -> match?([%{status: :ready}], Yach.MCP.Catalog.servers(["global"])) end)
+    :ok = Catalog.reload(context.cwd)
+    await(fn -> match?([%{status: :ready}], Catalog.servers(["global"])) end)
     forward_telemetry([[:yach, :mcp, :server, :stop]])
 
     assert run("reconnect fake", context) == "reconnect fake: ok"

@@ -133,6 +133,16 @@ defmodule Yach.Session.AutoReviewTest do
     refute_received %Yach.Event{type: :ui_request}
   end
 
+  defp round_call(index, calls) do
+    if calls,
+      do: Enum.at(calls, index),
+      else: %Sycophant.ToolCall{
+        id: "c#{index}",
+        name: "bash",
+        arguments: %{"command" => to_string(index)}
+      }
+  end
+
   defp verdict(outcome),
     do: %{outcome: outcome, risk_level: "high", rationale: "review rationale"}
 
@@ -150,21 +160,7 @@ defmodule Yach.Session.AutoReviewTest do
         |> Enum.take_while(&(&1.role != :user))
         |> Enum.count(&(&1.role == :tool_result))
 
-      tool_calls =
-        if index < rounds do
-          [
-            if(calls,
-              do: Enum.at(calls, index),
-              else: %Sycophant.ToolCall{
-                id: "c#{index}",
-                name: "bash",
-                arguments: %{"command" => to_string(index)}
-              }
-            )
-          ]
-        else
-          []
-        end
+      tool_calls = if index < rounds, do: [round_call(index, calls)], else: []
 
       assistant = %Sycophant.Message{role: :assistant, content: "done", tool_calls: tool_calls}
 

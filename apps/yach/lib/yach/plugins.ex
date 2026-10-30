@@ -21,6 +21,7 @@ defmodule Yach.Plugins do
   """
   use GenServer
 
+  alias Yach.MCP.Catalog
   alias Yach.Plugin.Build
   alias Yach.Plugin.Config
   alias Yach.ProjectTrust
@@ -64,7 +65,7 @@ defmodule Yach.Plugins do
   @spec reload(Path.t()) :: :ok | {:error, term()}
   def reload(cwd) do
     result = reload_plugins(cwd)
-    Yach.MCP.Catalog.reload(cwd)
+    Catalog.reload(cwd)
     result
   end
 

@@ -1,6 +1,8 @@
 defmodule Yach.Permissions.Reviewer do
   @moduledoc "A bounded reviewer run with access only to the built-in read tool."
+  alias Yach.Auth.ChatGPT
   alias Yach.Permissions.Transcript
+  alias Yach.Tool.Entry
   @type verdict :: %{outcome: :allow | :deny, risk_level: String.t(), rationale: String.t()}
 
   @doc "Selects an override, the ChatGPT plan reviewer, or the session model."
@@ -11,7 +13,7 @@ defmodule Yach.Permissions.Reviewer do
         override
 
       _ ->
-        case Yach.Auth.ChatGPT.status() do
+        case ChatGPT.status() do
           {:signed_in, %{plan_usage?: true}} -> "chatgpt:codex-auto-review"
           _ -> session_model
         end
@@ -123,22 +125,7 @@ defmodule Yach.Permissions.Reviewer do
         {:error, :too_many_rounds}
 
       {:ok, %{tool_calls: [_ | _] = calls} = message} ->
-        results =
-          Enum.map(calls, fn call ->
-            result =
-              if call.name == "read",
-                do: Yach.Tool.Entry.call(read, call.arguments, context),
-                else: {:error, "only read is available"}
-
-            text =
-              case result do
-                {:ok, text} -> text
-                {:error, reason} when is_binary(reason) -> reason
-                {:error, reason} -> inspect(reason)
-              end
-
-            Sycophant.Message.tool_result(call, text)
-          end)
+        results = Enum.map(calls, &call_result(&1, read, context))
 
         loop(model, system, messages ++ [message | results], read, context, round + 1)
 
@@ -149,4 +136,17 @@ defmodule Yach.Permissions.Reviewer do
         {:error, error}
     end
   end
+
+  defp call_result(call, read, context) do
+    result =
+      if call.name == "read",
+        do: Entry.call(read, call.arguments, context),
+        else: {:error, "only read is available"}
+
+    Sycophant.Message.tool_result(call, result_text(result))
+  end
+
+  defp result_text({:ok, text}), do: text
+  defp result_text({:error, reason}) when is_binary(reason), do: reason
+  defp result_text({:error, reason}), do: inspect(reason)
 end

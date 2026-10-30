@@ -116,31 +116,37 @@ defmodule Yach.Tools.AskUserQuestion do
   end
 
   defp validate_options(options) do
+    case first_invalid_option(options) do
+      nil -> duplicate_labels?(options)
+      error -> error
+    end
+  end
+
+  defp first_invalid_option(options) do
     options
     |> Enum.with_index(1)
-    |> Enum.find_value(fn {option, index} ->
-      option = if is_map(option), do: option, else: %{}
-      label = option["label"]
+    |> Enum.find_value(fn {option, index} -> invalid_option(option, index) end)
+  end
 
-      cond do
-        not (is_binary(label) and label != "" and String.length(label) <= 60) ->
-          {:error, "option #{index}: label must be a string of 1 to 60 characters"}
+  defp invalid_option(option, index) do
+    option = if is_map(option), do: option, else: %{}
+    label = option["label"]
 
-        not is_binary(option["description"]) ->
-          {:error, "option #{index}: description must be a string"}
+    cond do
+      not (is_binary(label) and label != "" and String.length(label) <= 60) ->
+        {:error, "option #{index}: label must be a string of 1 to 60 characters"}
 
-        true ->
-          nil
-      end
-    end)
-    |> case do
-      nil ->
-        labels = Enum.map(options, & &1["label"])
-        if labels == Enum.uniq(labels), do: :ok, else: {:error, "duplicate option labels"}
+      not is_binary(option["description"]) ->
+        {:error, "option #{index}: description must be a string"}
 
-      error ->
-        error
+      true ->
+        nil
     end
+  end
+
+  defp duplicate_labels?(options) do
+    labels = Enum.map(options, & &1["label"])
+    if labels == Enum.uniq(labels), do: :ok, else: {:error, "duplicate option labels"}
   end
 
   defp ask_all(questions, context) do

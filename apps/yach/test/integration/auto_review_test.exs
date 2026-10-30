@@ -1,8 +1,9 @@
 defmodule Yach.Integration.AutoReviewTest do
   use ExUnit.Case, async: false
+  alias Yach.Auth.ChatGPT
   alias Yach.Permissions.Reviewer
   @moduletag :integration
-  unless match?({:signed_in, %{plan_usage?: true}}, Yach.Auth.ChatGPT.status()) do
+  unless match?({:signed_in, %{plan_usage?: true}}, ChatGPT.status()) do
     @moduletag skip: "requires a signed-in ChatGPT plan"
   end
 

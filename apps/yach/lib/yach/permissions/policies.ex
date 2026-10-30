@@ -117,15 +117,7 @@ defmodule Yach.Permissions.Policies do
             {result, cache}
 
           _ ->
-            result = with {:ok, text} <- File.read(path), do: compile(text, schema)
-
-            result =
-              case result do
-                {:ok, set} -> {:ok, set}
-                {:error, [first | _]} -> {:error, first}
-                {:error, reason} -> {:error, inspect(reason)}
-              end
-
+            result = compile_file(path, schema)
             {result, Map.put(cache, path, %{stamp: stamp, result: result})}
         end
 
@@ -136,6 +128,20 @@ defmodule Yach.Permissions.Policies do
         {{:error, inspect(reason)}, Map.delete(cache, path)}
     end
   end
+
+  defp compile_file(path, schema) do
+    path
+    |> File.read()
+    |> case do
+      {:ok, text} -> compile(text, schema)
+      error -> error
+    end
+    |> normalize_compile()
+  end
+
+  defp normalize_compile({:ok, set}), do: {:ok, set}
+  defp normalize_compile({:error, [first | _]}), do: {:error, first}
+  defp normalize_compile({:error, reason}), do: {:error, inspect(reason)}
 
   defp compile(text, schema) do
     with {:ok, set} <- PolicySet.compile(text),

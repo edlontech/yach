@@ -3,6 +3,8 @@ defmodule Yach.Session.Server do
   use GenStateMachine, callback_mode: [:state_functions, :state_enter]
 
   alias Yach.Event
+  alias Yach.MCP.Proxy
+  alias Yach.Permissions.Mode
   alias Yach.Plugin.Payload
   alias Yach.Session.Compaction
   alias Yach.Session.History
@@ -10,9 +12,15 @@ defmodule Yach.Session.Server do
   alias Yach.Session.Registry
   alias Yach.Store
   alias Yach.Todo
+  alias Yach.Tool.Output
+  alias Yach.Tools.Jobs
 
   defmodule Data do
     @moduledoc false
+    # The GenStateMachine state of one session lives in a single flat struct on
+    # purpose: every handler matches it directly, so grouping the fields would
+    # add indirection without removing any state.
+    # credo:disable-for-next-line Credo.Check.Warning.StructFieldAmount
     defstruct [
       :session,
       :history,
@@ -1194,7 +1202,7 @@ defmodule Yach.Session.Server do
              Enum.map(specs, & &1.name),
              agents_prompt(session)
            ),
-         payload = Yach.Plugin.Payload.model_payload(system_prompt, rows, model, specs),
+         payload = Payload.model_payload(system_prompt, rows, model, specs),
          {:ok, %{system_prompt: prompt, context: blocks}} <-
            Yach.Hooks.before_model(snapshot, payload, context) do
       history = Enum.map(rows, & &1.message) ++ Keyword.get(opts, :extra, [])
@@ -1285,7 +1293,7 @@ defmodule Yach.Session.Server do
   end
 
   defp mode(session) do
-    case Yach.Permissions.Mode.parse(session.permission_mode) do
+    case Mode.parse(session.permission_mode) do
       {:ok, mode} -> mode
       :error -> :ask
     end
@@ -1406,7 +1414,7 @@ defmodule Yach.Session.Server do
   end
 
   defp execute_tool(call, context, snapshot, session) do
-    with {:ok, call, entry} <- Yach.MCP.Proxy.resolve(call, snapshot),
+    with {:ok, call, entry} <- Proxy.resolve(call, snapshot),
          :ok <- check_allowed(session, call.name),
          {:ok, arguments, hook_id} <- Yach.Hooks.before_tool(snapshot, entry, call, context) do
       GenServer.cast(context.server, {:prepared, call.id, call.name, arguments})
@@ -1899,11 +1907,11 @@ defmodule Yach.Session.Server do
   end
 
   defp job_notice(job, nested_calls) do
-    status = Yach.Tools.Jobs.status_text(job.status)
+    status = Jobs.status_text(job.status)
     truncated = if job.truncated?, do: "[output truncated]\n", else: ""
 
     text =
-      "[job #{job.id} finished: #{status}]\n" <> truncated <> Yach.Tool.Output.tail(job.output)
+      "[job #{job.id} finished: #{status}]\n" <> truncated <> Output.tail(job.output)
 
     meta = %{"id" => job.id, "kind" => Atom.to_string(job.kind), "status" => status}
     %{Sycophant.Message.user(text) | metadata: put_nested_calls(%{"job" => meta}, nested_calls)}

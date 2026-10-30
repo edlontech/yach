@@ -11,6 +11,7 @@ defmodule Yach.MCP.Proxy do
 
   alias Yach.Error.Tool.Failed
   alias Yach.Error.Tool.UnknownTool
+  alias Yach.MCP.Catalog
 
   @type call :: %{id: String.t(), name: String.t(), arguments: map()}
 
@@ -19,7 +20,7 @@ defmodule Yach.MCP.Proxy do
   def resolve(%{name: "mcp", arguments: %{"call" => name} = arguments} = call, snapshot) do
     case Map.get(arguments, "args") || %{} do
       args when is_map(args) and is_binary(name) ->
-        case Yach.MCP.Catalog.entry(snapshot.scope_keys, name) do
+        case Catalog.entry(snapshot.scope_keys, name) do
           {:ok, entry} -> {:ok, %{call | name: name, arguments: args}, entry}
           :error -> {:error, %UnknownTool{name: name}}
         end

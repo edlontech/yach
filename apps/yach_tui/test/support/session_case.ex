@@ -2,6 +2,8 @@ defmodule YachTui.SessionCase do
   @moduledoc "Runs a real session against the SQL sandbox with a Mimic-scripted provider."
   use ExUnit.CaseTemplate
 
+  alias Ecto.Adapters.SQL.Sandbox
+
   using do
     quote do
       import YachTui.SessionCase
@@ -9,8 +11,8 @@ defmodule YachTui.SessionCase do
   end
 
   setup do
-    :ok = Ecto.Adapters.SQL.Sandbox.checkout(Yach.Repo)
-    Ecto.Adapters.SQL.Sandbox.mode(Yach.Repo, {:shared, self()})
+    :ok = Sandbox.checkout(Yach.Repo)
+    Sandbox.mode(Yach.Repo, {:shared, self()})
     Mimic.set_mimic_global()
     Mimic.stub(YachTui.Alert, :send, fn _title, _body -> :ok end)
     :ok
