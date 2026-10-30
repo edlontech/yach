@@ -87,5 +87,6 @@ defmodule Yach.MCP.OAuthE2ETest do
 
     OAuthMCP.fail_next_calls(2)
     assert {:error, %Failed{reason: "sign-in required, run /mcp login remote"}} = echo()
+    flush_catalog()
   end
 end

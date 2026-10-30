@@ -10,7 +10,8 @@ defmodule Yach.UISelectTest do
   test "bad options, multi and timeout are refused before any call" do
     ctx = %{server: self()}
 
-    assert_raise ArgumentError, fn -> Yach.UI.select(ctx, "Pick?", [], []) end
+    # An empty list is outside what select/4 accepts, so ask at runtime only.
+    assert_raise ArgumentError, fn -> apply(Yach.UI, :select, [ctx, "Pick?", [], []]) end
     assert_raise ArgumentError, fn -> Yach.UI.select(ctx, "Pick?", [%{description: "x"}], []) end
     assert_raise ArgumentError, fn -> Yach.UI.select(ctx, "Pick?", @options, multi: "yes") end
     assert_raise ArgumentError, fn -> Yach.UI.select(ctx, "Pick?", @options, timeout: -1) end

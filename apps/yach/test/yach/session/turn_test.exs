@@ -473,6 +473,7 @@ defmodule Yach.Session.TurnTest do
 
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
     assert_receive {:telemetry, [:yach, :tool_call, :exception], %{session_id: ^id}, _}, 1_000
+    drain(id)
   end
 
   def telemetry_event(event, measurement, metadata, owner) do
@@ -489,6 +490,10 @@ defmodule Yach.Session.TurnTest do
         forward_events(owner)
     end
   end
+
+  # A crashed task is reported by :proc_lib while it exits, after the server saw
+  # its result. Waiting for the mailbox keeps that report inside the test.
+  defp drain(id), do: :sys.get_state(Yach.Session.Registry.whereis({:server, id}))
 
   defp await_restart(id, old, tries \\ 20)
   defp await_restart(_id, _old, 0), do: flunk("session server did not restart")

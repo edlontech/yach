@@ -88,6 +88,12 @@ defmodule Yach.MCPCase do
   @doc "A scope key no other test uses, so owner names never collide."
   def unique_scope_key, do: "test:#{System.unique_integer([:positive])}"
 
+  @doc """
+  Blocks until the catalog has handled the casts already in its mailbox, so its
+  writes finish while the test still owns the sandbox connection.
+  """
+  def flush_catalog, do: :sys.get_state(Yach.MCP.Catalog)
+
   @doc "Starts an owner under `Yach.MCP.ServerSupervisor`, stopped when the test exits."
   def start_owner!(declaration, scope_key \\ unique_scope_key()) do
     {:ok, pid} =

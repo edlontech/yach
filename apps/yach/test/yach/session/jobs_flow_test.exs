@@ -197,6 +197,7 @@ defmodule Yach.Session.JobsFlowTest do
     assert_receive %Yach.Event{type: :compaction_finished, data: %{outcome: :ok}}
     assert_receive {:request, last, _messages}
     assert %{role: :user, content: "[job j1 finished: exit 0]\nx" <> _} = last
+    assert_receive %Yach.Event{type: :turn_finished}, 2_000
   end
 
   @tag :tmp_dir

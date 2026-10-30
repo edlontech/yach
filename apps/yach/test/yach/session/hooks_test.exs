@@ -85,6 +85,8 @@ defmodule Yach.Session.HooksTest do
                Enum.find_value(events, &(&1.type == :tool_call_prepared && &1.data))
 
       assert %{result: {:ok, "hi"}} = List.last(events).data
+      assert_receive %Yach.Event{type: :turn_finished}, 1_000
+      Yach.MCPCase.flush_catalog()
     end
 
     @tag :tmp_dir

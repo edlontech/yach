@@ -59,6 +59,8 @@ defmodule Yach.Session.PluginSessionTest do
                      data: %{source: "yach_fixture", key: "fixture", lines: nil}
                    },
                    2_000
+
+    :ok = Sessions.stop(id)
   end
 
   test "restarting a plugin clears its widget", %{cwd: cwd} do

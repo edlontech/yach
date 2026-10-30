@@ -61,5 +61,7 @@ defmodule Yach.MCPTest do
   test "a server that dies mid-call fails the call and the next one starts fresh" do
     assert {:error, %Failed{name: "fake__crash"}} = call("crash", %{})
     assert call("echo", %{"text" => "again"}) == {:ok, "again"}
+
+    flush_catalog()
   end
 end

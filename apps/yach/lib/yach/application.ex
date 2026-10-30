@@ -20,10 +20,7 @@ defmodule Yach.Application do
     config = Application.fetch_env!(:yach, Yach.Repo)
     File.mkdir_p!(Path.dirname(Keyword.fetch!(config, :database)))
 
-    {:ok, _, _} =
-      Ecto.Migrator.with_repo(Yach.Repo, fn repo ->
-        Ecto.Migrator.run(repo, :up, all: true)
-      end)
+    migrate!()
 
     if Application.get_env(:yach, :load_api_keys, true), do: ApiKey.load()
 
@@ -49,6 +46,19 @@ defmodule Yach.Application do
       strategy: :one_for_one,
       name: Yach.Supervisor
     )
+  end
+
+  # Migrations run on a single, non-sandboxed connection. SQLite takes the file
+  # lock on the first write, so a pool of two connections booting against a
+  # brand new database races itself and logs "database is locked".
+  defp migrate! do
+    {:ok, _pid} = Yach.Repo.start_link(pool: DBConnection.ConnectionPool, pool_size: 1)
+
+    try do
+      Ecto.Migrator.run(Yach.Repo, :up, all: true)
+    after
+      Yach.Repo.stop()
+    end
   end
 
   defp drop_launcher_env do

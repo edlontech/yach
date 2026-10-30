@@ -41,6 +41,8 @@ defmodule Yach.Session.BudgetTest do
     :ok = Session.prompt(child.id, "again")
     assert_step(1, "step 1 of 5", nil)
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :budget_exhausted}}, 2_000
+
+    settle_session(child.id)
   end
 
   test "fails tool calls returned on the final step", ctx do
@@ -63,6 +65,7 @@ defmodule Yach.Session.BudgetTest do
     refute_received {:bash, "echo 2"}
     refute_received {:request, _, _}
     assert %{role: :tool_result} = List.last(Session.history(child.id)).message
+    settle_session(child.id)
   end
 
   test "budget_warning moves the wrap-up line", ctx do
@@ -75,6 +78,7 @@ defmodule Yach.Session.BudgetTest do
     assert_step(3, "step 3 of 4, #{@wrap_up}", nil)
     assert_step(4, "final step 4 of 4, tools disabled: report now", :none)
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :budget_exhausted}}, 2_000
+    settle_session(child.id)
   end
 
   test "an overflow retry on the final step never counts past the budget", ctx do
@@ -107,6 +111,7 @@ defmodule Yach.Session.BudgetTest do
     assert_step(1, "final step 1 of 1, tools disabled: report now", :none)
     assert_step(2, "final step 1 of 1, tools disabled: report now", :none)
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 2_000
+    settle_session(child.id)
   end
 
   test "agents without max_turns and roots send no budget line", ctx do
@@ -127,6 +132,7 @@ defmodule Yach.Session.BudgetTest do
     assert_receive {:request, messages, opts}, 2_000
     refute Keyword.has_key?(opts, :tool_choice)
     assert List.last(messages).content == "hi"
+    assert_receive %Yach.Event{type: :turn_finished}, 2_000
   end
 
   defp assert_step(n, line, tool_choice) do

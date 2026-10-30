@@ -103,6 +103,7 @@ defmodule Yach.Session.AgentSessionTest do
     assert :ok = Session.prompt(id, "hi")
     assert_receive {:system, system}
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}
+    settle_session(id)
     system
   end
 

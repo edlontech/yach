@@ -58,9 +58,11 @@ defmodule Yach.Session.ModeTest do
 
     {:ok, id} = Sessions.start(model: "fake:m", mode: :auto)
     on_exit(fn -> Sessions.stop(id) end)
+    :ok = Session.subscribe(id)
     :ok = Session.prompt(id, "read x")
     assert_receive {:tool_context, %{mode: :auto, model: "fake:m", turn_id: turn_id}}, 1_000
     assert is_binary(turn_id)
+    assert_receive %Yach.Event{type: :turn_finished}, 1_000
   end
 
   test "mode persists, broadcasts, cycles by command and rejects invalid updates" do

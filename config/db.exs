@@ -7,6 +7,7 @@ config :yach,
 config :yach, Yach.Repo,
   pool_size: 1,
   busy_timeout: 5_000,
+  journal_mode: :wal,
   database: Path.expand("~/.yach/yach.db")
 
 if config_env() == :test do

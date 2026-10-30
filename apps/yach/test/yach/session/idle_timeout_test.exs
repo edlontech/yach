@@ -244,6 +244,7 @@ defmodule Yach.Session.IdleTimeoutTest do
     assert_receive %Yach.Event{type: :turn_started, session_id: ^engineer}
     assert_receive %Yach.Event{type: :turn_finished, session_id: ^engineer}
     assert running?(engineer)
+    settle_session(engineer)
   end
 
   test "survives a member dying during the expiry check", %{cwd: cwd} do

@@ -148,6 +148,7 @@ defmodule Yach.Session.TeamFlowTest do
 
     assert_receive {:request, %{content: "[engineer-1 finished: done]\n" <> text}, _}
     assert text == "the task text"
+    assert_receive %Yach.Event{type: :turn_finished, session_id: ^root}, 2_000
   end
 
   test "a failed task without a final message reports an explicit text", %{tmp_dir: cwd} do
@@ -169,6 +170,7 @@ defmodule Yach.Session.TeamFlowTest do
 
     assert_receive {:request, %{role: :user, content: content}, _messages}
     assert content == "[engineer-1 finished: failed]\n(no final message; turn ended: error)"
+    assert_receive %Yach.Event{type: :turn_finished, session_id: ^root}, 2_000
   end
 
   test "truncates a long result in the notice", %{tmp_dir: cwd} do
@@ -184,6 +186,7 @@ defmodule Yach.Session.TeamFlowTest do
     assert text =~ "[output truncated: showing last 2000 of 2100 lines]"
     refute text =~ "line 100\n"
     assert String.ends_with?(text, "line 2100\n")
+    assert_receive %Yach.Event{type: :turn_finished, session_id: ^root}, 2_000
   end
 
   test "holds an agent result during compaction", %{tmp_dir: cwd} do
@@ -240,6 +243,7 @@ defmodule Yach.Session.TeamFlowTest do
 
     assert_receive %Yach.Event{type: :compaction_finished, data: %{outcome: :ok}}
     assert_receive {:request, %{content: "[engineer-1 finished: done]\nworked"}, _}
+    assert_receive %Yach.Event{type: :turn_finished, session_id: ^root}, 2_000
   end
 
   defp wait_until(check, tries \\ 150) do
