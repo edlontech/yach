@@ -171,7 +171,8 @@ defmodule Yach.Sessions do
       "allowed_subagents" => agent.allowed_subagents,
       "budget_warning" => agent.budget_warning,
       "idle_timeout" => agent.idle_timeout,
-      "isolation" => Atom.to_string(agent.isolation)
+      "isolation" => Atom.to_string(agent.isolation),
+      "color" => agent.color
     }
   end
 

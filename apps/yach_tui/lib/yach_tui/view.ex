@@ -218,15 +218,27 @@ defmodule YachTui.View do
 
   defp widget_rows(model, area) do
     lines =
-      for {{source, key}, lines} <- Model.widgets(model),
-          line <- lines,
-          do: widget_line(source, key, line)
+      for {source, key, line} <- Model.widget_lines(model), do: widget_line(source, key, line)
 
     [{%Paragraph{text: lines, block: %Block{padding: {0, 0, 0, 1}}}, area}]
   end
 
   defp widget_line("core", "todo", text), do: TodoView.line(text)
+
+  defp widget_line("core", "agents", %{handle: handle, color: color, text: text}),
+    do: Line.new([Span.new(" #{handle} ", style: chip(color)), Span.new(" " <> text)])
+
   defp widget_line(_source, _key, text), do: Line.new([Span.new(text)])
+
+  # The agent's `#rrggbb` color as the name's background, with black or white
+  # text, whichever reads better on it.
+  defp chip(nil), do: %Style{modifiers: [:bold]}
+
+  defp chip("#" <> hex) do
+    {:ok, <<r, g, b>>} = Base.decode16(hex, case: :mixed)
+    fg = if r * 299 + g * 587 + b * 114 > 128_000, do: :black, else: :white
+    %Style{fg: fg, bg: {:rgb, r, g, b}, modifiers: [:bold]}
+  end
 
   defp question_rows(%Model{dialogs: [%{kind: :select} = request | _]}, area) do
     case Question.widget(request, area.width, area.height) do

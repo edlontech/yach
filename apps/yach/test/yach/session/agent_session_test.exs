@@ -130,7 +130,8 @@ defmodule Yach.Session.AgentSessionTest do
              "allowed_subagents" => ["scout"],
              "budget_warning" => 0.5,
              "idle_timeout" => 60_000,
-             "isolation" => "none"
+             "isolation" => "none",
+             "color" => nil
            }
 
     assert Session.history(child.id) == []

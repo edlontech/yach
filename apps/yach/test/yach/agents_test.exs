@@ -58,7 +58,7 @@ defmodule Yach.AgentsTest do
     write_agent(cwd, ".yach/agents", "configured", """
     description: Useful agent
     display_name: Researcher
-    color: cyan
+    color: "#00AFaf"
     model: anthropic:claude
     effort: high
     mode: auto
@@ -75,7 +75,7 @@ defmodule Yach.AgentsTest do
              Agents.fetch(cwd, "configured", home: home, trusted?: true, plugin_dirs: [])
 
     assert agent.display_name == "Researcher"
-    assert agent.color == :cyan
+    assert agent.color == "#00AFaf"
     assert agent.model == "anthropic:claude"
     assert agent.effort == :high
     assert agent.mode == :auto
@@ -108,6 +108,8 @@ defmodule Yach.AgentsTest do
       {"mode", "unsafe"},
       {"effort", "huge"},
       {"color", "rainbow"},
+      {"color", "cyan"},
+      {"color", "'#fff'"},
       {"name", "' '"},
       {"description", "''"},
       {"model", "missing-provider"},

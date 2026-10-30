@@ -30,7 +30,7 @@ defmodule Yach.Agent do
           scope: scope(),
           plugin: String.t() | nil,
           display_name: String.t() | nil,
-          color: atom() | nil,
+          color: String.t() | nil,
           model: String.t() | nil,
           effort: Yach.Session.reasoning_effort() | nil,
           mode: :ask | :auto | :yolo | nil,

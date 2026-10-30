@@ -140,13 +140,16 @@ defmodule Yach.Agents do
     end
   end
 
-  defp parse_field(field, value) when field in [:effort, :mode, :isolation, :color] do
+  defp parse_field(:color, value) when is_binary(value) do
+    if Regex.match?(~r/\A#[0-9a-fA-F]{6}\z/, value), do: {:ok, value}, else: :error
+  end
+
+  defp parse_field(field, value) when field in [:effort, :mode, :isolation] do
     choices =
       case field do
         :effort -> Yach.Session.reasoning_efforts()
         :mode -> [:ask, :auto, :yolo]
         :isolation -> [:none, :workspace]
-        :color -> Yach.UI.colors()
       end
 
     case Enum.find(choices, &(Atom.to_string(&1) == value)) do

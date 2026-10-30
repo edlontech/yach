@@ -229,14 +229,39 @@ defmodule Yach.TeamSlotsTest do
 
     wait_until(fn ->
       Session.widgets(root)[{"core", "agents"}] ==
-        ["scout-1 idle $0.0100", "scout-2 idle $0.0100"]
+        [
+          %{handle: "scout-1", color: nil, text: "idle $0.0100"},
+          %{handle: "scout-2", color: nil, text: "idle $0.0100"}
+        ]
     end)
 
     assert :ok = Team.stop(root, "scout-1")
-    wait_until(fn -> Session.widgets(root)[{"core", "agents"}] == ["scout-2 idle $0.0100"] end)
+
+    wait_until(fn ->
+      Session.widgets(root)[{"core", "agents"}] ==
+        [%{handle: "scout-2", color: nil, text: "idle $0.0100"}]
+    end)
+
     assert :ok = Team.stop(root, "scout-2")
     assert_receive %Event{type: :ui_widget, data: %{source: "core", key: "agents", lines: nil}}
     refute Map.has_key?(Session.widgets(root), {"core", "agents"})
+  end
+
+  test "the agents widget carries the agent's color across a team restart", %{tmp_dir: cwd} do
+    write_agent(cwd, "painter", "color: \"#ff8800\"\n")
+    root = start_root(cwd)
+    assert {:ok, "painter-1"} = Team.spawn(root, "painter", "work")
+    settle(root)
+
+    line = %{handle: "painter-1", color: "#ff8800", text: "idle $0.0100"}
+    wait_until(fn -> Session.widgets(root)[{"core", "agents"}] == [line] end)
+
+    team = Registry.whereis({:team, root})
+    Process.exit(team, :kill)
+    wait_until(fn -> Registry.whereis({:team, root}) not in [nil, team] end)
+
+    restored = :sys.get_state(Registry.whereis({:team, root}))
+    assert restored.members[child_id(root, "painter-1")].color == "#ff8800"
   end
 
   test "labels an agent with an open dialog as asking", %{tmp_dir: cwd} do

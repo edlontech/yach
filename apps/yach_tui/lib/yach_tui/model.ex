@@ -85,6 +85,9 @@ defmodule YachTui.Model do
   @select_keys @request_keys ++ [:options, :multi]
 
   @type focus :: :input | :transcript | :queue | :picker | :usage_view
+  @typedoc "A plain widget line, or a core `agents` line with its `#rrggbb` color."
+  @type widget_line ::
+          String.t() | %{handle: String.t(), color: String.t() | nil, text: String.t()}
   @type effect ::
           :attach
           | {:prompt, String.t()}
@@ -173,7 +176,7 @@ defmodule YachTui.Model do
           notice: String.t() | nil,
           client_id: String.t() | nil,
           dialogs: [request()],
-          widgets: %{{String.t(), String.t()} => [String.t()]},
+          widgets: %{{String.t(), String.t()} => [widget_line()]},
           segments: %{{String.t(), String.t()} => map()},
           commands: [Completion.item()],
           completion: Completion.t() | nil,
@@ -1072,7 +1075,7 @@ defmodule YachTui.Model do
   def rows(model) do
     input = min(ExRatatui.textarea_line_count(model.textarea) + 2, 8)
     queue = min(length(model.queue), 3)
-    widgets = widget_rows(length(widget_lines(model)))
+    widgets = widget_rows(model)
     budget = max(model.height - 1 - input - queue - widgets - 5, 3)
 
     %{queue: queue, widgets: widgets, input: input, questions: question_rows(model, budget)}
@@ -1085,17 +1088,36 @@ defmodule YachTui.Model do
 
   defp question_rows(_model, _budget), do: 0
 
-  # Up to 5 widget lines plus a blank row separating them from the input.
-  defp widget_rows(0), do: 0
-  defp widget_rows(lines), do: min(lines, 5) + 1
+  # Up to 5 widget lines, the agents padding, and a blank row separating them
+  # from the input.
+  defp widget_rows(model) do
+    case widget_lines(model) do
+      [] ->
+        0
+
+      lines ->
+        padding = if Map.has_key?(model.widgets, {"core", "agents"}), do: 2, else: 0
+        min(length(lines), 5 + padding) + 1
+    end
+  end
 
   @doc "The widgets as `{source, key}` to lines pairs, ordered by source then key."
-  @spec widgets(t()) :: [{{String.t(), String.t()}, [String.t()]}]
+  @spec widgets(t()) :: [{{String.t(), String.t()}, [widget_line()]}]
   def widgets(model), do: Enum.sort_by(model.widgets, &elem(&1, 0))
 
-  @doc "Every widget line, ordered by source then key."
-  @spec widget_lines(t()) :: [String.t()]
-  def widget_lines(model), do: model |> widgets() |> Enum.flat_map(&elem(&1, 1))
+  @doc """
+  Every widget line as `{source, key, line}`, ordered by source then key. The
+  core `agents` widget gets a blank line above and below.
+  """
+  @spec widget_lines(t()) :: [{String.t(), String.t(), widget_line()}]
+  def widget_lines(model) do
+    for {{source, key}, lines} <- widgets(model),
+        line <- pad(source, key, lines),
+        do: {source, key, line}
+  end
+
+  defp pad("core", "agents", lines), do: ["" | lines] ++ [""]
+  defp pad(_source, _key, lines), do: lines
 
   defp sync(m) do
     rows = rows(m)

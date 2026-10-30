@@ -51,8 +51,9 @@ defmodule Yach.Team.Server do
   turn's `:turn_finished`.
 
   The root's server gets the `agents` widget as `{:team, :widget, lines}`,
-  one `<handle> <status> $<cost>` line per live member, or nil when none is
-  left. Usage is kept in memory: seeded from `Yach.Usage.totals/1` when a
+  one `%{handle, color, text}` line per live member, where `color` is the
+  agent's `#rrggbb` color or nil and `text` is `<status> $<cost>`, or nil
+  when none is left. Usage is kept in memory: seeded from `Yach.Usage.totals/1` when a
   member is tracked, then summed from its assistant `:message` events, so
   the team reads no usage rows on events. Statuses include the `:waiting_slot` and `:asking` labels, the latter
   from `:ui_request` events naming the member, so the team also follows the
@@ -147,6 +148,7 @@ defmodule Yach.Team.Server do
       session_id: row.id,
       handle: row.handle,
       agent: row.agent,
+      color: row.agent_config["color"],
       parent_id: row.parent_session_id,
       depth: depth,
       sup_ref: ref,
@@ -605,7 +607,11 @@ defmodule Yach.Team.Server do
 
   defp widget_lines(state, members) do
     for m <- members,
-        do: "#{m.handle} #{label(state, m)} #{money(state.usage[m.session_id].cost)}"
+        do: %{
+          handle: m.handle,
+          color: m.color,
+          text: "#{label(state, m)} #{money(state.usage[m.session_id].cost)}"
+        }
   end
 
   defp money(nil), do: "$-"
@@ -620,6 +626,7 @@ defmodule Yach.Team.Server do
       id: child_id,
       handle: params.handle,
       agent: params.agent.name,
+      agent_config: %{"color" => params.agent.color},
       parent_session_id: params.parent.id
     }
 

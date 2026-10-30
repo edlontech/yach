@@ -2,6 +2,7 @@ defmodule YachTui.ViewTest do
   use ExUnit.Case, async: true
 
   alias ExRatatui.Frame
+  alias ExRatatui.Widgets.Paragraph
   alias Sycophant.Message
   alias YachTui.Model
   alias YachTui.View
@@ -207,6 +208,32 @@ defmodule YachTui.ViewTest do
     task = Enum.find_index(rows, &(&1 =~ "write tests"))
     assert String.trim(Enum.at(rows, task + 1)) == ""
     assert Enum.at(rows, task + 2) =~ "\u250C"
+  end
+
+  test "pads the agents widget and paints each name in its agent's color", %{m: m} do
+    lines = [
+      %{handle: "scout-1", color: "#ff8800", text: "idle $0.0100"},
+      %{handle: "scout-2", color: nil, text: "generating $-"}
+    ]
+
+    m = %{m | widgets: %{{"core", "agents"} => lines}}
+    widgets = View.render(m, %Frame{width: 100, height: 30})
+
+    {%Paragraph{text: text}, rect} =
+      Enum.find(widgets, &match?({%Paragraph{block: %{padding: {0, 0, 0, 1}}}, _}, &1))
+
+    assert rect.height == 5
+    assert [blank, painted, plain, blank] = text
+    assert blank.spans |> Enum.map(& &1.content) |> Enum.join() == ""
+    assert [%{content: " scout-1 ", style: chip}, %{content: " idle $0.0100"}] = painted.spans
+    assert chip.bg == {:rgb, 255, 136, 0}
+    assert chip.fg == :black
+    assert [%{content: " scout-2 ", style: %{bg: nil}} | _] = plain.spans
+
+    rows = m |> draw() |> String.split("\n")
+    row = Enum.find_index(rows, &(&1 =~ "scout-1"))
+    assert String.trim(Enum.at(rows, row - 1)) == ""
+    assert String.trim(Enum.at(rows, row + 2)) == ""
   end
 
   defp draw(m, width \\ 100, height \\ 30) do

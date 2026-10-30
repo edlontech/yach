@@ -79,7 +79,7 @@ and invalid field.
 name: researcher
 description: Investigates code and reports findings
 display_name: Researcher
-color: cyan
+color: "#00afaf"
 model: anthropic:claude
 effort: high
 mode: ask
@@ -98,7 +98,8 @@ system prompt. Other fields are optional and unknown keys are ignored. `tools`
 (default `["*"]`) and `allowed_subagents` (default `[]`) accept YAML string lists
 or comma-separated strings; entries are trimmed. `model` uses `provider:id`;
 `effort` uses `none`, `minimal`, `low`, `medium`, `high` or `xhigh`; `mode` uses
-`ask`, `auto` or `yolo`. `color` is a color from `Yach.UI.colors/0`.
+`ask`, `auto` or `yolo`. `color` is a quoted `"#rrggbb"` hex color (unquoted, YAML reads `#` as a comment),
+shown as the background of the agent's name in the root's agents widget.
 `max_turns` is a positive integer, `isolation` is `none` (default) or `workspace`,
 `idle_timeout` is a positive integer followed by `s`, `m` or `h` (parsed to
 milliseconds), and `budget_warning` is a float strictly between 0 and 1.
