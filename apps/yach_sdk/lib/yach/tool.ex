@@ -26,10 +26,11 @@ defmodule Yach.Tool do
           required(:tool_call_id) => String.t(),
           required(:server) => pid(),
           optional(:source) => String.t(),
-          optional(:deadline_ms) => integer()
+          optional(:deadline_ms) => integer(),
+          optional(atom()) => any()
         }
 
-  @callback spec() :: specification()
+  @callback spec() :: map()
   @callback call(arguments :: map(), context()) ::
               {:ok, String.t()} | {:error, String.t() | Exception.t()}
 

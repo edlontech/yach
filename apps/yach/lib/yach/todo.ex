@@ -281,16 +281,16 @@ defmodule Yach.Todo do
 
   defp reaches?(tasks, frontier, target) do
     edges = Map.new(tasks, &{&1["id"], &1["blockedBy"]})
-    walk(edges, frontier, target, MapSet.new())
+    walk(edges, frontier, target, %{})
   end
 
   defp walk(_edges, [], _target, _seen), do: false
   defp walk(_edges, [target | _rest], target, _seen), do: true
 
   defp walk(edges, [id | rest], target, seen) do
-    if id in seen,
+    if Map.has_key?(seen, id),
       do: walk(edges, rest, target, seen),
-      else: walk(edges, Map.get(edges, id, []) ++ rest, target, MapSet.put(seen, id))
+      else: walk(edges, Map.get(edges, id, []) ++ rest, target, Map.put(seen, id, true))
   end
 
   defp replace(todo, task) do

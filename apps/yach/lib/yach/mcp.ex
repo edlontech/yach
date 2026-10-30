@@ -112,9 +112,6 @@ defmodule Yach.MCP do
   defp render({:error, %Anubis.MCP.Error{} = error}, name, _timeout),
     do: {:error, %Failed{name: name, reason: error.message || inspect(error.reason)}}
 
-  defp render({:error, other}, name, _timeout),
-    do: {:error, %Failed{name: name, reason: inspect(other)}}
-
   defp text(%{"content" => [_ | _] = content}), do: Enum.map_join(content, "\n", &block/1)
 
   defp text(%{"structuredContent" => structured}) when structured != nil,

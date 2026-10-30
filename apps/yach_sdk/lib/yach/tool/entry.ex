@@ -24,7 +24,7 @@ defmodule Yach.Tool.Entry do
   end
 
   @doc "Runs the tool by applying its dispatch MFA to the arguments and context."
-  @spec call(t(), map(), Yach.Tool.context()) :: {:ok, String.t()} | {:error, term()}
+  @spec call(t(), map(), map()) :: {:ok, String.t()} | {:error, term()}
   def call(%__MODULE__{dispatch: {module, function, args}}, arguments, context) do
     apply(module, function, args ++ [arguments, context])
   end

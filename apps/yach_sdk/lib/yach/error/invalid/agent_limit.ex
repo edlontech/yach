@@ -7,6 +7,8 @@ defmodule Yach.Error.Invalid.AgentLimit do
   """
   use Splode.Error, fields: [:reason], class: :invalid
 
+  @type t() :: Exception.t()
+
   def message(%{reason: :depth}), do: "Agent limit: the team is already at its maximum depth"
   def message(%{reason: :live}), do: "Agent limit: the team already runs its maximum of agents"
   def message(%{reason: :not_allowed}), do: "Agent limit: this agent may not spawn that agent"

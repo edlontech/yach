@@ -189,7 +189,6 @@ defmodule Yach.Permissions do
 
   defp remaining(context), do: max(0, min(120_000, context.deadline_ms - now()))
   defp now, do: System.monotonic_time(:millisecond)
-  defp message(error) when is_exception(error), do: Exception.message(error)
-  defp message(error) when is_binary(error), do: error
+  defp message(error) when is_list(error), do: Enum.map_join(error, ", ", &to_string/1)
   defp message(error), do: inspect(error)
 end

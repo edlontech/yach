@@ -14,7 +14,8 @@ defmodule Yach.Command do
           required(:cwd) => Path.t(),
           required(:model) => String.t(),
           required(:server) => pid(),
-          optional(:source) => String.t()
+          optional(:source) => String.t(),
+          optional(atom()) => any()
         }
 
   @callback name() :: String.t()

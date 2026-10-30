@@ -426,8 +426,7 @@ defmodule Yach.MCP.Server do
     :exit, _reason -> :ok
   end
 
-  defp describe(%{__exception__: true} = error), do: Exception.message(error)
-  defp describe(error), do: inspect(error)
+  defp describe(error), do: error.message || inspect(error.reason)
 
   defp release(s, entry) do
     Process.demonitor(entry.ref, [:flush])
