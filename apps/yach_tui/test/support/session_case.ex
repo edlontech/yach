@@ -12,6 +12,7 @@ defmodule YachTui.SessionCase do
     :ok = Ecto.Adapters.SQL.Sandbox.checkout(Yach.Repo)
     Ecto.Adapters.SQL.Sandbox.mode(Yach.Repo, {:shared, self()})
     Mimic.set_mimic_global()
+    Mimic.stub(YachTui.Alert, :send, fn _title, _body -> :ok end)
     :ok
   end
 
