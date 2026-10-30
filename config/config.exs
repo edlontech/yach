@@ -42,7 +42,7 @@ config :yach, Yach.Team,
   max_hops: 6,
   sends_per_turn: 5,
   budget_warning: 0.8,
-  idle_timeout: :timer.minutes(30)
+  idle_timeout: :timer.minutes(5)
 
 import_config "db.exs"
 import_config "observability.exs"

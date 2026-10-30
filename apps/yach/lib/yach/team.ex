@@ -20,7 +20,7 @@ defmodule Yach.Team do
     max_hops: 6,
     sends_per_turn: 5,
     budget_warning: 0.8,
-    idle_timeout: :timer.minutes(30)
+    idle_timeout: :timer.minutes(5)
   ]
 
   @type handle :: String.t()

@@ -105,7 +105,7 @@ milliseconds), and `budget_warning` is a float strictly between 0 and 1.
 Omitted scalar options remain `nil`. `isolation: workspace` is accepted in
 definitions, but spawning such an agent is refused until workspace isolation
 ships. An agent idle for its `idle_timeout`, the lower of the frontmatter and
-config values, is stopped with its descendants unless one of them is still
+config values (config default 5 minutes), is stopped with its descendants unless one of them is still
 working or it has a running background job; it then waits for its next idle
 period. Roots never time out. A
 stopped agent is resumed from `/agents`.
@@ -153,7 +153,7 @@ config :yach, Yach.Team,
   max_hops: 6,
   sends_per_turn: 5,
   budget_warning: 0.8,
-  idle_timeout: :timer.minutes(30)
+  idle_timeout: :timer.minutes(5)
 ```
 
 The root is depth 1; live caps agents per team, and generating caps simultaneous
