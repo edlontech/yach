@@ -1,25 +1,32 @@
 defmodule Yach.Tools.Agents do
   @moduledoc """
   Spawns agents, lists the team and sends direct messages or channel posts.
-  Waits for or stops only the caller's descendants.
+  Waits for, stops or reads the persisted chat log (`log`) of only the
+  caller's descendants; `log` refuses an agent with a task in flight.
+  Tool results in a log are cut to 2000 characters and the whole log is
+  capped with `Yach.Tool.Output.tail/1`.
   A `wait` cut short by a team crash returns an error asking to wait again.
   """
   @behaviour Yach.Tool
 
   alias Yach.Team
 
+  @result_limit 2_000
+
   @impl true
   def spec do
     %Sycophant.Tool{
       name: "agents",
       description:
-        "Spawn an agent, list the team, send direct messages or post to the team channel, wait for results or stop descendants.",
+        "Spawn an agent, list the team, send direct messages or post to the team channel, " <>
+          "wait for results, stop descendants, or read the full chat log of a finished " <>
+          "descendant (log with handle).",
       parameters: %{
         "type" => "object",
         "properties" => %{
           "action" => %{
             "type" => "string",
-            "enum" => ["spawn", "list", "wait", "stop", "send", "post"]
+            "enum" => ["spawn", "list", "wait", "stop", "send", "post", "log"]
           },
           "agent" => %{"type" => "string"},
           "task" => %{"type" => "string"},
@@ -100,10 +107,26 @@ defmodule Yach.Tools.Agents do
     end
   end
 
+  def call(%{"action" => "log", "handle" => handle}, context) when is_binary(handle) do
+    with {:ok, id} <- Team.finished_session(context.session_id, handle) do
+      {:ok, session} = Yach.Store.fetch_session(id)
+
+      case Yach.Session.History.load(session.head_message_id) do
+        [] ->
+          {:ok, "#{handle} has no messages"}
+
+        rows ->
+          {:ok, rows |> Enum.map_join("\n\n", &entry(&1.message)) |> Yach.Tool.Output.tail()}
+      end
+    end
+  end
+
   def call(%{"action" => "wait"}, _context),
     do: {:error, "handles must be a non-empty list of strings"}
 
-  def call(%{"action" => "stop"}, _context), do: {:error, "missing handle"}
+  def call(%{"action" => action}, _context) when action in ["stop", "log"],
+    do: {:error, "missing handle"}
+
   def call(_arguments, _context), do: {:error, "unknown action"}
 
   @doc """
@@ -150,6 +173,36 @@ defmodule Yach.Tools.Agents do
 
     "#{member.handle} (#{member.agent}) #{member.status}, parent #{member.parent}#{description}"
   end
+
+  defp entry(%{role: :tool_result} = message) do
+    text = text(message.content)
+
+    text =
+      if String.length(text) > @result_limit,
+        do: String.slice(text, 0, @result_limit) <> "\n[truncated]",
+        else: text
+
+    "[tool_result #{message.tool_call_id}]\n#{text}"
+  end
+
+  defp entry(message) do
+    calls =
+      for call <- message.tool_calls || [],
+          do: "\n[tool_call #{call.id}] #{call.name} #{JSON.encode!(call.arguments)}"
+
+    "[#{message.role}]\n#{text(message.content)}#{calls}"
+  end
+
+  defp text(text) when is_binary(text), do: text
+
+  defp text(parts) when is_list(parts),
+    do:
+      Enum.map_join(parts, fn
+        %Sycophant.Message.Content.Text{text: text} -> text
+        _other -> ""
+      end)
+
+  defp text(_none), do: ""
 
   defp render({:running, handle}), do: "[#{handle} still running, call wait again or continue]"
   defp render(result), do: "[#{result.handle} #{result.status}]\n#{result.text}"

@@ -63,6 +63,24 @@ defmodule Yach.Session.SkillsTest do
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
   end
 
+  test "loading a skill with the skill tool broadcasts skill_loaded from the model", %{
+    cwd: cwd,
+    skill_path: path
+  } do
+    call = %Sycophant.ToolCall{id: "load-skill", name: "skill", arguments: %{"name" => "demo"}}
+
+    expect_read_then_done(call)
+    id = start_session(cwd: cwd)
+    assert :ok = Session.prompt(id, "use demo")
+
+    assert_receive %Yach.Event{
+      type: :skill_loaded,
+      data: %{name: "demo", path: ^path, source: :model}
+    }
+
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+  end
+
   test "reading another file does not broadcast skill_loaded", %{cwd: cwd} do
     File.write!(Path.join(cwd, "a.txt"), "plain\n")
     call = %Sycophant.ToolCall{id: "read-a", name: "read", arguments: %{"path" => "a.txt"}}

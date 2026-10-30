@@ -243,6 +243,17 @@ defmodule Yach.Team.Server do
     end
   end
 
+  def handle_call({:finished_session, caller_id, handle}, _from, state) do
+    reply =
+      cond do
+        not descendant_handle?(state, handle, caller_id) -> {:error, "unknown agent #{handle}"}
+        state.members[state.handles[handle]].awaiting? -> {:error, "#{handle} is still running"}
+        true -> {:ok, state.handles[handle]}
+      end
+
+    {:reply, reply, state}
+  end
+
   def handle_call({:roster, _caller_id}, _from, state) do
     roster =
       for id <- state.order, m = state.members[id] do

@@ -15,6 +15,14 @@ defmodule Yach.Prompt do
   folder.
   """
 
+  @skills_tool_intro """
+  # Skills
+
+  Skills are folders of instructions for specific tasks. When a task matches a \
+  skill's description, load it with the `skill` tool before doing the work and \
+  follow it. Relative paths inside a skill resolve against the skill's folder.
+  """
+
   @agents_intro """
   # Agents
 
@@ -55,8 +63,9 @@ defmodule Yach.Prompt do
   `cwd`, followed by guidance on when to use `codemode` when `tools` (the
   advertised tool names) include it, the `{path, text}` `instructions`
   (AGENTS.md files), an `<available_skills>` listing when `skills` is not
-  empty and an `<available_agents>` listing when `agents[:catalog]` is not
-  empty.
+  empty, pointing at the `skill` tool when advertised and the read tool
+  otherwise, and an `<available_agents>` listing when `agents[:catalog]` is
+  not empty.
 
   `agents[:identity]`, a `%{handle: _, parent: _}` map given to agent
   sessions, adds a paragraph right after `base` naming the agent and the
@@ -78,7 +87,7 @@ defmodule Yach.Prompt do
       identity(agents[:identity]) <>
       codemode(tools) <>
       instructions(instructions) <>
-      skills(skills) <> catalog(Keyword.get(agents, :catalog, []))
+      skills(skills, tools) <> catalog(Keyword.get(agents, :catalog, []))
   end
 
   @doc """
@@ -156,8 +165,12 @@ defmodule Yach.Prompt do
       "Your final message of each task is returned to your parent."
   end
 
-  defp skills([]), do: ""
-  defp skills(skills), do: "\n\n" <> @skills_intro <> "\n" <> listing(skills)
+  defp skills([], _tools), do: ""
+
+  defp skills(skills, tools) do
+    intro = if "skill" in tools, do: @skills_tool_intro, else: @skills_intro
+    "\n\n" <> intro <> "\n" <> listing(skills)
+  end
 
   defp catalog([]), do: ""
 

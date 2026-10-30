@@ -42,6 +42,13 @@ defmodule Yach.PromptTest do
       assert text =~ "read its SKILL.md with the read tool"
     end
 
+    test "points at the skill tool when it is advertised" do
+      text = Prompt.system("base", "/work", [@skill], [], ["read", "skill"])
+
+      assert text =~ "load it with the `skill` tool"
+      refute text =~ "with the read tool"
+    end
+
     test "appends AGENTS.md instructions before the skills listing" do
       text = Prompt.system("base", "/work", [@skill], [{"/home/me/.yach/AGENTS.md", "be nice"}])
 

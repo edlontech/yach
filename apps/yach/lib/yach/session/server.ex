@@ -1593,6 +1593,17 @@ defmodule Yach.Session.Server do
     end
   end
 
+  defp maybe_skill_loaded(data, %{name: "skill", arguments: %{"name" => name}}, {:ok, _})
+       when is_binary(name) do
+    case Yach.Tools.Skill.find(data.session.cwd, name) do
+      {:ok, skill} ->
+        broadcast(data, :skill_loaded, %{name: skill.name, path: skill.path, source: :model})
+
+      {:error, _} ->
+        :ok
+    end
+  end
+
   defp maybe_skill_loaded(_data, _call, _result), do: :ok
 
   defp normalize(_call, {:ok, _} = result), do: result

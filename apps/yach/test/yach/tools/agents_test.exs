@@ -228,7 +228,8 @@ defmodule Yach.Tools.AgentsTest do
              "wait",
              "stop",
              "send",
-             "post"
+             "post",
+             "log"
            ]
 
     assert spec.parameters["properties"]["context"]["enum"] == ["fresh", "fork"]
