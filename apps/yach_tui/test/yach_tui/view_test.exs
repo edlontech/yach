@@ -116,6 +116,15 @@ defmodule YachTui.ViewTest do
     refute draw(%{menu | focus: :transcript}) =~ "/models"
   end
 
+  test "shows a transcript scrollbar only when the history overflows", %{m: m} do
+    refute draw(m) =~ "\u25B2"
+
+    rows = m |> Model.resize(100, 8) |> draw(100, 8) |> String.split("\n")
+    assert rows |> Enum.at(0) |> String.last() == "\u25B2"
+    assert rows |> Enum.at(3) |> String.last() == "\u25BC"
+    assert rows |> Enum.at(2) |> String.last() == "\u2588"
+  end
+
   test "asks for a bigger terminal below 20x6", %{m: m} do
     assert draw(m, 19, 5) =~ "terminal too small"
     refute draw(m, 19, 5) =~ "question"

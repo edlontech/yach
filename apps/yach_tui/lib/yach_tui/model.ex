@@ -529,7 +529,7 @@ defmodule YachTui.Model do
         usage: Usage.from_history(history, info.model),
         transcript:
           history
-          |> Transcript.from_history(m.width, m.transcript.viewport, status == :idle)
+          |> Transcript.from_history(transcript_width(m), m.transcript.viewport, status == :idle)
           |> Transcript.set_reasoning(m.transcript.reasoning?),
         widgets: r[:widgets] || %{},
         segments: r[:segments] || %{}
@@ -1099,13 +1099,16 @@ defmodule YachTui.Model do
     t = m.transcript
 
     m =
-      if {t.width, t.viewport} == {m.width, viewport},
+      if {t.width, t.viewport} == {transcript_width(m), viewport},
         do: m,
-        else: %{m | transcript: Transcript.resize(t, m.width, viewport)}
+        else: %{m | transcript: Transcript.resize(t, transcript_width(m), viewport)}
 
     m = %{m | queue_selected: min(m.queue_selected, max(length(m.queue) - 1, 0))}
     if m.focus == :queue and m.queue == [], do: %{m | focus: :input}, else: m
   end
+
+  # The rightmost column is reserved for the transcript scrollbar.
+  defp transcript_width(m), do: max(m.width - 1, 0)
 
   defp transcript(m, fun), do: %{m | transcript: fun.(m.transcript)}
 

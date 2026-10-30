@@ -421,7 +421,9 @@ defmodule YachTui.Transcript do
 
   defp follow(t), do: %{t | scroll: max(total_height(t) - t.viewport, 0)}
 
-  defp total_height(t), do: t.entries |> Enum.map(& &1.height) |> Enum.sum()
+  @doc "Total measured height of every entry, in rows."
+  @spec total_height(t()) :: non_neg_integer()
+  def total_height(t), do: t.entries |> Enum.map(& &1.height) |> Enum.sum()
 
   defp widget_for(%Entry{kind: :user, text: text}, _width),
     do: %Paragraph{text: "> " <> text, style: @user, block: @turn_rule, wrap: true}

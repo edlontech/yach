@@ -18,6 +18,7 @@ defmodule YachTui.View do
   alias ExRatatui.Widgets.List
   alias ExRatatui.Widgets.Paragraph
   alias ExRatatui.Widgets.Popup
+  alias ExRatatui.Widgets.Scrollbar
   alias ExRatatui.Widgets.Table
   alias ExRatatui.Widgets.Textarea
   alias ExRatatui.Widgets.WidgetList
@@ -55,19 +56,19 @@ defmodule YachTui.View do
           {:length, 1}
         ])
 
-      [
-        {transcript(model), transcript},
-        {%Textarea{
-           state: model.textarea,
-           cursor_style:
-             if(model.focus == :input and model.picker == nil and model.dialogs == [],
-               do: @selected,
-               else: %Style{}
-             ),
-           wrap_mode: :word_or_glyph,
-           block: %Block{title: model.cwd, borders: [:all]}
-         }, input}
-      ] ++
+      transcript_rows(model, transcript) ++
+        [
+          {%Textarea{
+             state: model.textarea,
+             cursor_style:
+               if(model.focus == :input and model.picker == nil and model.dialogs == [],
+                 do: @selected,
+                 else: %Style{}
+               ),
+             wrap_mode: :word_or_glyph,
+             block: %Block{title: model.cwd, borders: [:all]}
+           }, input}
+        ] ++
         StatusLine.widgets(StatusLine.fit(StatusLine.items(model), status.width), status) ++
         queue_rows(model, queue) ++
         widget_rows(model, widgets) ++
@@ -177,13 +178,32 @@ defmodule YachTui.View do
 
   defp completion(_model, _input), do: []
 
-  defp transcript(%Model{transcript: t, focus: focus}) do
-    %WidgetList{
+  defp transcript_rows(%Model{transcript: t, focus: focus}, area) do
+    [list, bar] = Layout.split(area, :horizontal, [{:fill, 1}, {:length, 1}])
+
+    list_widget = %WidgetList{
       items: Transcript.items(t),
       selected: t.selected,
       scroll_offset: t.scroll,
       highlight_style: if(focus == :transcript, do: @selected, else: %Style{})
     }
+
+    [{list_widget, list} | scrollbar(Transcript.total_height(t), t.scroll, bar)]
+  end
+
+  defp scrollbar(total, _scroll, area) when total <= area.height, do: []
+
+  # `content_length` counts scroll positions, so the thumb reaches the end at
+  # the last offset where the bottom entry is fully visible.
+  defp scrollbar(total, scroll, area) do
+    [
+      {%Scrollbar{
+         content_length: total - area.height + 1,
+         position: scroll,
+         viewport_content_length: area.height,
+         track_style: @dim
+       }, area}
+    ]
   end
 
   defp queue_rows(model, area) do
