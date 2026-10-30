@@ -11,9 +11,10 @@ defmodule YachTui.Transcript do
   `expanded?` or the width changes. `follow?` keeps the view pinned to the
   bottom until the user selects upward.
 
-  User, assistant, reasoning and tool entries each get their own background
-  and one padding row above and below; a user entry opens with a rule that
-  separates turns. Assistant text and expanded reasoning render as markdown.
+  User, assistant, reasoning and tool entries each get their own background,
+  one padding row above and below, and a blank gap row after them; a user
+  entry opens with a rule that separates turns. An entry's `height` excludes
+  the gap, while scrolling counts it. Assistant text and expanded reasoning render as markdown.
   A collapsed tool entry keeps its header plus the tail of its result, while
   an expanded one adds the call arguments and up to 200 result lines.
   With `reasoning?`
@@ -48,6 +49,8 @@ defmodule YachTui.Transcript do
           reasoning?: boolean()
         }
 
+  @gap 1
+  @boxed [:user, :assistant, :reasoning, :tool]
   @result_lines 200
   @collapsed_result_lines 5
   @dim %Style{modifiers: [:dim]}
@@ -232,7 +235,7 @@ defmodule YachTui.Transcript do
 
   defp page_steps(entries, viewport) do
     entries
-    |> Enum.scan(0, &(&1.height + &2))
+    |> Enum.scan(0, &(span(&1) + &2))
     |> Enum.take_while(&(&1 <= viewport))
     |> length()
     |> max(1)
@@ -241,7 +244,7 @@ defmodule YachTui.Transcript do
   defp scroll_into_view(%__MODULE__{selected: nil} = t), do: follow(t)
 
   defp scroll_into_view(t) do
-    top = t.entries |> Enum.take(t.selected) |> Enum.map(& &1.height) |> Enum.sum()
+    top = t.entries |> Enum.take(t.selected) |> Enum.map(&span/1) |> Enum.sum()
     bottom = top + Enum.at(t.entries, t.selected).height
 
     cond do
@@ -265,6 +268,32 @@ defmodule YachTui.Transcript do
   @doc "Widgets with their heights, ready for a `WidgetList`."
   @spec items(t()) :: [{ExRatatui.widget(), non_neg_integer()}]
   def items(t), do: Enum.map(t.entries, &{widget_for(&1, t.width), &1.height})
+
+  @doc """
+  The transcript as a `WidgetList` scrolled to `scroll`, with a blank spacer
+  item after each boxed entry and the selection mapped onto the spaced items.
+  """
+  @spec widget_list(t(), Style.t()) :: ExRatatui.Widgets.WidgetList.t()
+  def widget_list(t, highlight_style) do
+    groups =
+      t.entries
+      |> Enum.zip(items(t))
+      |> Enum.map(fn {entry, item} ->
+        if span(entry) > entry.height,
+          do: [item, {%Paragraph{text: ""}, @gap}],
+          else: [item]
+      end)
+
+    selected =
+      t.selected && groups |> Enum.take(t.selected) |> Enum.map(&length/1) |> Enum.sum()
+
+    %ExRatatui.Widgets.WidgetList{
+      items: Enum.concat(groups),
+      selected: selected,
+      scroll_offset: t.scroll,
+      highlight_style: highlight_style
+    }
+  end
 
   @doc "Persisted user and assistant messages as `{label, row_id}`, oldest first."
   @spec fork_candidates(t()) :: [{String.t(), String.t()}]
@@ -421,9 +450,13 @@ defmodule YachTui.Transcript do
 
   defp follow(t), do: %{t | scroll: max(total_height(t) - t.viewport, 0)}
 
-  @doc "Total measured height of every entry, in rows."
+  @doc "Total rendered height of every entry and its gap, in rows."
   @spec total_height(t()) :: non_neg_integer()
-  def total_height(t), do: t.entries |> Enum.map(& &1.height) |> Enum.sum()
+  def total_height(t), do: t.entries |> Enum.map(&span/1) |> Enum.sum()
+
+  defp span(%Entry{height: 0}), do: 0
+  defp span(%Entry{kind: kind, height: height}) when kind in @boxed, do: height + @gap
+  defp span(%Entry{height: height}), do: height
 
   defp widget_for(%Entry{kind: :user, text: text}, _width),
     do: %Paragraph{text: "> " <> text, style: @user, block: @turn_rule, wrap: true}

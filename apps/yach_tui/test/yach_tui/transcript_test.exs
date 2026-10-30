@@ -470,6 +470,21 @@ defmodule YachTui.TranscriptTest do
     assert [%{height: 3}] = Transcript.resize(t, 20, 10).entries
   end
 
+  test "boxed entries get a gap row after them, notices do not" do
+    t =
+      [row("u1", Message.user("hi")), row("u2", Message.user("again"))]
+      |> Transcript.from_history(40, 4, true)
+      |> Transcript.notice("note")
+
+    [user, _, _] = t.entries
+    assert Transcript.total_height(t) == 2 * (user.height + 1) + 1
+
+    list = Transcript.widget_list(%{t | selected: 2}, %ExRatatui.Style{})
+    assert Enum.map(list.items, &elem(&1, 1)) == [user.height, 1, user.height, 1, 1]
+    assert list.selected == 4
+    assert list.scroll_offset == t.scroll
+  end
+
   defp row(id, message), do: %Yach.Store.Message{id: id, message: message}
 
   defp result(call, content, status) do

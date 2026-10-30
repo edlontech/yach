@@ -1072,7 +1072,7 @@ defmodule YachTui.Model do
   def rows(model) do
     input = min(ExRatatui.textarea_line_count(model.textarea) + 2, 8)
     queue = min(length(model.queue), 3)
-    widgets = min(length(widget_lines(model)), 5)
+    widgets = widget_rows(length(widget_lines(model)))
     budget = max(model.height - 1 - input - queue - widgets - 5, 3)
 
     %{queue: queue, widgets: widgets, input: input, questions: question_rows(model, budget)}
@@ -1084,6 +1084,10 @@ defmodule YachTui.Model do
     do: YachTui.Question.height(request, max(model.width, 20), budget)
 
   defp question_rows(_model, _budget), do: 0
+
+  # Up to 5 widget lines plus a blank row separating them from the input.
+  defp widget_rows(0), do: 0
+  defp widget_rows(lines), do: min(lines, 5) + 1
 
   @doc "The widgets as `{source, key}` to lines pairs, ordered by source then key."
   @spec widgets(t()) :: [{{String.t(), String.t()}, [String.t()]}]

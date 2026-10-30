@@ -201,6 +201,14 @@ defmodule YachTui.ViewTest do
     end)
   end
 
+  test "a blank row separates widgets from the input box", %{m: m} do
+    m = %{m | widgets: %{{"core", "todo"} => ["tasks 0/1 done", "\u25CB write tests"]}}
+    rows = m |> draw() |> String.split("\n")
+    task = Enum.find_index(rows, &(&1 =~ "write tests"))
+    assert String.trim(Enum.at(rows, task + 1)) == ""
+    assert Enum.at(rows, task + 2) =~ "\u250C"
+  end
+
   defp draw(m, width \\ 100, height \\ 30) do
     terminal = ExRatatui.init_test_terminal(width, height)
     :ok = ExRatatui.draw(terminal, View.render(m, %Frame{width: width, height: height}))

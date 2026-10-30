@@ -21,7 +21,6 @@ defmodule YachTui.View do
   alias ExRatatui.Widgets.Scrollbar
   alias ExRatatui.Widgets.Table
   alias ExRatatui.Widgets.Textarea
-  alias ExRatatui.Widgets.WidgetList
   alias YachTui.Completion
   alias YachTui.Model
   alias YachTui.Question
@@ -181,12 +180,8 @@ defmodule YachTui.View do
   defp transcript_rows(%Model{transcript: t, focus: focus}, area) do
     [list, bar] = Layout.split(area, :horizontal, [{:fill, 1}, {:length, 1}])
 
-    list_widget = %WidgetList{
-      items: Transcript.items(t),
-      selected: t.selected,
-      scroll_offset: t.scroll,
-      highlight_style: if(focus == :transcript, do: @selected, else: %Style{})
-    }
+    list_widget =
+      Transcript.widget_list(t, if(focus == :transcript, do: @selected, else: %Style{}))
 
     [{list_widget, list} | scrollbar(Transcript.total_height(t), t.scroll, bar)]
   end
@@ -227,7 +222,7 @@ defmodule YachTui.View do
           line <- lines,
           do: widget_line(source, key, line)
 
-    [{%Paragraph{text: lines}, area}]
+    [{%Paragraph{text: lines, block: %Block{padding: {0, 0, 0, 1}}}, area}]
   end
 
   defp widget_line("core", "todo", text), do: TodoView.line(text)
