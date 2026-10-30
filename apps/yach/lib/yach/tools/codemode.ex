@@ -42,7 +42,8 @@ defmodule Yach.Tools.Codemode do
         },
         "required" => ["code"]
       },
-      function: nil
+      function: nil,
+      strict: false
     }
   end
 

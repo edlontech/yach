@@ -21,7 +21,8 @@ defmodule Yach.Tools.Jobs do
         },
         "required" => ["action"]
       },
-      function: nil
+      function: nil,
+      strict: false
     }
   end
 

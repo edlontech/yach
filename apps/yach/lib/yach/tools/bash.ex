@@ -26,7 +26,8 @@ defmodule Yach.Tools.Bash do
         },
         "required" => ["command"]
       },
-      function: nil
+      function: nil,
+      strict: false
     }
   end
 

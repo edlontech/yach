@@ -15,6 +15,17 @@ defmodule Yach.ToolsTest do
     assert {:ok, %{spec: %{name: "jobs"}}} = Registry.lookup("jobs")
   end
 
+  test "strict tool schemas require every property, as OpenAI demands" do
+    for module <- [Yach.Tools.MCP, Yach.Tools.Codemode | Yach.Tools.builtins()],
+        spec = module.spec(),
+        Map.get(spec, :strict, true) do
+      %{"properties" => properties, "required" => required} = spec.parameters
+
+      assert Enum.sort(Map.keys(properties)) == Enum.sort(required),
+             "#{spec.name} is strict but has optional properties; set strict: false"
+    end
+  end
+
   test "codemode is off by default and the toggle registers and unregisters it" do
     refute Yach.Tools.codemode?()
     assert Registry.lookup("codemode") == :error

@@ -31,7 +31,8 @@ defmodule Yach.Tools.Agents do
         },
         "required" => ["action"]
       },
-      function: nil
+      function: nil,
+      strict: false
     }
   end
 
