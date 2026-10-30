@@ -29,7 +29,6 @@ defmodule Yach.Umbrella.MixProject do
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:doctor, "~> 0.22", only: :dev},
       {:ex_check, "~> 0.16", only: [:dev, :test], runtime: false},
-      {:ex_doc, "~> 0.34", only: :dev, runtime: false},
       {:mix_audit, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:oeditus_credo, "~> 0.8", only: [:dev], runtime: false},
       {:recode, "~> 0.8", only: [:dev, :test], runtime: false}
