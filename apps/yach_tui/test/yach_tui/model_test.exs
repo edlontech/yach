@@ -505,7 +505,7 @@ defmodule YachTui.ModelTest do
       {m, []} = Model.effect_result(m, :attach, attach_result(client_id: "c1"))
       ref = make_ref()
 
-      {m, []} =
+      {m, [{:alert, "Yach", "Pick?"}]} =
         event(m, :ui_request, %{
           request_id: ref,
           client_id: "c1",
@@ -563,7 +563,7 @@ defmodule YachTui.ModelTest do
         agent: "engineer-1"
       }
 
-      {m, []} = event(m, :ui_request, request)
+      {m, [{:alert, "Yach", "Delete it?"}]} = event(m, :ui_request, request)
       assert [%{prompt: "[engineer-1] Delete it?"}] = m.dialogs
       assert {:noreply, m, [{:ui_reply, ^ref, {:ok, true}}]} = Model.handle_key(m, key("y"))
       assert m.dialogs == []

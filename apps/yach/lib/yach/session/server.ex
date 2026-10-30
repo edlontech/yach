@@ -26,7 +26,7 @@ defmodule Yach.Session.Server do
       :compaction,
       overflow_retried?: false,
       steps: 0,
-      tool_timeout: 120_000,
+      tool_timeout: 300_000,
       command_timeout: 60_000,
       pending: %{},
       commands: %{},

@@ -5,12 +5,12 @@ defmodule Yach.Tools.AskUserQuestion do
   Questions are shown one dialog at a time, in order. A cancelled, timed out
   or unanswerable dialog fails the whole call with an error the model can
   read; earlier answers are dropped. Each dialog waits what is left of the
-  call's `deadline_ms`, capped at 120 s, so the deadline bounds the sum of
-  all answers.
+  call's `deadline_ms`, capped at 5 minutes, so the deadline bounds the sum
+  of all answers.
   """
   @behaviour Yach.Tool
 
-  @max_wait 120_000
+  @max_wait 300_000
   @min_wait 1_000
 
   @impl true

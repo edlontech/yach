@@ -128,6 +128,7 @@ defmodule YachTui.Model do
           | {:adopt_model, atom()}
           | {:delete_api_key, map()}
           | {:open_browser, String.t()}
+          | {:alert, String.t(), String.t()}
   @typedoc """
   A modal request waiting for an answer. Confirm, input and select requests
   come from `:ui_request` events addressed to this client; an input request
@@ -339,7 +340,9 @@ defmodule YachTui.Model do
 
   defp event(%__MODULE__{client_id: id} = m, :ui_request, %{client_id: id} = request)
        when is_binary(id),
-       do: {%{m | dialogs: m.dialogs ++ [dialog_request(request)]}, []}
+       do:
+         {%{m | dialogs: m.dialogs ++ [dialog_request(request)]},
+          [{:alert, "Yach", Map.get(request, :prompt, "")}]}
 
   defp event(m, :ui_request_closed, %{request_id: id}),
     do: {close_dialog(m, id), []}

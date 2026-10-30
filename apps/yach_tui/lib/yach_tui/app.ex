@@ -20,6 +20,7 @@ defmodule YachTui.App do
   alias Yach.Auth.ChatGPT
   alias Yach.Session
   alias Yach.Sessions
+  alias YachTui.Alert
   alias YachTui.Browser
   alias YachTui.Commands
   alias YachTui.Model
@@ -182,6 +183,7 @@ defmodule YachTui.App do
   defp execute({:delete_api_key, provider}, _model), do: ApiKey.delete(provider.id)
   defp execute({:adopt_model, _provider}, _model), do: Yach.Models.available()
   defp execute({:open_browser, url}, _model), do: Browser.open(url)
+  defp execute({:alert, title, body}, _model), do: Alert.send(title, body)
   defp execute({:timer, :start}, _model), do: :timer.send_interval(1_000, :tick)
   defp execute({:timer, :stop}, model), do: :timer.cancel(model.timer)
 
