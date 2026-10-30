@@ -44,6 +44,7 @@ defmodule Yach.MixProject do
       {:anubis_mcp, "~> 2.1"},
       {:assent, "~> 0.3"},
       {:dune, "~> 0.3.18"},
+      {:text_diff, "~> 0.1"},
       {:mimic, "~> 2.0", only: :test}
     ]
   end

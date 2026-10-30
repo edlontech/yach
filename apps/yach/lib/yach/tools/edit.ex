@@ -7,7 +7,7 @@ defmodule Yach.Tools.Edit do
   occur exactly once; edits must not overlap. All edits are validated before
   anything is written, so a bad edit leaves the file untouched. A single
   `old_text`/`new_text` pair at the top level is accepted as a one-element
-  `edits` list.
+  `edits` list. The result carries a plain-text diff of the change.
   """
   @behaviour Yach.Tool
 
@@ -50,9 +50,11 @@ defmodule Yach.Tools.Edit do
 
     with {:ok, content} <- read(full),
          {:ok, matches} <- locate(content, edits),
-         :ok <- write(full, apply_edits(content, matches)) do
+         updated = apply_edits(content, matches),
+         :ok <- write(full, updated) do
       lines = matches |> Enum.map(&line_of(content, elem(&1, 0))) |> Enum.join(", ")
-      {:ok, "edited #{path}: #{length(matches)} replacements (lines #{lines})"}
+      diff = content |> TextDiff.format(updated, color: false) |> IO.iodata_to_binary()
+      {:ok, "edited #{path}: #{length(matches)} replacements (lines #{lines})\n#{diff}"}
     end
   end
 

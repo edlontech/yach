@@ -21,15 +21,27 @@ defmodule Yach.Tools.EditTest do
       %{"old_text" => "four\n", "new_text" => ""}
     ]
 
-    assert {:ok, "edited a.txt: 3 replacements (lines 1, 3, 4)"} =
+    assert {:ok, "edited a.txt: 3 replacements (lines 1, 3, 4)\n" <> diff} =
              Edit.call(%{"path" => "a.txt", "edits" => edits}, ctx)
 
     assert File.read!(path) == "1 one\ntwo\nthree xyz\n"
+
+    assert diff == """
+           1   - |one
+             1 + |1 one
+           2 2   |two
+           3   - |three abc
+           4   - |four
+             3 + |three xyz
+           """
   end
 
   test "accepts a single top-level old_text/new_text pair", %{path: path, ctx: ctx} do
     args = %{"path" => "a.txt", "old_text" => "abc", "new_text" => "xyz"}
-    assert {:ok, "edited a.txt: 1 replacements (lines 3)"} = Edit.call(args, ctx)
+    assert {:ok, "edited a.txt: 1 replacements (lines 3)\n" <> diff} = Edit.call(args, ctx)
+    assert diff =~ " - |three abc\n"
+    assert diff =~ " + |three xyz\n"
+    refute diff =~ "\e["
     assert File.read!(path) == "one\ntwo\nthree xyz\nfour\n"
   end
 
