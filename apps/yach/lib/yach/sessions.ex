@@ -9,11 +9,19 @@ defmodule Yach.Sessions do
   alias Yach.Session.Registry
   alias Yach.Store
 
+  @doc "Starts the dynamic supervisor that owns every session."
+  @spec start_link(keyword()) :: Supervisor.on_start()
   def start_link(opts), do: DynamicSupervisor.start_link(__MODULE__, opts, name: __MODULE__)
 
   @impl true
   def init(_opts), do: DynamicSupervisor.init(strategy: :one_for_one)
 
+  @doc """
+  Persists a new session from `opts` and starts it.
+
+  `:model` is required; `:mode`, `:effort`, `:cwd` and `:system_prompt` are
+  optional. Returns the new session id.
+  """
   @spec start(keyword()) :: {:ok, String.t()} | {:error, term()}
   def start(opts) do
     id = Ecto.UUID.generate()
@@ -33,6 +41,7 @@ defmodule Yach.Sessions do
     end
   end
 
+  @doc "Returns the id of running session `id`, starting it from the store if needed."
   @spec resume(String.t()) :: {:ok, String.t()} | {:error, SessionNotFound.t()}
   def resume(id) do
     if Registry.whereis({:server, id}) do
@@ -42,6 +51,12 @@ defmodule Yach.Sessions do
     end
   end
 
+  @doc """
+  Starts a new session branched from message `message_id` of session `id`.
+
+  The message must belong to the same root session; the fork becomes a root
+  session of its own team.
+  """
   @spec fork(String.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
   def fork(id, message_id) do
     fork_id = Ecto.UUID.generate()
@@ -120,6 +135,7 @@ defmodule Yach.Sessions do
     end
   end
 
+  @doc "Stops session `id` and its children; a missing session is a no-op."
   @spec stop(String.t()) :: :ok
   def stop(id) do
     case Registry.whereis({:supervisor, id}) do
@@ -128,6 +144,7 @@ defmodule Yach.Sessions do
     end
   end
 
+  @doc "Lists the persisted root sessions, most recently updated first."
   @spec list() :: [map()]
   def list do
     Store.list_sessions()

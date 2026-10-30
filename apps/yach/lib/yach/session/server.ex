@@ -60,6 +60,8 @@ defmodule Yach.Session.Server do
       stamps: %{},
       queue: :queue.new()
     ]
+
+    @type t :: %__MODULE__{}
   end
 
   @queue_limit 8
@@ -70,6 +72,14 @@ defmodule Yach.Session.Server do
   @jobs_priority 90
   @cache_priority 65
 
+  @typep event :: :enter | :gen_statem.event_type()
+
+  @typep state_result ::
+           GenStateMachine.state_enter_result(Data.t())
+           | GenStateMachine.event_handler_result(Data.t())
+
+  @doc "Starts the server for `:session`, registered under its session id."
+  @spec start_link(keyword()) :: GenStateMachine.on_start()
   def start_link(opts) do
     session = Keyword.fetch!(opts, :session)
     GenStateMachine.start_link(__MODULE__, opts, name: Registry.via({:server, session.id}))
@@ -143,6 +153,8 @@ defmodule Yach.Session.Server do
     )
   end
 
+  @doc "Handles events while no model request is in flight."
+  @spec idle(event(), term(), Data.t()) :: state_result()
   def idle(:enter, _old_state, data) do
     {:keep_state, status(data, :idle),
      [{{:timeout, :vcs}, 0, :vcs_poll} | idle_expiry(data.session)]}
@@ -256,6 +268,8 @@ defmodule Yach.Session.Server do
     end
   end
 
+  @doc "Handles events while a model request streams its response."
+  @spec generating(event(), term(), Data.t()) :: state_result()
   def generating(:enter, _old_state, data) do
     {data, actions} = stop_keepalive(data)
     {:keep_state, status(data, :generating), actions}
@@ -345,6 +359,8 @@ defmodule Yach.Session.Server do
 
   def generating(event, content, data), do: handle_common(:generating, event, content, data)
 
+  @doc "Handles events while history compaction runs."
+  @spec compacting(event(), term(), Data.t()) :: state_result()
   def compacting(:enter, _old_state, data) do
     {data, actions} = stop_keepalive(data)
     {:keep_state, status(data, :compacting), actions}
@@ -403,6 +419,8 @@ defmodule Yach.Session.Server do
 
   def compacting(event, content, data), do: handle_common(:compacting, event, content, data)
 
+  @doc "Handles events while tool calls are in flight."
+  @spec running_tools(event(), term(), Data.t()) :: state_result()
   def running_tools(:enter, _old_state, data),
     do: {:keep_state, status(data, :running_tools)}
 

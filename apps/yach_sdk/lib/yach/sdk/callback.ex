@@ -9,6 +9,12 @@ defmodule Yach.SDK.Callback do
   alias Yach.SDK.Bootstrap
   alias Yach.SDK.Wire
 
+  @doc """
+  Runs the callback registered under `id` and returns a wire-encoded result.
+
+  An unknown id, a raised error or a thrown value becomes an error map rather
+  than an exception, so the host always receives a call result.
+  """
   @spec run(String.t(), map(), map()) :: map()
   def run(id, payload, context) do
     case Map.fetch(Bootstrap.callbacks(), id) do

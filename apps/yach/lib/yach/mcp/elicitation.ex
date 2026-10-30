@@ -21,6 +21,13 @@ defmodule Yach.MCP.Elicitation do
   @max_wait 120_000
   @min_wait 1_000
 
+  @doc """
+  Asks the user for the fields in `schema` and returns the answer.
+
+  Returns `{:accept, content}` with the collected values, `:decline` when a
+  required field is left empty, `:cancel` when there is no caller or the user
+  cancels, or `{:error, reason}` when a dialog cannot be shown.
+  """
   @spec handle(GenServer.name(), String.t(), map()) ::
           {:accept, map()} | :decline | :cancel | {:error, String.t()}
   def handle(server, message, schema) do

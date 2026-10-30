@@ -22,6 +22,8 @@ defmodule Yach.Store.Session do
 
   @type t :: %__MODULE__{}
 
+  @doc "Validates a session row, defaulting the team to the session id."
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
   def changeset(session, attrs) do
     changeset =
       cast(session, attrs, [

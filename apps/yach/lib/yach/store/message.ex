@@ -13,6 +13,8 @@ defmodule Yach.Store.Message do
 
   @type t :: %__MODULE__{}
 
+  @doc "Validates a message row."
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
   def changeset(message, attrs) do
     message
     |> cast(attrs, [:id, :session_id, :parent_id, :message])

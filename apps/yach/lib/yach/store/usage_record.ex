@@ -25,6 +25,8 @@ defmodule Yach.Store.UsageRecord do
 
   @type t :: %__MODULE__{}
 
+  @doc "Validates a usage record."
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
   def changeset(record, attrs) do
     record
     |> cast(attrs, [

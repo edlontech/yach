@@ -22,6 +22,8 @@ defmodule Yach.Store.McpCatalog do
 
   @fields [:scope_key, :server_id, :config_digest, :yach_version, :server_info, :tools]
 
+  @doc "Validates and timestamps a catalog change."
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
   def changeset(catalog, attrs) do
     catalog
     |> cast(attrs, @fields)

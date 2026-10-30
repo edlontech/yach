@@ -10,6 +10,12 @@ defmodule YachTui.Measure do
 
   alias ExRatatui.Layout.Rect
 
+  @doc """
+  How many rows `widget` occupies when drawn at `width`.
+
+  `rows` is the starting buffer height; the buffer doubles and the draw
+  repeats until the content fits.
+  """
   @spec height(ExRatatui.widget(), pos_integer(), pos_integer()) :: pos_integer()
   def height(widget, width, rows \\ 64) do
     with terminal when is_reference(terminal) <- ExRatatui.init_test_terminal(width, rows),

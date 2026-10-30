@@ -7,14 +7,19 @@ defmodule Yach.Session.PubSub do
   process, so events from one session server arrive in the order it sent them.
   """
 
+  @doc "Supervision spec for the `Yach.PubSub` instance."
+  @spec child_spec(term()) :: Supervisor.child_spec()
   def child_spec(_opts), do: Phoenix.PubSub.child_spec(name: Yach.PubSub)
 
+  @doc "Subscribes the caller to the events of session `id`."
   @spec subscribe(String.t()) :: :ok
   def subscribe(id), do: Phoenix.PubSub.subscribe(Yach.PubSub, topic(id))
 
+  @doc "Unsubscribes the caller from the events of session `id`."
   @spec unsubscribe(String.t()) :: :ok
   def unsubscribe(id), do: Phoenix.PubSub.unsubscribe(Yach.PubSub, topic(id))
 
+  @doc "Delivers `event` to every subscriber of session `id`."
   @spec broadcast(String.t(), Yach.Event.t()) :: :ok
   def broadcast(id, %Yach.Event{} = event),
     do: Phoenix.PubSub.broadcast(Yach.PubSub, topic(id), event)

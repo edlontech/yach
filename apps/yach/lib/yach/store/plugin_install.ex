@@ -21,6 +21,8 @@ defmodule Yach.Store.PluginInstall do
 
   @fields [:scope_key, :plugin_id, :source, :artifact_digest, :manifest, :yach_version]
 
+  @doc "Validates and timestamps a plugin install change."
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
   def changeset(install, attrs) do
     install
     |> cast(attrs, @fields)

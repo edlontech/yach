@@ -36,6 +36,11 @@ defmodule YachTui.View do
   # Fixed usage columns (tokens, bar, cost, requests) plus spacing and borders.
   @usage_fixed 6 + 10 + 22 + 5 + 4 + 2
 
+  @doc """
+  Returns the widgets and rects that make up one frame of `model`.
+
+  Popups are appended last so they draw on top of the main layout.
+  """
   @spec render(Model.t(), ExRatatui.Frame.t()) :: [{ExRatatui.widget(), Rect.t()}]
   def render(model, frame) do
     area = %Rect{x: 0, y: 0, width: frame.width, height: frame.height}

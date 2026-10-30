@@ -1,8 +1,11 @@
 defmodule Yach.Session.Registry do
   @moduledoc "Unique names for each session's supervisor, task supervisor and server."
 
+  @doc "Supervision spec for the unique-key registry."
+  @spec child_spec(term()) :: Supervisor.child_spec()
   def child_spec(_opts), do: Registry.child_spec(keys: :unique, name: __MODULE__)
 
+  @doc "A `:via` tuple naming the process registered under `key`."
   @spec via(term()) :: {:via, Registry, {__MODULE__, term()}}
   def via(key), do: {:via, Registry, {__MODULE__, key}}
 

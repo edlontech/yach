@@ -15,6 +15,12 @@ defmodule Yach.MCP.Proxy do
 
   @type call :: %{id: String.t(), name: String.t(), arguments: map()}
 
+  @doc """
+  Resolves `call` to the entry that runs it.
+
+  Returns `{:ok, call, entry}` with the call rewritten to the inner tool when
+  it goes through the `mcp` proxy, or an `UnknownTool`/`Failed` error.
+  """
   @spec resolve(call(), Yach.Plugins.snapshot()) ::
           {:ok, call(), Yach.Tool.Entry.t()} | {:error, UnknownTool.t() | Failed.t()}
   def resolve(%{name: "mcp", arguments: %{"call" => name} = arguments} = call, snapshot) do

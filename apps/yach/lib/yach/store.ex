@@ -9,9 +9,11 @@ defmodule Yach.Store do
   alias Yach.Store.Session
   alias Yach.Store.TrustedProject
 
+  @doc "Inserts a session row."
   @spec insert_session(map()) :: {:ok, Session.t()} | {:error, Ecto.Changeset.t()}
   def insert_session(attrs), do: %Session{} |> Session.changeset(attrs) |> Repo.insert()
 
+  @doc "Fetches a session row."
   @spec fetch_session(String.t()) :: {:ok, Session.t()} | :error
   def fetch_session(id) do
     case Repo.get(Session, id) do
@@ -20,9 +22,11 @@ defmodule Yach.Store do
     end
   end
 
+  @doc "Applies `attrs` to a session row."
   @spec update_session(Session.t(), map()) :: {:ok, Session.t()} | {:error, Ecto.Changeset.t()}
   def update_session(session, attrs), do: session |> Session.changeset(attrs) |> Repo.update()
 
+  @doc "Lists every session row, most recently updated first."
   @spec list_sessions() :: [Session.t()]
   def list_sessions, do: Repo.all(from s in Session, order_by: [desc: s.updated_at])
 
@@ -32,6 +36,11 @@ defmodule Yach.Store do
     Repo.all(from s in Session, where: s.team_id == ^team_id, order_by: s.inserted_at)
   end
 
+  @doc """
+  Inserts a message and makes it the session's head in the same transaction.
+
+  Returns `{:error, :session_not_found}` when the session row does not exist.
+  """
   @spec insert_message(map()) :: {:ok, Message.t()} | {:error, term()}
   def insert_message(attrs) do
     attrs = Map.put(attrs, :id, Ecto.UUID.generate())
@@ -52,6 +61,7 @@ defmodule Yach.Store do
     end)
   end
 
+  @doc "Fetches a message row."
   @spec fetch_message(String.t()) :: {:ok, Message.t()} | :error
   def fetch_message(id) do
     case Repo.get(Message, id) do
@@ -60,9 +70,11 @@ defmodule Yach.Store do
     end
   end
 
+  @doc "Whether project root `root` is trusted."
   @spec trusted?(String.t()) :: boolean()
   def trusted?(root), do: Repo.exists?(from t in TrustedProject, where: t.root == ^root)
 
+  @doc "Marks project root `root` as trusted; trusting twice is a no-op."
   @spec trust(String.t()) :: :ok | {:error, Ecto.Changeset.t()}
   def trust(root) do
     %TrustedProject{root: root, trusted_at: DateTime.utc_now()}
@@ -73,12 +85,14 @@ defmodule Yach.Store do
     end
   end
 
+  @doc "Removes `root` from the trusted projects."
   @spec untrust(String.t()) :: :ok
   def untrust(root) do
     Repo.delete_all(from t in TrustedProject, where: t.root == ^root)
     :ok
   end
 
+  @doc "Inserts or replaces the install row of one plugin in one scope."
   @spec upsert_plugin_install(map()) :: {:ok, PluginInstall.t()} | {:error, Ecto.Changeset.t()}
   def upsert_plugin_install(attrs) do
     %PluginInstall{}
@@ -89,6 +103,7 @@ defmodule Yach.Store do
     )
   end
 
+  @doc "Lists the plugin installs of `scope_keys`."
   @spec list_plugin_installs([String.t()]) :: [PluginInstall.t()]
   def list_plugin_installs(scope_keys) do
     Repo.all(
@@ -98,6 +113,7 @@ defmodule Yach.Store do
     )
   end
 
+  @doc "Inserts or replaces the cached catalog of one MCP server in one scope."
   @spec upsert_mcp_catalog(map()) :: {:ok, McpCatalog.t()} | {:error, Ecto.Changeset.t()}
   def upsert_mcp_catalog(attrs) do
     %McpCatalog{}
@@ -108,6 +124,7 @@ defmodule Yach.Store do
     )
   end
 
+  @doc "Lists the cached MCP catalogs of `scope_keys`."
   @spec list_mcp_catalogs([String.t()]) :: [McpCatalog.t()]
   def list_mcp_catalogs(scope_keys) do
     Repo.all(
@@ -117,6 +134,7 @@ defmodule Yach.Store do
     )
   end
 
+  @doc "Drops the cached catalog of one MCP server in one scope."
   @spec delete_mcp_catalog(String.t(), String.t()) :: :ok
   def delete_mcp_catalog(scope_key, server_id) do
     Repo.delete_all(
@@ -221,6 +239,7 @@ defmodule Yach.Store do
     :ok
   end
 
+  @doc "Drops the install row of one plugin in one scope."
   @spec delete_plugin_install(String.t(), String.t()) :: :ok
   def delete_plugin_install(scope_key, plugin_id) do
     Repo.delete_all(

@@ -8,9 +8,11 @@ defmodule Yach.SDK do
   does not speak.
   """
 
+  @doc "The SDK's own semantic version."
   @spec version() :: String.t()
   def version, do: :yach_sdk |> Application.spec(:vsn) |> to_string()
 
+  @doc "The wire protocol version the host and plugin must agree on."
   @spec wire_version() :: 2
   def wire_version, do: 2
 end
