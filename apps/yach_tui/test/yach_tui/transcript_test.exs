@@ -363,6 +363,17 @@ defmodule YachTui.TranscriptTest do
       assert Transcript.select(t, :page_down).selected == 5
     end
 
+    test "scrolling clamps to the content and follows again at the bottom", %{t: t} do
+      assert {t.scroll, t.follow?} == {2, true}
+      assert {Transcript.scroll(t, -1).scroll, Transcript.scroll(t, -1).follow?} == {1, false}
+      assert Transcript.scroll(t, -5).scroll == 0
+      assert Transcript.scroll(t, 5).scroll == 2
+      assert Transcript.scroll(t, 5).follow?
+      assert Transcript.scroll_to(t, 99).scroll == 2
+      assert Transcript.scroll_to(t, -3).scroll == 0
+      refute Transcript.scroll_to(t, 0).follow?
+    end
+
     test "fork_candidates lists persisted messages oldest first" do
       rows = for n <- 1..6, do: row("u#{n}", Message.user("m#{n}"))
       t = rows |> Transcript.from_history(40, 4, true) |> Transcript.notice("note")

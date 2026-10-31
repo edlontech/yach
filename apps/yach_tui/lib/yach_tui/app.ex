@@ -53,6 +53,9 @@ defmodule YachTui.App do
     {reply, run(model, effects)}
   end
 
+  def handle_event(%Event.Mouse{} = mouse, model),
+    do: {:noreply, Model.handle_mouse(model, mouse)}
+
   def handle_event(%Event.Paste{content: content}, model) do
     {model, effects} = Model.paste(model, content)
     {:noreply, run(model, effects)}

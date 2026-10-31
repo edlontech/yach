@@ -39,6 +39,7 @@ defmodule YachTui.Model do
   """
 
   alias ExRatatui.Event.Key
+  alias ExRatatui.Event.Mouse
   alias Sycophant.Error.Invalid.OAuthFailed
   alias Yach.Error.Invalid.SessionBusy
   alias Yach.Error.Invalid.SessionNotFound
@@ -81,6 +82,10 @@ defmodule YachTui.Model do
             completion: nil,
             width: 0,
             height: 0
+
+  # Rows the mouse wheel moves the transcript. The scrollbar drags one row per
+  # terminal row, so the wheel is coarser than a drag on purpose.
+  @wheel_rows 3
 
   @request_keys [:request_id, :kind, :prompt, :source]
   @select_keys @request_keys ++ [:options, :multi]
@@ -1065,6 +1070,28 @@ defmodule YachTui.Model do
   def open_picker(model, kind, items) when kind in [:login, :logout],
     do: %{model | picker: Picker.providers(kind, items), focus: :picker}
 
+  @doc """
+  Routes a mouse event. The wheel scrolls the transcript, and clicking or
+  dragging the reserved scrollbar column jumps to that position. Popups and
+  dialogs keep the transcript still.
+  """
+  @spec handle_mouse(t(), Mouse.t()) :: t()
+  def handle_mouse(%__MODULE__{} = m, %Mouse{kind: kind})
+      when kind in ["scroll_up", "scroll_down"] do
+    if transcript_visible?(m),
+      do: scroll_transcript(m, if(kind == "scroll_up", do: -@wheel_rows, else: @wheel_rows)),
+      else: m
+  end
+
+  def handle_mouse(%__MODULE__{} = m, %Mouse{kind: kind, button: "left", x: x, y: y})
+      when kind in ["down", "drag"] do
+    if transcript_visible?(m) and x == m.width - 1 and y < m.transcript.viewport,
+      do: jump_to_row(m, y),
+      else: m
+  end
+
+  def handle_mouse(m, %Mouse{}), do: m
+
   @doc "Applies a new terminal size."
   @spec resize(t(), non_neg_integer(), non_neg_integer()) :: t()
   def resize(model, width, height), do: sync(%{model | width: width, height: height})
@@ -1149,6 +1176,22 @@ defmodule YachTui.Model do
   defp transcript_width(m), do: max(m.width - 1, 0)
 
   defp transcript(m, fun), do: %{m | transcript: fun.(m.transcript)}
+
+  defp transcript_visible?(m),
+    do: m.dialogs == [] and m.picker == nil and m.usage_view == nil
+
+  defp scroll_transcript(m, delta),
+    do: sync(%{m | transcript: Transcript.scroll(m.transcript, delta)})
+
+  # The thumb spans the transcript rows, so a click maps its row to the same
+  # fraction of the scrollable range.
+  defp jump_to_row(m, y) do
+    t = m.transcript
+    rows = max(t.viewport - 1, 1)
+    bottom = max(Transcript.total_height(t) - t.viewport, 0)
+    offset = if t.viewport > 1, do: round(min(y, rows) * bottom / rows), else: bottom
+    sync(%{m | transcript: Transcript.scroll_to(t, offset)})
+  end
 
   defp toggle_reasoning(m),
     do: transcript(m, &Transcript.set_reasoning(&1, not &1.reasoning?))

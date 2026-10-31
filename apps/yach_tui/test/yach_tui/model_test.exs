@@ -2,12 +2,14 @@ defmodule YachTui.ModelTest do
   use ExUnit.Case, async: true
 
   alias ExRatatui.Event.Key
+  alias ExRatatui.Event.Mouse
   alias Sycophant.Message
   alias Sycophant.ToolCall
   alias Yach.Error.Invalid.SessionBusy
   alias Yach.Error.Invalid.SessionNotFound
   alias YachTui.Model
   alias YachTui.Picker
+  alias YachTui.Transcript
 
   @call %ToolCall{id: "c1", name: "read", arguments: %{"path" => "a.ex"}}
 
@@ -268,6 +270,68 @@ defmodule YachTui.ModelTest do
       assert {:noreply, %{focus: :transcript}, []} = Model.handle_key(m, key("tab"))
       assert {:noreply, ^m, []} = Model.handle_key(m, %Key{code: "x", kind: "release"})
     end
+  end
+
+  describe "handle_mouse/2" do
+    setup %{m: m} do
+      m = Model.resize(m, 80, 10)
+      %{m: overflowing(m)}
+    end
+
+    test "the wheel scrolls the transcript and stops following", %{m: m} do
+      assert m.transcript.follow?
+      bottom = m.transcript.scroll
+      assert bottom > 0
+
+      m = Model.handle_mouse(m, mouse("scroll_up", "", 0, 0))
+      assert m.transcript.scroll == bottom - 3
+      refute m.transcript.follow?
+
+      m = Model.handle_mouse(m, mouse("scroll_down", "", 0, 0))
+      assert m.transcript.scroll == bottom
+      assert m.transcript.follow?
+    end
+
+    test "scrolling past either end clamps", %{m: m} do
+      m =
+        Enum.reduce(1..20, m, fn _, m -> Model.handle_mouse(m, mouse("scroll_up", "", 0, 0)) end)
+
+      assert m.transcript.scroll == 0
+
+      m =
+        Enum.reduce(1..40, m, fn _, m -> Model.handle_mouse(m, mouse("scroll_down", "", 0, 0)) end)
+
+      assert m.transcript.follow?
+      assert m.transcript.scroll == Transcript.total_height(m.transcript) - m.transcript.viewport
+    end
+
+    test "clicking and dragging the scrollbar column jumps to that row", %{m: m} do
+      m = Model.handle_mouse(m, mouse("down", "left", 79, 0))
+      assert m.transcript.scroll == 0
+
+      m = Model.handle_mouse(m, mouse("drag", "left", 79, m.transcript.viewport - 1))
+      assert m.transcript.follow?
+      assert m.transcript.scroll == Transcript.total_height(m.transcript) - m.transcript.viewport
+    end
+
+    test "mouse events outside the scrollbar column leave the transcript alone", %{m: m} do
+      assert Model.handle_mouse(m, mouse("down", "left", 10, 2)) == m
+      assert Model.handle_mouse(m, mouse("down", "left", 79, m.transcript.viewport)) == m
+    end
+
+    test "a popup keeps the transcript still", %{m: m} do
+      m = %{m | picker: Picker.models([%{spec: "fake:m", name: "fake"}], "fake:m")}
+      assert Model.handle_mouse(m, mouse("scroll_up", "", 0, 0)) == m
+      assert Model.handle_mouse(m, mouse("down", "left", 79, 0)) == m
+    end
+
+    defp overflowing(m) do
+      t = Transcript.from_history([], 79, m.transcript.viewport, true)
+      t = Enum.reduce(1..20, t, &Transcript.notice(&2, "notice #{&1}"))
+      %{m | transcript: t}
+    end
+
+    defp mouse(kind, button, x, y), do: %Mouse{kind: kind, button: button, x: x, y: y}
   end
 
   describe "command completion" do

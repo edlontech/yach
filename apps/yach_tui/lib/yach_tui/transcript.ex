@@ -254,6 +254,21 @@ defmodule YachTui.Transcript do
     end
   end
 
+  @doc """
+  Scrolls to `offset` rows from the top, clamped to the content. Reaching the
+  bottom resumes following new entries.
+  """
+  @spec scroll_to(t(), integer()) :: t()
+  def scroll_to(t, offset) do
+    bottom = max(total_height(t) - t.viewport, 0)
+    scroll = offset |> max(0) |> min(bottom)
+    %{t | scroll: scroll, follow?: scroll == bottom}
+  end
+
+  @doc "Scrolls by `delta` rows, clamped to the content."
+  @spec scroll(t(), integer()) :: t()
+  def scroll(t, delta), do: scroll_to(t, t.scroll + delta)
+
   @doc "Applies a new pane size, re-measuring every entry when the width changed."
   @spec resize(t(), non_neg_integer(), non_neg_integer()) :: t()
   def resize(t, width, viewport) do
