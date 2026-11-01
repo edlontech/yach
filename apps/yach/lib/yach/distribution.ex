@@ -3,35 +3,38 @@ defmodule Yach.Distribution do
   Loopback Erlang distribution for the host and its plugin peers.
 
   The host becomes a distributed node with a random name and cookie bound to
-  127.0.0.1 through the default epmd. The cookie is set right after
-  `:net_kernel.start/2`; until then the node carries the default cookie from
-  `~/.erlang.cookie`, which `erl` creates if missing. Peers are started with `:peer` using the
-  bundled toolchain, the same cookie, fixed lean VM flags and only the code
-  paths handed to them, so they never see the host's applications.
+  127.0.0.1. No epmd daemon is used: `Yach.Distribution.Epmd` lets the host
+  listen on an OS-assigned port, and peers dial that port directly with
+  `-dist_listen false`, which also makes them hidden so plugins cannot reach
+  each other. The cookie is set right after `:net_kernel.start/2`; until then
+  the node carries the default cookie from `~/.erlang.cookie`, which `erl`
+  creates if missing. Peers are started with `:peer` using the bundled
+  toolchain, the same cookie, fixed lean VM flags and only the code paths
+  handed to them, so they never see the host's applications.
   """
 
+  alias Yach.Distribution.Epmd
   alias Yach.Toolchain
 
   @vm_flags ~w(+S 1 +SDcpu 1 +SDio 1 +P 32768 +Q 4096)
   @loopback {127, 0, 0, 1}
 
   @doc """
-  Makes this node distributed on loopback if it is not yet. An already
-  distributed node must be bound to loopback or plugin boot is refused.
+  Makes this node distributed on loopback if it is not yet. Distribution
+  started outside this module (for example `--sname`) refuses plugin boot.
   """
-  @spec ensure_started() :: :ok | {:error, :non_loopback | term()}
+  @spec ensure_started() :: :ok | {:error, :external_distribution | term()}
   def ensure_started do
     cond do
       not Node.alive?() -> start()
-      loopback?() and :net_kernel.longnames() -> :ok
-      true -> {:error, :non_loopback}
+      Epmd.port() -> :ok
+      true -> {:error, :external_distribution}
     end
   end
 
-  defp loopback?, do: Application.get_env(:kernel, :inet_dist_use_interface) == @loopback
-
   defp start do
     Application.put_env(:kernel, :inet_dist_use_interface, @loopback)
+    Application.put_env(:kernel, :epmd_module, Epmd)
     name = :"yach_#{Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)}@127.0.0.1"
 
     cookie = String.to_atom(Base.encode32(:crypto.strong_rand_bytes(32), padding: false))
@@ -60,7 +63,8 @@ defmodule Yach.Distribution do
       Toolchain.boot_args() ++
         Enum.flat_map(ebins, &["-pa", &1]) ++
         ["-setcookie", Atom.to_string(Node.get_cookie())] ++
-        ["-kernel", "inet_dist_use_interface", "{127,0,0,1}"] ++ @vm_flags
+        ["-start_epmd", "false", "-dist_listen", "false"] ++
+        ["-erl_epmd_port", Integer.to_string(Epmd.port())] ++ @vm_flags
 
     env =
       for {key, value} <- Toolchain.env(home),
