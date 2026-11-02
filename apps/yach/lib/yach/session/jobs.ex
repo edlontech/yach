@@ -71,7 +71,8 @@ defmodule Yach.Session.Jobs do
 
     {:ok,
      %{
-       job_timeout: Keyword.get(opts, :job_timeout, 1_800_000),
+       job_timeout:
+         Keyword.get_lazy(opts, :job_timeout, fn -> Yach.Settings.get("jobs.timeout") end),
        tasks: Registry.via({:tasks, session.id}),
        next: 1,
        jobs: %{},

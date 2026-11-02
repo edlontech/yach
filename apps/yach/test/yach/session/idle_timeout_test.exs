@@ -28,9 +28,7 @@ defmodule Yach.Session.IdleTimeoutTest do
   end
 
   defp idle_timeout(ms) do
-    previous = Application.fetch_env!(:yach, Yach.Team)
-    Application.put_env(:yach, Yach.Team, Keyword.put(previous, :idle_timeout, ms))
-    on_exit(fn -> Application.put_env(:yach, Yach.Team, previous) end)
+    Yach.SettingsHelper.put_settings([{"team.idle_timeout", "#{ms}ms"}])
   end
 
   defp start_root(cwd) do

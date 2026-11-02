@@ -17,7 +17,7 @@ defmodule Yach.Tools.Bash do
     %Sycophant.Tool{
       name: "bash",
       description:
-        "Run a shell command in the session working directory. Output keeps only the last #{max_lines} lines / 50KB, " <>
+        "Run a shell command in the session working directory. Output keeps only the last #{max_lines} lines / #{Output.size()}, " <>
           "so pipe through head, tail or grep when you only need part of it. " <>
           "Set background: true to start a background job and keep working.",
       parameters: %{

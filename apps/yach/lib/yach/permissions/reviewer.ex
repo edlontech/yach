@@ -5,14 +5,14 @@ defmodule Yach.Permissions.Reviewer do
   alias Yach.Tool.Entry
   @type verdict :: %{outcome: :allow | :deny, risk_level: String.t(), rationale: String.t()}
 
-  @doc "Selects an override, the ChatGPT plan reviewer, or the session model."
+  @doc "Selects the `defaults.reviewer_model` setting, the ChatGPT plan reviewer, or the session model."
   @spec model(String.t()) :: String.t()
   def model(session_model) do
-    case System.get_env("YACH_REVIEWER_MODEL") do
-      override when is_binary(override) and override != "" ->
+    case Yach.Settings.get("defaults.reviewer_model") do
+      override when is_binary(override) ->
         override
 
-      _ ->
+      nil ->
         case ChatGPT.status() do
           {:signed_in, %{plan_usage?: true}} -> "chatgpt:codex-auto-review"
           _ -> session_model

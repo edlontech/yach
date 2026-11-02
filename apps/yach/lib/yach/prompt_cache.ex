@@ -1,15 +1,15 @@
 defmodule Yach.PromptCache do
   @moduledoc """
-  Prompt cache settings from `config :yach, :prompt_cache`.
+  Prompt cache behaviour from the `prompt_cache.*` settings.
 
-    * `:retention` maps a model spec prefix (the text before the first `:`)
-      to Sycophant's `cache_retention`, for example
-      `[anthropic: "1h", openai: "24h"]`. Default `[]`. `chatgpt:` models
-      never get retention: Sycophant drops it on the ChatGPT plan route.
-    * `:keepalive_window` is how long, in ms, an idle root session is kept
-      warm after a completed turn. `0` disables pings. Default 15 minutes.
-    * `:keepalive_interval` is the time, in ms, between pings. Default 270
-      seconds, inside Anthropic's 5 minute TTL.
+    * `retention.anthropic` and `retention.openai` set Sycophant's
+      `cache_retention` for models whose spec starts with that provider.
+      `chatgpt:` models never get retention: Sycophant drops it on the
+      ChatGPT plan route.
+    * `keepalive_window` is how long an idle root session is kept warm after
+      a completed turn. `0s` disables pings.
+    * `keepalive_interval` is the time between pings, by default inside
+      Anthropic's 5 minute TTL.
 
   Any configured retention turns pings off: `"1h"` and `"24h"` already cover
   the window, and `"none"` disables caching, so there is nothing to warm.
@@ -22,11 +22,13 @@ defmodule Yach.PromptCache do
   def retention("chatgpt:" <> _slug), do: nil
 
   def retention(model) do
-    provider = model |> String.split(":", parts: 2) |> hd()
+    case model |> String.split(":", parts: 2) |> hd() do
+      provider when provider in ~w(anthropic openai) ->
+        Yach.Settings.get("prompt_cache.retention." <> provider)
 
-    Enum.find_value(config(:retention, []), fn {key, value} ->
-      if to_string(key) == provider, do: value
-    end)
+      _other ->
+        nil
+    end
   end
 
   @doc "Expected cache lifetime in ms after the last request, or nil when caching is disabled."
@@ -43,13 +45,10 @@ defmodule Yach.PromptCache do
   @doc "`{interval, window}` in ms for idle pings, or `:off`."
   @spec keepalive(String.t()) :: {pos_integer(), pos_integer()} | :off
   def keepalive(model) do
-    window = config(:keepalive_window, :timer.minutes(15))
+    window = Yach.Settings.get("prompt_cache.keepalive_window")
 
     if window > 0 and is_nil(retention(model)),
-      do: {config(:keepalive_interval, :timer.seconds(270)), window},
+      do: {Yach.Settings.get("prompt_cache.keepalive_interval"), window},
       else: :off
   end
-
-  defp config(key, default),
-    do: Keyword.get(Application.get_env(:yach, :prompt_cache, []), key, default)
 end

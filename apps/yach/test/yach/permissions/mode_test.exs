@@ -12,16 +12,10 @@ defmodule Yach.Permissions.ModeTest do
     assert [:auto, :yolo, :ask] == Enum.map([:ask, :auto, :yolo], &Mode.next/1)
   end
 
-  test "environment default falls back to ask for invalid input" do
-    old = System.get_env("YACH_MODE")
-
-    on_exit(fn ->
-      if old, do: System.put_env("YACH_MODE", old), else: System.delete_env("YACH_MODE")
-    end)
-
-    System.put_env("YACH_MODE", "auto")
-    assert Mode.default() == :auto
-    System.put_env("YACH_MODE", "invalid")
+  test "the defaults.mode setting is the default, falling back to ask when unset" do
+    Yach.SettingsHelper.put_settings([])
     assert Mode.default() == :ask
+    Yach.Settings.set("defaults.mode", "auto")
+    assert Mode.default() == :auto
   end
 end

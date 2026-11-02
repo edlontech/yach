@@ -3,16 +3,9 @@ defmodule Yach.PromptCacheTest do
 
   alias Yach.PromptCache
 
-  defp prompt_cache(opts) do
-    previous = Application.get_env(:yach, :prompt_cache)
-    Application.put_env(:yach, :prompt_cache, opts)
+  import Yach.SettingsHelper, only: [put_settings: 1]
 
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:yach, :prompt_cache, previous),
-        else: Application.delete_env(:yach, :prompt_cache)
-    end)
-  end
+  defp prompt_cache(pairs), do: put_settings(for {k, v} <- pairs, do: {"prompt_cache." <> k, v})
 
   test "defaults keep root sessions warm for 15 minutes with a 5 minute ttl" do
     prompt_cache([])
@@ -23,7 +16,7 @@ defmodule Yach.PromptCacheTest do
   end
 
   test "retention is keyed by the model spec prefix and turns pings off" do
-    prompt_cache(retention: [anthropic: "1h", openai: "24h"])
+    prompt_cache([{"retention.anthropic", "1h"}, {"retention.openai", "24h"}])
 
     assert PromptCache.retention("anthropic:claude") == "1h"
     assert PromptCache.ttl("anthropic:claude") == 3_600_000
@@ -36,7 +29,7 @@ defmodule Yach.PromptCacheTest do
   end
 
   test "the ChatGPT plan route ignores retention and keeps pinging" do
-    prompt_cache(retention: [chatgpt: "24h", openai: "24h"])
+    prompt_cache([{"retention.openai", "24h"}])
 
     assert PromptCache.retention("chatgpt:gpt-5") == nil
     assert PromptCache.ttl("chatgpt:gpt-5") == 300_000
@@ -44,14 +37,14 @@ defmodule Yach.PromptCacheTest do
   end
 
   test "retention none disables keepalive and indicator ttl" do
-    prompt_cache(retention: [anthropic: "none"])
+    prompt_cache([{"retention.anthropic", "none"}])
 
     assert PromptCache.keepalive("anthropic:claude") == :off
     assert PromptCache.ttl("anthropic:claude") == nil
   end
 
   test "a zero window disables keepalive" do
-    prompt_cache(keepalive_window: 0, keepalive_interval: 50)
+    prompt_cache([{"keepalive_window", "0s"}, {"keepalive_interval", "50ms"}])
 
     assert PromptCache.keepalive("anthropic:claude") == :off
   end

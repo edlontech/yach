@@ -52,7 +52,6 @@ defmodule YachTui.Transcript do
   @gap 1
   @boxed [:user, :assistant, :reasoning, :tool]
   @result_lines 200
-  @collapsed_result_lines 5
   @dim %Style{modifiers: [:dim]}
 
   # Truecolor backgrounds tuned for dark terminal themes.
@@ -279,6 +278,10 @@ defmodule YachTui.Transcript do
 
     scroll_into_view(%{t | entries: entries, width: width, viewport: viewport})
   end
+
+  @doc "Measures every entry again, after something that changes rendering."
+  @spec remeasure(t()) :: t()
+  def remeasure(t), do: scroll_into_view(%{t | entries: Enum.map(t.entries, &measure(&1, t))})
 
   @doc "Widgets with their heights, ready for a `WidgetList`."
   @spec items(t()) :: [{ExRatatui.widget(), non_neg_integer()}]
@@ -559,8 +562,9 @@ defmodule YachTui.Transcript do
         ""
 
       lines ->
-        hidden = length(lines) - @collapsed_result_lines
-        kept = lines |> Enum.take(-@collapsed_result_lines) |> Enum.map(&truncate(&1, width - 2))
+        collapsed = Yach.Settings.get("tui.collapsed_result_lines")
+        hidden = length(lines) - collapsed
+        kept = lines |> Enum.take(-collapsed) |> Enum.map(&truncate(&1, width - 2))
         hint = if hidden > 0, do: ["… #{hidden} earlier lines"], else: []
         "\n" <> Enum.join(hint ++ kept, "\n")
     end

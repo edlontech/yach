@@ -30,13 +30,13 @@ Export `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, then run from the repository roo
 mix yach
 ```
 
-A new session reuses the model, permission mode and reasoning effort of the most recently used session; the first run falls back to `YACH_MODEL` and `YACH_MODE`, then to the first model available for your keys and to ask. `--model openai:gpt-4o-mini` overrides that, `--cwd dir` points a new session at another project and `--resume SESSION_ID` reopens a saved one with the model it last used. While the TUI runs, logs go to `~/.yach/logs/tui.log`.
+A new session takes its model, permission mode and reasoning effort from the `defaults.*` [settings](#settings) when set, otherwise from the most recently used session; the first run falls back to the first model available for your keys and to ask. `--model openai:gpt-4o-mini` overrides that, `--cwd dir` points a new session at another project and `--resume SESSION_ID` reopens a saved one with the model it last used. While the TUI runs, logs go to `~/.yach/logs/tui.log`.
 
 - **Prompt:** type and press Enter. Shift-Enter or Alt-Enter inserts a newline; pasting multi-line text works. Try `add a @doc to Yach.Session.status/1` and watch the `read` and `edit` calls appear, then check `git diff`.
 - **Follow-ups:** prompts sent while a turn runs are queued above the input and start in order when it finishes.
 - **Focus:** Tab moves from the input to the transcript (Up/Down/PageUp/PageDown select, Enter expands a tool call or reasoning block), then to the queue when it is not empty (Delete or Backspace removes the selected prompt), then back to the input. Esc returns to the input.
 - **Mouse:** the wheel scrolls the transcript and dragging the scrollbar on the right edge jumps through the history. While mouse reporting is on, hold Shift (Option in iTerm2) to select text with the terminal's own selection.
-- **Permission mode:** Shift-Tab or `/permissions-mode` cycles ask (dim), auto (yellow) and yolo (red) in the status line; `/permissions-mode auto` sets one directly. Start with `--mode`, or set `YACH_MODE` for fresh sessions. A new session otherwise reuses the mode of the last one; `/new` and `/fork` inherit it.
+- **Permission mode:** Shift-Tab or `/permissions-mode` cycles ask (dim), auto (yellow) and yolo (red) in the status line; `/permissions-mode auto` sets one directly. Start with `--mode`, or set `defaults.mode` in `/settings` for fresh sessions. A new session otherwise reuses the mode of the last one; `/new` and `/fork` inherit it.
 - **Cancel:** Esc in the input cancels the running turn; queued prompts are kept.
 - **Questions:** the model's `ask_user_question` calls open one panel per question right below the input box, shrinking the transcript instead of covering it. Up/Down move, Space toggles an option in a multi-select, Enter answers, the last row lets you type your own answer and Esc cancels the tool call.
 - **Reasoning:** model thinking stays in the transcript (also when resuming) as a collapsed block. Ctrl-T or `/thinking` hides or shows all of it; the status line says `thinking hidden` while it is off.
@@ -44,7 +44,7 @@ A new session reuses the model, permission mode and reasoning effort of the most
 - **Background jobs:** `bash` and `codemode` can run without blocking. The status line shows `jobs <n>` while jobs run; finished jobs appear as header-only notices. See [Background jobs](#background-jobs) for controls and limits.
 - **Version control:** the status line shows the repository the session runs in: `git <branch>` or `jj <bookmark>` (the change id when no bookmark is set), plus `±<n>` when files differ from the last commit. A colocated Jujutsu workspace reports as `jj`; a directory outside any repository shows nothing. It refreshes every few seconds while the TUI is attached and when a turn ends.
 - **Reasoning effort:** `/effort high` sets the session's effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`), bare `/effort` cycles it and `/effort default` clears it so the provider default applies. It is persisted with the session, reused by a new session, inherited by `/new` and `/fork`, shown as `effort <level>` in the status line, and ignored for models LLMDB marks as non-reasoning. The auto-mode reviewer and compaction keep the provider default.
-- **Commands:** `/models` picks a model for the current session from the providers you have keys for (type to filter, Enter to select; it is persisted with the session), `/new` starts a fresh session with the same model and directory, `/resume` picks a saved session, `/fork` picks an earlier message and opens a new branch from it, `/skills` (or `/skill`) opens a filterable skill popup (Space turns a skill on or off, Enter arms the selected one, Esc closes it), `/skill <name>` arms one so the next prompt carries its instructions, `/usage` opens your token and cost history across sessions (←/→ switches between Day, Model and Project, ↑/↓ cycles today, 7d, 30d and all, Esc closes; ChatGPT-plan usage is shown as a separate plan cost, `≥` marks totals with unpriced calls, and history starts from the version that introduced `/usage`), `/thinking` toggles reasoning, `/codemode` turns the script tool on or off (see [Codemode](#codemode)), `/quit` (or Ctrl-C) restores the terminal and exits.
+- **Commands:** `/models` picks a model for the current session from the providers you have keys for (type to filter, Enter to select; it is persisted with the session), `/new` starts a fresh session with the same model and directory, `/resume` picks a saved session, `/fork` picks an earlier message and opens a new branch from it, `/skills` (or `/skill`) opens a filterable skill popup (Space turns a skill on or off, Enter arms the selected one, Esc closes it), `/skill <name>` arms one so the next prompt carries its instructions, `/usage` opens your token and cost history across sessions (←/→ switches between Day, Model and Project, ↑/↓ cycles today, 7d, 30d and all, Esc closes; ChatGPT-plan usage is shown as a separate plan cost, `≥` marks totals with unpriced calls, and history starts from the version that introduced `/usage`), `/thinking` toggles reasoning, `/settings` views and changes [settings](#settings), `/codemode` turns the script tool on or off (see [Codemode](#codemode)), `/quit` (or Ctrl-C) restores the terminal and exits.
 - **Skills:** folders with a `SKILL.md` (frontmatter `name` and `description`, then markdown) under `<project>/.yach/skills`, `<project>/.agents/skills`, `~/.yach/skills` or `~/.agents/skills`, in that precedence. Every request lists them in the system prompt; the model loads one with the `skill` tool (by name), or by reading its `SKILL.md` when an agent's tool allowlist leaves `skill` out, and the transcript shows `skill loaded: <name>` whether the model or `/skill` loaded it. Skills turned off in `/skills` stay on disk but are left out of the system prompt and cannot be armed until they are turned back on.
 - **AGENTS.md:** `~/.yach/AGENTS.md` and, once the project is trusted, `<project>/AGENTS.md` are re-read on every request and appended to the system prompt, global first.
 
@@ -56,6 +56,34 @@ Process.exit(Yach.Session.Registry.whereis({:server, id}), :kill)
 ```
 
 The TUI shows `session recovered` and the next prompt works without restarting. `Yach.Sessions.list/0` returns the most recently updated session first, so this targets the session you are using.
+
+## Settings
+
+`/settings` opens a filterable list of every setting with its value; changed values are highlighted next to their default. Enter flips an on/off setting or cycles a choice, and for anything else it closes the list and puts `/settings <key> <current value>` in the input to edit. Delete resets the selected setting. `/settings <key> <value>` sets one directly, and `/settings <key> default` resets it.
+
+| Key | Default | What it does |
+|---|---|---|
+| `defaults.model`, `defaults.mode`, `defaults.effort` | unset | model, permission mode and effort for new sessions; unset reuses the last session's |
+| `defaults.reviewer_model` | unset | auto-mode reviewer model |
+| `tools.timeout` | 5m | deadline of one tool call |
+| `tools.output_max_lines`, `tools.output_max_bytes` | 2000, 50000 | tool output kept, from the tail |
+| `tools.codemode` | off | the [codemode](#codemode) tool |
+| `jobs.timeout` | 30m | deadline of a [background job](#background-jobs) |
+| `compaction.threshold` | 0.8 | compact when context reaches this share of the window |
+| `compaction.tail_tokens` | 20000 | recent tokens compaction keeps verbatim |
+| `prompt_cache.*` | | see [Prompt cache](#prompt-cache) |
+| `team.*` | | see [Agents](#agents) |
+| `tui.show_thinking` | on | reasoning visible when the TUI starts |
+| `tui.mouse_capture` | on | mouse scrolling; turn off to select text without Shift |
+| `tui.collapsed_result_lines` | 5 | lines a collapsed tool result shows |
+
+Settings are stored in `~/.yach/settings.exs`, which holds only the values you changed as a nested keyword list:
+
+```elixir
+[compaction: [threshold: 0.7], jobs: [timeout: "1h"], tui: [show_thinking: false]]
+```
+
+Durations are written like `90s`, `5m`, `1h` or `4m30s`. You can edit the file by hand. It is read as data and never run, so only literal values work. The file is re-read when `/settings` opens, and a mistyped key or invalid value is ignored and reported there. `/settings` rewrites the file without its comments, but keeps entries it does not understand. Tool and job timeouts apply to sessions started or resumed afterwards, `tui.mouse_capture` and `tui.show_thinking` on the next launch, and everything else right away. The tool descriptions the model sees pick up new output limits on restart.
 
 ## Agents
 
@@ -148,18 +176,7 @@ session, labeled `[handle]`. Leaving the team with `/new`, `/resume` or `/fork`
 while agents are running never blocks; after switching, a transcript line warns
 `N agents still running in the previous team; their questions will fail until you return`.
 
-Team limits live in application config, not settings:
-
-```elixir
-config :yach, Yach.Team,
-  depth: 3,
-  live: 8,
-  generating: 4,
-  max_hops: 6,
-  sends_per_turn: 5,
-  budget_warning: 0.8,
-  idle_timeout: :timer.minutes(5)
-```
+Team limits are the `team.*` [settings](#settings): `depth` (3), `live` (8), `generating` (4), `max_hops` (6), `sends_per_turn` (5), `budget_warning` (0.8) and `idle_timeout` (5m).
 
 The root is depth 1; live caps agents per team, and generating caps simultaneous
 agent model requests (the root never takes a slot). Messaging is limited by
@@ -195,7 +212,7 @@ Every effective tool call passes through Cedar permission rules after plugin hoo
 - **auto**: calls that would ask go to a read-only reviewer. A denial returns its rationale and an instruction not to work around it. Three consecutive denials, or ten in the last fifty reviews, stop the turn with `review_breaker`; a new prompt resets the counters. Reviewer failure falls back to the dialog within the same 120-second hook budget.
 - **yolo**: bypasses all permission checks, including explicit forbids and protected-file prompts. Use only when you intend unrestricted tool execution.
 
-Set a mode with `mix yach --mode auto`, `YACH_MODE=auto`, `/permissions-mode auto`, or cycle with `/permissions-mode` or Shift-Tab. Modes persist on resume; `--resume ID --mode ask` overrides the saved mode. A new session starts from the mode of the last one unless `--mode` or `YACH_MODE` says otherwise, and `/new` and `/fork` inherit it.
+Set a mode with `mix yach --mode auto`, `/settings defaults.mode auto`, `/permissions-mode auto`, or cycle with `/permissions-mode` or Shift-Tab. Modes persist on resume; `--resume ID --mode ask` overrides the saved mode. A new session starts from the mode of the last one unless `--mode` or the `defaults.mode` setting says otherwise, and `/new` and `/fork` inherit it.
 
 ### Rules and trust
 
@@ -232,30 +249,23 @@ when { context has agent && context.agent == "researcher" };
 
 Outside yolo, `edit` and `write` targeting Yach control files require a human even if a permit matches: `permissions.cedar`, `plugins.exs`, `mcp.exs`, `auto_review.md`, and `AGENTS.md` under global or project `.yach`, plus `~/.config/mcp/mcp.json` and `<project>/.mcp.json`. Case-only variants are conservatively protected too. This does not detect writes through `bash`; those rely on the rules and reviewer risk policy.
 
-The reviewer receives a compacted untrusted transcript and the pending action, may use only `read`, and has at most four tool rounds and 60 seconds. `YACH_REVIEWER_MODEL` overrides its model; otherwise a signed-in ChatGPT plan uses `chatgpt:codex-auto-review`, falling back to the session model when no plan is available. Replace the shipped risk policy with `~/.yach/auto_review.md`. This replaces the whole prompt: retain the shipped policy's untrusted-transcript instructions and JSON output contract in your override. The reviewer may read any file the main agent can read, and its model provider receives that content. It is not a sandbox and can still be misled by untrusted content.
+The reviewer receives a compacted untrusted transcript and the pending action, may use only `read`, and has at most four tool rounds and 60 seconds. The `defaults.reviewer_model` setting overrides its model; otherwise a signed-in ChatGPT plan uses `chatgpt:codex-auto-review`, falling back to the session model when no plan is available. Replace the shipped risk policy with `~/.yach/auto_review.md`. This replaces the whole prompt: retain the shipped policy's untrusted-transcript instructions and JSON output contract in your override. The reviewer may read any file the main agent can read, and its model provider receives that content. It is not a sandbox and can still be misled by untrusted content.
 
 Decisions are recorded in tool-result `metadata["permission"]` (`outcome`, `by`, `policies`, `rationale`) and the `[:yach, :permissions, :decide]` telemetry span, without tool arguments in telemetry. `safety: false` in `plugins.exs` still removes the core permission hook entirely so a plugin can replace it.
 
 ## Prompt cache
 
-Each session sends a stable prompt cache key, so consecutive turns read the provider's cache instead of paying for the whole prompt again. Cache settings live in application config:
+Each session sends a stable prompt cache key, so consecutive turns read the provider's cache instead of paying for the whole prompt again. Cache behaviour comes from the `prompt_cache.*` [settings](#settings): `keepalive_window` (15m, `0s` disables pings), `keepalive_interval` (4m30s), `retention.anthropic` and `retention.openai` (unset).
 
-```elixir
-config :yach, :prompt_cache,
-  retention: [],                          # e.g. [anthropic: "1h", openai: "24h"]
-  keepalive_window: :timer.minutes(15),   # 0 disables keepalive pings
-  keepalive_interval: :timer.seconds(270)
-```
+Retention is sent on every request to `anthropic:` or `openai:` models. `chatgpt:` models ignore it, because the ChatGPT plan route does not accept a retention setting. Anthropic accepts `5m`, `1h` or `none` (caching off) and OpenAI `in-memory` or `24h`; an OpenAI model that does not support the value fails its requests. Anthropic `"1h"` cache writes cost 2x the input price instead of 1.25x. Any configured retention turns keepalive pings off for that provider.
 
-`retention` maps a model spec prefix (the text before the first `:`) to the provider's cache retention, sent on every request to that provider. `chatgpt:` models ignore it, because the ChatGPT plan route does not accept a retention setting. Valid values are Anthropic `"5m"`, `"1h"` or `"none"` (caching off) and OpenAI `"in-memory"` or `"24h"` where the model supports it; anything else makes every request to that provider fail. Anthropic `"1h"` cache writes cost 2x the input price instead of 1.25x. Any configured retention turns keepalive pings off for that provider.
-
-After a completed turn, an idle root session sends a keepalive request every `keepalive_interval` until `keepalive_window` has passed (by default at 4.5, 9 and 13.5 minutes), so the cache is still warm when you come back. A ping replays the session's exact prompt plus one short user message that is never persisted or shown, and it is cancelled as soon as the provider starts streaming. Each ping costs a cache read of the prompt, a cache write of the last reply plus the ping message, and the output produced before the first streamed chunk; on reasoning models that can include hidden reasoning tokens. A new prompt, compaction or job notice cancels a pending ping, and a ping that fails stops keepalive until the next completed turn. Team agents are never pinged. Pings run `before_model` hooks like any model request, count against ChatGPT plan limits, and are not recorded in `/usage`. Set `keepalive_window: 0` to turn them off.
+After a completed turn, an idle root session sends a keepalive request every `keepalive_interval` until `keepalive_window` has passed (by default at 4.5, 9 and 13.5 minutes), so the cache is still warm when you come back. A ping replays the session's exact prompt plus one short user message that is never persisted or shown, and it is cancelled as soon as the provider starts streaming. Each ping costs a cache read of the prompt, a cache write of the last reply plus the ping message, and the output produced before the first streamed chunk; on reasoning models that can include hidden reasoning tokens. A new prompt, compaction or job notice cancels a pending ping, and a ping that fails stops keepalive until the next completed turn. Team agents are never pinged. Pings run `before_model` hooks like any model request, count against ChatGPT plan limits, and are not recorded in `/usage`. Set `prompt_cache.keepalive_window` to `0s` to turn them off.
 
 The status line shows `cache warm` after each model response and switches to `cache cold` once the cache is expected to have expired: 5 minutes after the last request, or the configured retention. It is an estimate; the provider decides when an entry is evicted. Sessions with retention `"none"` show no indicator.
 
 ## Background jobs
 
-Set `"background": true` on `bash` or `codemode` to run a command or script without blocking. The result gives a session-local job id such as `"j1"`. Commands expected to take longer than a minute should run in the background; the default job timeout is 30 minutes. A background codemode script runs as a whole under the job timeout, but each of its nested calls is still capped by the tool timeout (`tool_timeout`, 5 minutes by default). Nested calls, including `jobs`, run as `<job id>/<n>` and are listed in the finish notice's `metadata["nested_calls"]`. Background calls use the same hooks, permission rules and project trust checks as foreground calls; they are not sandboxed.
+Set `"background": true` on `bash` or `codemode` to run a command or script without blocking. The result gives a session-local job id such as `"j1"`. Commands expected to take longer than a minute should run in the background; the job timeout is the `jobs.timeout` setting, 30 minutes by default. A background codemode script runs as a whole under the job timeout, but each of its nested calls is still capped by the tool timeout (the `tools.timeout` setting, 5 minutes by default). Nested calls, including `jobs`, run as `<job id>/<n>` and are listed in the finish notice's `metadata["nested_calls"]`. Background calls use the same hooks, permission rules and project trust checks as foreground calls; they are not sandboxed.
 
 Use the `jobs` tool with `"action": "list"`, or `"output"`, `"wait"` or `"kill"` with an `"id"`. `wait` returns before the call's deadline even if the job is still running; output is capped like foreground `bash` output. A `wait` or `kill` result means no separate notice for that job. Otherwise, a finished job posts a notice with its output to the session. If a turn is running, the notice goes with its next model request; if the session is idle, the runtime starts a turn with it. The TUI shows only the notice header, and `jobs <n>` in the status line counts running jobs.
 
@@ -263,7 +273,7 @@ Jobs die with the session and are reported as `[job <id> interrupted: ...]` on r
 
 ## Codemode
 
-`/codemode on` adds a `codemode` tool that lets the model write an Elixir script which calls the other tools, so it can chain calls and filter large output before any of it reaches the context. While it is on, the system prompt tells the model when to prefer it over direct calls (dependent calls, large output to filter, several similar calls) with a short example. It is off by default, the choice is persisted for every session, `/codemode off` removes the tool from the next request and bare `/codemode` toggles it.
+`/codemode on` adds a `codemode` tool that lets the model write an Elixir script which calls the other tools, so it can chain calls and filter large output before any of it reaches the context. While it is on, the system prompt tells the model when to prefer it over direct calls (dependent calls, large output to filter, several similar calls) with a short example. It is off by default, the choice is saved as the `tools.codemode` setting for every session, `/codemode off` removes the tool from the next request and bare `/codemode` toggles it.
 
 Scripts run in a [Dune](https://hexdocs.pm/dune) sandbox: pure Elixir only, no files, processes or network, with a reduction and memory cap and the tool's deadline. The only way out is `Tools.call("name", %{"arg" => value})`, which returns the tool's text output or ends the script with the tool's error, and `Tools.many([{"name", args}, ...])`, which runs several calls at once and returns `{:ok, text}` or `{:error, message}` per call in order. Nested calls appear in the transcript as `<call id>/<n>`, pass through hooks and permission rules exactly like direct calls, and cannot run `codemode`. The model receives the script's stdout followed by `=> <last value>`, capped like `bash` output. Only the script's tool result is persisted; its nested calls are listed in that result's `metadata["nested_calls"]`.
 

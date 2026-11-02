@@ -10,13 +10,11 @@ defmodule Yach.Permissions.Mode do
   def parse("yolo"), do: {:ok, :yolo}
   def parse(_), do: :error
 
-  @doc "Uses YACH_MODE for fresh sessions, falling back to ask."
+  @doc "Uses the `defaults.mode` setting for fresh sessions, falling back to ask."
   @spec default() :: t()
   def default do
-    case parse(System.get_env("YACH_MODE")) do
-      {:ok, mode} -> mode
-      :error -> :ask
-    end
+    {:ok, mode} = parse(Yach.Settings.get("defaults.mode"))
+    mode
   end
 
   @doc "Cycles ask, auto, yolo."

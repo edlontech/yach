@@ -5,7 +5,7 @@ defmodule YachTui.App do
 
   It routes terminal input and session events into the Model, runs the
   effects the Model returns against `Yach.Session`, `Yach.Sessions`,
-  `Yach.Team`, `Yach.Auth.ChatGPT` and `Yach.Auth.ApiKey`, and
+  `Yach.Team`, `Yach.Settings`, `Yach.Auth.ChatGPT` and `Yach.Auth.ApiKey`, and
   feeds each outcome back with `YachTui.Model.effect_result/3`. These are the
   only side effects in the client besides headless measurement.
 
@@ -38,7 +38,8 @@ defmodule YachTui.App do
         textarea: ExRatatui.textarea_new(),
         width: width,
         height: height,
-        login: Keyword.get(opts, :login, false)
+        login: Keyword.get(opts, :login, false),
+        show_thinking: Yach.Settings.get("tui.show_thinking")
       )
 
     {:ok, run(model, effects)}
@@ -161,6 +162,20 @@ defmodule YachTui.App do
     do: Catalog.set_tool_enabled(model.cwd, server, tool, enabled?)
 
   defp execute({:skill, name, enabled?}, _model), do: Yach.Skills.set_enabled(name, enabled?)
+
+  defp execute({:open_picker, :settings}, _model) do
+    problems =
+      case Yach.Settings.load() do
+        {:ok, warnings} -> warnings
+        {:error, message} -> ["#{Yach.Settings.path()}: #{message}"]
+      end
+
+    {Yach.Settings.list(), problems}
+  end
+
+  defp execute({:set_setting, key, value}, _model), do: Yach.Settings.set(key, value)
+  defp execute({:cycle_setting, key}, _model), do: Yach.Settings.cycle(key)
+  defp execute({:reset_setting, key}, _model), do: Yach.Settings.reset(key)
 
   defp execute({:set_model, spec}, model), do: Session.set_model(model.session_id, spec)
   defp execute({:set_mode, mode}, model), do: Session.set_mode(model.session_id, mode)

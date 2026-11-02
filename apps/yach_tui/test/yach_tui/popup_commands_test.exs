@@ -237,6 +237,39 @@ defmodule YachTui.PopupCommandsTest do
     assert [%{status: :stopped}] = Yach.Team.roster(root)
   end
 
+  @tag :tmp_dir
+  test "/settings lists, toggles, resets, pre-fills edits and sets directly", %{tmp_dir: cwd} do
+    Yach.SettingsHelper.put_settings([])
+    {_id, pid} = start_app(cwd: cwd)
+
+    submit(pid, "/settings")
+    assert_screen(pid, "settings")
+    for char <- String.graphemes("codemode"), do: press(pid, char)
+    assert_screen(pid, "tools.codemode")
+
+    press(pid, "enter")
+    eventually(fn -> Yach.Settings.get("tools.codemode") == true end)
+    assert state(pid).picker.kind == :settings
+
+    press(pid, "delete")
+    eventually(fn -> Yach.Settings.get("tools.codemode") == false end)
+
+    for _ <- 1..8, do: press(pid, "backspace")
+    for char <- String.graphemes("jobs.timeout"), do: press(pid, char)
+    assert_screen(pid, "jobs.timeout")
+    press(pid, "enter")
+    eventually(fn -> state(pid).picker == nil end)
+    assert ExRatatui.textarea_get_value(state(pid).textarea) == "/settings jobs.timeout 30m"
+
+    for _ <- 1..3, do: press(pid, "backspace")
+    submit(pid, "1h")
+    eventually(fn -> Yach.Settings.get("jobs.timeout") == 3_600_000 end)
+    assert_screen(pid, "jobs.timeout set to 1h")
+
+    submit(pid, "/settings jobs.timeout soon")
+    assert_screen(pid, "expected a duration")
+  end
+
   defp start_app(opts) do
     id = start_session(opts)
     :ok = Session.subscribe(id)

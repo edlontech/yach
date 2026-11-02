@@ -7,8 +7,8 @@ defmodule Yach.Tools do
   tasks. The entries live as long as this process, which is the same contract a
   plugin node proxy or an MCP client follows for the tools it provides.
 
-  `Yach.Tools.Codemode` is registered at startup only when the global
-  `codemode` setting is on; `set_codemode/1` changes the registration at
+  `Yach.Tools.Codemode` is registered at startup only when the
+  `tools.codemode` setting is on; `set_codemode/1` changes the registration at
   runtime and `/codemode` persists the choice, so every session sees the tool
   from its next request or not at all.
   """
@@ -45,7 +45,7 @@ defmodule Yach.Tools do
   @impl true
   def init(_opts) do
     modules =
-      if Yach.Store.setting("codemode") == "on", do: [@codemode | builtins()], else: builtins()
+      if Yach.Settings.get("tools.codemode"), do: [@codemode | builtins()], else: builtins()
 
     Enum.find_value(modules, {:ok, nil}, fn module ->
       case Registry.register(Entry.from_module(module)) do

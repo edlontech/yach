@@ -78,9 +78,7 @@ defmodule Yach.TeamSlotsTest do
   end
 
   defp generating(limit) do
-    previous = Application.fetch_env!(:yach, Yach.Team)
-    Application.put_env(:yach, Yach.Team, Keyword.put(previous, :generating, limit))
-    on_exit(fn -> Application.put_env(:yach, Yach.Team, previous) end)
+    Yach.SettingsHelper.put_settings([{"team.generating", to_string(limit)}])
   end
 
   defp start_root(cwd) do

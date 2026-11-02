@@ -35,7 +35,7 @@ defmodule YachTui.CLI do
       YachTui.App.start_link(
         session_id: id,
         login: not Yach.Models.any_configured?(),
-        mouse_capture: true
+        mouse_capture: Yach.Settings.get("tui.mouse_capture")
       )
 
     ref = Process.monitor(pid)
@@ -52,9 +52,9 @@ defmodule YachTui.CLI do
   Starts a session from `--model`, `--cwd` and `--mode`, or resumes the
   session given by `--resume`.
 
-  A new session reuses the model, permission mode and reasoning effort of the
-  most recently used session. `--model` and `--mode`, and `YACH_MODEL` and
-  `YACH_MODE` for the two settings they cover, take precedence.
+  A new session takes its model, permission mode and reasoning effort from
+  `--model` and `--mode`, then the `defaults.*` settings, then the most
+  recently used session.
   """
   @spec open_session(keyword()) :: {:ok, String.t()} | {:error, term()}
   def open_session(opts) do
@@ -95,14 +95,14 @@ defmodule YachTui.CLI do
   defp model(nil, nil),
     do:
       {:ok,
-       last_used(:model) || System.get_env("YACH_MODEL") || first_available() ||
+       Yach.Settings.get("defaults.model") || last_used(:model) || first_available() ||
          @placeholder_model}
 
   defp first_available, do: Yach.Models.available() |> List.first() |> then(&(&1 && &1.spec))
 
-  # `--mode` wins, then YACH_MODE, then the mode the last session ran with.
+  # `--mode` wins, then the defaults.mode setting, then the mode the last session ran with.
   defp parse_mode(nil) do
-    case Mode.parse(System.get_env("YACH_MODE") || last_used(:permission_mode)) do
+    case Mode.parse(Yach.Settings.get("defaults.mode") || last_used(:permission_mode)) do
       {:ok, mode} -> {:ok, mode}
       :error -> {:ok, Mode.default()}
     end
@@ -116,7 +116,7 @@ defmodule YachTui.CLI do
   end
 
   defp fresh_effort do
-    text = last_used(:reasoning_effort)
+    text = Yach.Settings.get("defaults.effort") || last_used(:reasoning_effort)
     Enum.find(Yach.Session.reasoning_efforts(), &(Atom.to_string(&1) == text))
   end
 

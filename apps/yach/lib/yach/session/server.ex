@@ -103,7 +103,8 @@ defmodule Yach.Session.Server do
           todo: todo,
           todo_saved: todo,
           widgets: todo_widget(%{}, todo),
-          started_at: System.monotonic_time()
+          started_at: System.monotonic_time(),
+          tool_timeout: Yach.Settings.get("tools.timeout")
         ] ++ Keyword.take(opts, [:tool_timeout, :command_timeout])
       )
 
@@ -1297,8 +1298,7 @@ defmodule Yach.Session.Server do
   defp max_turns(_session), do: nil
 
   defp budget_warning(%{agent_config: config}) do
-    team = Application.get_env(:yach, Yach.Team, [])
-    config["budget_warning"] || team[:budget_warning] || 0.8
+    config["budget_warning"] || Yach.Team.limits().budget_warning
   end
 
   defp exhausted?(data) do

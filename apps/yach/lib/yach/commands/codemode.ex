@@ -1,7 +1,8 @@
 defmodule Yach.Commands.Codemode do
   @moduledoc """
   `/codemode [on|off]`: turns the `codemode` tool on or off for every session,
-  or toggles it with no argument. The choice is persisted.
+  or toggles it with no argument. The choice is saved as the `tools.codemode`
+  setting.
   """
   @behaviour Yach.Command
 
@@ -25,7 +26,7 @@ defmodule Yach.Commands.Codemode do
     state = if enabled?, do: "on", else: "off"
 
     with :ok <- Yach.Tools.set_codemode(enabled?),
-         :ok <- Yach.Store.put_setting("codemode", state),
+         :ok <- Yach.Settings.set("tools.codemode", state),
          do: Yach.UI.notify(context, "codemode #{state}")
   end
 end

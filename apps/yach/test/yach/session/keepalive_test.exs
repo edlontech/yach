@@ -9,19 +9,15 @@ defmodule Yach.Session.KeepaliveTest do
 
   setup do
     Mimic.set_mimic_global()
-    prompt_cache(keepalive_interval: @interval, keepalive_window: 280)
+    prompt_cache(@interval, 280)
     :ok
   end
 
-  defp prompt_cache(opts) do
-    previous = Application.get_env(:yach, :prompt_cache)
-    Application.put_env(:yach, :prompt_cache, opts)
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:yach, :prompt_cache, previous),
-        else: Application.delete_env(:yach, :prompt_cache)
-    end)
+  defp prompt_cache(interval, window) do
+    Yach.SettingsHelper.put_settings([
+      {"prompt_cache.keepalive_interval", "#{interval}ms"},
+      {"prompt_cache.keepalive_window", "#{window}ms"}
+    ])
   end
 
   # Turns reply "ok", or fail when the prompt is "fail". Pings are reported to
@@ -134,7 +130,8 @@ defmodule Yach.Session.KeepaliveTest do
   end
 
   test "retention disables pings" do
-    prompt_cache(keepalive_interval: @interval, keepalive_window: 280, retention: [fake: "1h"])
+    # Retention only exists for anthropic and openai; PromptCacheTest covers that it turns keepalive off.
+    Mimic.stub(Yach.PromptCache, :keepalive, fn _model -> :off end)
     stub_model()
     id = start_session()
 
@@ -153,7 +150,7 @@ defmodule Yach.Session.KeepaliveTest do
       "---\nname: scout\ndescription: The scout agent\n---\nYou are scout.\n"
     )
 
-    prompt_cache(keepalive_interval: @interval, keepalive_window: 280)
+    prompt_cache(@interval, 280)
     stub_model()
     {:ok, root} = Sessions.start(model: "fake:m", cwd: cwd)
     on_exit(fn -> Sessions.stop(root) end)

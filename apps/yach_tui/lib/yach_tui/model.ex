@@ -107,7 +107,11 @@ defmodule YachTui.Model do
              | {:mcp_tools, String.t()}
              | :login
              | :logout
-             | :agents}
+             | :agents
+             | :settings}
+          | {:set_setting, String.t(), String.t()}
+          | {:cycle_setting, String.t()}
+          | {:reset_setting, String.t()}
           | {:stop_agent, String.t()}
           | {:usage_report, Yach.Usage.period()}
           | {:mcp_server, String.t(), boolean()}
@@ -193,14 +197,16 @@ defmodule YachTui.Model do
 
   @doc """
   Builds the initial model; `opts` requires `:textarea` and accepts `:width`,
-  `:height` and `:login`, which opens the `/login` picker right away.
+  `:height`, `:login`, which opens the `/login` picker right away, and
+  `:show_thinking` (default true), the initial reasoning visibility.
   """
   @spec new(String.t(), keyword()) :: {t(), [effect()]}
   def new(session_id, opts) do
     model = %__MODULE__{
       session_id: session_id,
       root_id: session_id,
-      textarea: Keyword.fetch!(opts, :textarea)
+      textarea: Keyword.fetch!(opts, :textarea),
+      transcript: %Transcript{reasoning?: Keyword.get(opts, :show_thinking, true)}
     }
 
     effects = if opts[:login], do: [:attach, {:open_picker, :login}], else: [:attach]
@@ -441,6 +447,27 @@ defmodule YachTui.Model do
 
   defp result(m, {:open_picker, kind}, items) when is_list(items),
     do: {open_picker(m, kind, items), []}
+
+  defp result(m, {:open_picker, :settings}, {entries, problems}) do
+    m = open_picker(m, :settings, entries)
+    {if(problems == [], do: m, else: notice(m, Enum.join(problems, "; "))), []}
+  end
+
+  defp result(m, {:set_setting, key, "default"}, :ok),
+    do: {notice(remeasure(m), "#{key} reset"), []}
+
+  defp result(m, {:set_setting, key, value}, :ok),
+    do: {notice(remeasure(m), "#{key} set to #{value}"), []}
+
+  defp result(m, {kind, _key}, :ok) when kind in [:cycle_setting, :reset_setting],
+    do: {remeasure(m), []}
+
+  defp result(m, {kind, _key}, {:error, message})
+       when kind in [:cycle_setting, :reset_setting],
+       do: {notice(m, message), []}
+
+  defp result(m, {:set_setting, _key, _value}, {:error, message}),
+    do: {notice(m, message), []}
 
   defp result(m, {:mcp_tool, _server, _tool, _enabled}, {:error, error}),
     do: {notice(m, message(error)), []}
@@ -759,6 +786,37 @@ defmodule YachTui.Model do
     end
   end
 
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :settings} = picker} = m, %Key{
+         code: "enter"
+       }) do
+    case Picker.selected_value(picker) do
+      nil ->
+        {m, []}
+
+      %{type: type, key: key} when type == :boolean or is_tuple(type) ->
+        {m, [{:cycle_setting, key}, {:open_picker, :settings}]}
+
+      entry ->
+        ExRatatui.textarea_set_value(m.textarea, "")
+
+        ExRatatui.textarea_insert_str(
+          m.textarea,
+          "/settings #{entry.key} #{Yach.Settings.format(entry.type, entry.value)}"
+        )
+
+        {%{m | picker: nil, focus: :input}, []}
+    end
+  end
+
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :settings} = picker} = m, %Key{
+         code: "delete"
+       }) do
+    case Picker.selected_value(picker) do
+      nil -> {m, []}
+      entry -> {m, [{:reset_setting, entry.key}, {:open_picker, :settings}]}
+    end
+  end
+
   defp key(%__MODULE__{focus: :picker, picker: picker} = m, %Key{code: "enter"}) do
     closed = %{m | picker: nil, focus: :input}
     picker_enter(picker.kind, Picker.selected_value(picker), closed, m)
@@ -940,6 +998,15 @@ defmodule YachTui.Model do
   defp submit(m, _text, {:command, {:login, ""}}), do: {m, [{:open_picker, :login}]}
   defp submit(m, _text, {:command, {:login, url}}), do: {m, [{:login, {:complete, url}}]}
   defp submit(m, _text, {:command, :logout}), do: {m, [{:open_picker, :logout}]}
+  defp submit(m, _text, {:command, {:settings, ""}}), do: {m, [{:open_picker, :settings}]}
+
+  defp submit(m, _text, {:command, {:settings, args}}) do
+    case String.split(args, ~r/\s+/, parts: 2) do
+      [key, value] -> {m, [{:set_setting, key, value}]}
+      [_key] -> {notice(m, "usage: /settings <key> <value>, or /settings to browse"), []}
+    end
+  end
+
   defp submit(m, _text, {:runtime, "skill", ""}), do: {m, [{:open_picker, :skills}]}
   defp submit(m, _text, {:runtime, "mcp", ""}), do: {m, [{:open_picker, :mcp}]}
 
@@ -1063,6 +1130,15 @@ defmodule YachTui.Model do
 
   def open_picker(model, :agents, items),
     do: %{model | picker: Picker.agents(items), focus: :picker}
+
+  def open_picker(%__MODULE__{picker: %Picker{kind: :settings} = old} = model, :settings, items) do
+    picker = Picker.filter(Picker.settings(items), old.query)
+    selected = min(old.selected, max(length(picker.items) - 1, 0))
+    %{model | picker: %{picker | selected: selected}, focus: :picker}
+  end
+
+  def open_picker(model, :settings, items),
+    do: %{model | picker: Picker.settings(items), focus: :picker}
 
   def open_picker(model, {:mcp_tools, server}, items),
     do: %{model | picker: Picker.mcp_tools(server, items), focus: :picker}
@@ -1192,6 +1268,9 @@ defmodule YachTui.Model do
     offset = if t.viewport > 1, do: round(min(y, rows) * bottom / rows), else: bottom
     sync(%{m | transcript: Transcript.scroll_to(t, offset)})
   end
+
+  # A changed tui.* setting can change how entries render, and heights are memoized.
+  defp remeasure(m), do: transcript(m, &Transcript.remeasure/1)
 
   defp toggle_reasoning(m),
     do: transcript(m, &Transcript.set_reasoning(&1, not &1.reasoning?))

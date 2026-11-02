@@ -223,18 +223,10 @@ defmodule Yach.Session.CompactionConfigTest do
   alias Yach.Session.Compaction
   alias Yach.Store.Message, as: Row
 
+  import Yach.SettingsHelper
+
   setup do
-    previous = Application.fetch_env(:yach, :compaction)
-    Application.delete_env(:yach, :compaction)
-
-    on_exit(fn ->
-      case previous do
-        {:ok, config} -> Application.put_env(:yach, :compaction, config)
-        :error -> Application.delete_env(:yach, :compaction)
-      end
-    end)
-
-    :ok
+    put_settings([])
   end
 
   test "due uses known context windows, caches, subsequent estimates and config threshold" do
@@ -269,7 +261,7 @@ defmodule Yach.Session.CompactionConfigTest do
       assert Compaction.due?([cached], model) == String.starts_with?(model, "anthropic:")
     end
 
-    Application.put_env(:yach, :compaction, threshold: 0.5)
+    put_settings([{"compaction.threshold", "0.5"}])
 
     assert Compaction.due?(
              [
@@ -287,7 +279,7 @@ defmodule Yach.Session.CompactionConfigTest do
   end
 
   test "planning keeps only complete tool exchanges and never the first row" do
-    Application.put_env(:yach, :compaction, tail_tokens: 5)
+    put_settings([{"compaction.tail_tokens", "5"}])
     call = %Sycophant.ToolCall{id: "call", name: "read", arguments: %{}}
     first = %Row{id: "first", message: Message.user("old")}
     assistant = %Row{id: "assistant", message: %{Message.assistant(nil) | tool_calls: [call]}}
@@ -302,7 +294,7 @@ defmodule Yach.Session.CompactionConfigTest do
     assert Compaction.plan([first, assistant, small]) == {:ok, "assistant"}
     latest = %Row{id: "latest", message: Message.user("four")}
     assert Compaction.plan([first, assistant, result, latest]) == {:ok, "latest"}
-    Application.put_env(:yach, :compaction, tail_tokens: 0)
+    put_settings([{"compaction.tail_tokens", "0"}])
     assert Compaction.plan([first, latest]) == {:ok, nil}
   end
 
@@ -310,7 +302,7 @@ defmodule Yach.Session.CompactionConfigTest do
     :rand.seed(:exsss, {17, 29, 43})
 
     for run <- 1..80 do
-      Application.put_env(:yach, :compaction, tail_tokens: :rand.uniform(150) - 1)
+      put_settings([{"compaction.tail_tokens", to_string(:rand.uniform(150) - 1)}])
 
       rows =
         Enum.flat_map(1..:rand.uniform(12), fn turn ->

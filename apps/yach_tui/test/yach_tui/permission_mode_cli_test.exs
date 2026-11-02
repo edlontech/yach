@@ -34,15 +34,10 @@ defmodule YachTui.PermissionModeCLITest do
     on_exit(fn -> Yach.Sessions.stop(overridden) end)
     assert Yach.Session.info(overridden).permission_mode == :auto
 
-    previous = System.get_env("YACH_MODE")
-    System.put_env("YACH_MODE", "ask")
+    Yach.SettingsHelper.put_settings([{"defaults.mode", "ask"}])
 
-    on_exit(fn ->
-      if previous, do: System.put_env("YACH_MODE", previous), else: System.delete_env("YACH_MODE")
-    end)
-
-    {:ok, from_env} = YachTask.open_session(model: "fake:m")
-    on_exit(fn -> Yach.Sessions.stop(from_env) end)
-    assert Yach.Session.info(from_env).permission_mode == :ask
+    {:ok, from_setting} = YachTask.open_session(model: "fake:m")
+    on_exit(fn -> Yach.Sessions.stop(from_setting) end)
+    assert Yach.Session.info(from_setting).permission_mode == :ask
   end
 end

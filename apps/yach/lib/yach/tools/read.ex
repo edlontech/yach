@@ -2,21 +2,21 @@ defmodule Yach.Tools.Read do
   @moduledoc """
   Reads a file or lists a directory relative to the session working directory.
 
-  Output is capped at 2000 lines and 50 KB per call. When a file is cut,
+  Output is capped by `Yach.Tool.Output.limits/0` per call. When a file is cut,
   a trailing note tells the model which lines it saw and the offset to
   continue from, so it never needs to re-read what it already has.
   """
   @behaviour Yach.Tool
-
-  @max_lines 2000
-  @max_bytes 50_000
+  alias Yach.Tool.Output
 
   @impl true
   def spec do
+    {max_lines, _bytes} = Output.limits()
+
     %Sycophant.Tool{
       name: "read",
       description:
-        "Read a text file (or list a directory). Returns at most #{@max_lines} lines / 50KB per call; " <>
+        "Read a text file (or list a directory). Returns at most #{max_lines} lines / #{Output.size()} per call; " <>
           "a trailing note gives the next offset when the file was cut. Use offset/limit for large files",
       parameters: %{
         "type" => "object",
@@ -25,7 +25,7 @@ defmodule Yach.Tools.Read do
           "offset" => %{"type" => "integer", "description" => "1-based first line, default 1"},
           "limit" => %{
             "type" => "integer",
-            "description" => "max lines to return, default #{@max_lines}"
+            "description" => "max lines to return, default #{max_lines}"
           }
         },
         "required" => ["path"]
@@ -39,7 +39,8 @@ defmodule Yach.Tools.Read do
   def call(%{"path" => path} = args, %{cwd: cwd}) when is_binary(path) do
     full = Path.expand(path, cwd)
     offset = Map.get(args, "offset", 1)
-    limit = Map.get(args, "limit", @max_lines)
+    {max_lines, max_bytes} = Output.limits()
+    limit = Map.get(args, "limit", max_lines)
 
     cond do
       not (is_integer(offset) and offset > 0 and is_integer(limit) and limit >= 0) ->
@@ -50,7 +51,7 @@ defmodule Yach.Tools.Read do
 
       true ->
         with {:ok, content} <- read(full),
-             do: select_lines(content, offset, min(limit, @max_lines))
+             do: select_lines(content, offset, min(limit, max_lines), max_bytes)
     end
   end
 
@@ -82,16 +83,16 @@ defmodule Yach.Tools.Read do
     {:ok, if(entries == "", do: "(empty directory)", else: entries)}
   end
 
-  defp select_lines("", 1, _limit), do: {:ok, "(empty file)"}
+  defp select_lines("", 1, _limit, _max_bytes), do: {:ok, "(empty file)"}
 
-  defp select_lines(content, offset, limit) do
+  defp select_lines(content, offset, limit, max_bytes) do
     lines = String.split(content, ~r/(?<=\n)/, trim: true)
     total = length(lines)
 
     if offset > total do
       {:error, "offset #{offset} is past the end of the file (#{total} lines)"}
     else
-      {taken, shown} = lines |> Enum.drop(offset - 1) |> take(limit, 0, [])
+      {taken, shown} = lines |> Enum.drop(offset - 1) |> take(limit, max_bytes, 0, [])
       last = offset + shown - 1
       output = Enum.join(taken)
 
@@ -103,9 +104,9 @@ defmodule Yach.Tools.Read do
     end
   end
 
-  defp take([line | rest], limit, bytes, acc)
-       when limit > 0 and (acc == [] or bytes + byte_size(line) <= @max_bytes),
-       do: take(rest, limit - 1, bytes + byte_size(line), [line | acc])
+  defp take([line | rest], limit, max, bytes, acc)
+       when limit > 0 and (acc == [] or bytes + byte_size(line) <= max),
+       do: take(rest, limit - 1, max, bytes + byte_size(line), [line | acc])
 
-  defp take(_lines, _limit, _bytes, acc), do: {Enum.reverse(acc), length(acc)}
+  defp take(_lines, _limit, _max, _bytes, acc), do: {Enum.reverse(acc), length(acc)}
 end

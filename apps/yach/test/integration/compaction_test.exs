@@ -11,18 +11,7 @@ defmodule Yach.Integration.CompactionTest do
   @moduletag timeout: 240_000
 
   setup do
-    previous = Application.get_env(:yach, :compaction)
-
-    on_exit(fn ->
-      if is_nil(previous) do
-        Application.delete_env(:yach, :compaction)
-      else
-        Application.put_env(:yach, :compaction, previous)
-      end
-    end)
-
-    Application.put_env(:yach, :compaction, tail_tokens: 50)
-    :ok
+    Yach.SettingsHelper.put_settings([{"compaction.tail_tokens", "50"}])
   end
 
   describe "Anthropic" do

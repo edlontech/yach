@@ -42,6 +42,7 @@ defmodule Yach.ToolsTest do
   end
 
   test "/codemode toggles, sets, persists and reports the state" do
+    Yach.SettingsHelper.put_settings([])
     {:ok, id} = Sessions.start(model: "fake:m")
     on_exit(fn -> Sessions.stop(id) end)
     :ok = Session.subscribe(id)
@@ -51,13 +52,13 @@ defmodule Yach.ToolsTest do
     assert_receive %Yach.Event{type: :ui_notify, data: %{text: "codemode on"}}
     assert_receive %Yach.Event{type: :command_finished, data: %{name: "codemode", result: :ok}}
     assert Yach.Tools.codemode?()
-    assert Yach.Store.setting("codemode") == "on"
+    assert Yach.Settings.get("tools.codemode") == true
 
     assert :ok = Session.command(id, "codemode", "off")
     assert_receive %Yach.Event{type: :ui_notify, data: %{text: "codemode off"}}
     assert_receive %Yach.Event{type: :command_finished, data: %{name: "codemode", result: :ok}}
     refute Yach.Tools.codemode?()
-    assert Yach.Store.setting("codemode") == "off"
+    assert Yach.Settings.get("tools.codemode") == false
 
     assert :ok = Session.command(id, "codemode", "maybe")
 

@@ -133,7 +133,7 @@ defmodule Yach.Session.Compaction do
   def due?(rows, model) do
     with size when is_integer(size) <- context_size(rows, model),
          window when is_integer(window) <- Yach.Models.context_window(model) do
-      size >= Keyword.get(Application.get_env(:yach, :compaction, []), :threshold, 0.8) * window
+      size >= Yach.Settings.get("compaction.threshold") * window
     else
       _ -> false
     end
@@ -145,7 +145,7 @@ defmodule Yach.Session.Compaction do
     if Enum.all?(view, &marker?/1) do
       :noop
     else
-      budget = Keyword.get(Application.get_env(:yach, :compaction, []), :tail_tokens, 20_000)
+      budget = Yach.Settings.get("compaction.tail_tokens")
 
       {_, first_kept_id} =
         view

@@ -32,7 +32,7 @@ defmodule Yach.Tools.Codemode do
       `Tools.call("name", %{"arg" => value})` runs a tool and returns its text output; it raises and ends the script if the tool fails. \
       `Tools.many([{"name", args}, ...])` runs several at once and returns `[{:ok, text} | {:error, message}]` in order. \
       Arguments must be maps with string keys. Nested calls obey the same permissions as direct calls and cannot run codemode. \
-      You receive the script's stdout followed by `=> <last value>`, limited to the last #{max_lines} lines / 50KB. \
+      You receive the script's stdout followed by `=> <last value>`, limited to the last #{max_lines} lines / #{Output.size()}. \
       Set background: true to run the script as a background job; you are notified when it finishes. \
       For a long command, start `bash` with `background: true` and use `jobs` `wait` instead of a long nested `bash` call.\
       """,

@@ -35,15 +35,6 @@ config :sycophant, :tesla, adapter: {Tesla.Adapter.Quiver, name: Sycophant.Quive
 # Anubis logs transport details, including resolved MCP headers; secrets must never reach a log.
 config :anubis_mcp, log: false
 
-config :yach, Yach.Team,
-  depth: 3,
-  live: 8,
-  generating: 4,
-  max_hops: 6,
-  sends_per_turn: 5,
-  budget_warning: 0.8,
-  idle_timeout: :timer.minutes(5)
-
 import_config "db.exs"
 import_config "observability.exs"
 

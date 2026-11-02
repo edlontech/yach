@@ -304,7 +304,7 @@ defmodule YachTui.View do
 
     width =
       cond do
-        picker.kind in [:mcp, :mcp_tools] -> 85
+        picker.kind in [:mcp, :mcp_tools, :settings] -> 85
         picker.kind in [:models, :skills] -> 70
         true -> 60
       end
@@ -318,11 +318,13 @@ defmodule YachTui.View do
   defp hint(%{kind: :mcp_tools}), do: "[space] toggle  [esc] back"
   defp hint(%{kind: :skills}), do: "[space] on/off  [enter] use  [esc] close"
   defp hint(%{kind: :agents}), do: "[enter] view  [ctrl+x] stop  [esc] close"
+  defp hint(%{kind: :settings}), do: "[enter] toggle or edit  [del] reset  [esc] close"
   defp hint(_picker), do: "[enter] select  [esc] close"
 
   defp title(%{kind: :sessions}), do: "resume session"
   defp title(%{kind: :messages}), do: "fork from message"
   defp title(%{kind: :models}), do: "select model"
+  defp title(%{kind: :settings}), do: "settings"
 
   defp title(%{kind: :skills, all: items}),
     do: "select skill (#{Enum.count(items, &elem(&1, 1).enabled)}/#{length(items)} on)"

@@ -15,6 +15,7 @@ defmodule YachTui.Commands do
     {"/models", :models, "switch the model"},
     {"/skills", :skills, "pick a skill for the next prompt"},
     {"/usage", :usage, "show token and cost history"},
+    {"/settings", :settings, "view or change settings (or /settings <key> <value>)"},
     {"/thinking", :thinking, "show or hide reasoning (Ctrl-T)"},
     {"/agents", :agents, "view or stop the team's agents (Ctrl-O)"},
     {"/login", :login, "sign in to a provider (or /login <ChatGPT redirect url>)"},
@@ -30,6 +31,7 @@ defmodule YachTui.Commands do
           | :models
           | :skills
           | :usage
+          | {:settings, String.t()}
           | :thinking
           | :agents
           | {:login, String.t()}
@@ -41,8 +43,9 @@ defmodule YachTui.Commands do
   Input starting with `/` is a command named by its first word; anything else
   is text. A first word with another `/` in it, such as a pasted absolute
   path, is text too, since command names never contain a slash. For runtime commands `name` is the word without its slash and `args`
-  the trimmed remainder of the line. `/login` keeps its trimmed remainder too,
-  as `{:login, args}`, so a pasted redirect URL reaches the Model.
+  the trimmed remainder of the line. `/login` and `/settings` keep their
+  trimmed remainder too, as `{:login, args}` and `{:settings, args}`, so a
+  pasted redirect URL or a setting's new value reaches the Model.
   """
   @spec parse(String.t()) :: {:command, local()} | {:runtime, String.t(), String.t()} | :text
   def parse(input) do
@@ -59,9 +62,14 @@ defmodule YachTui.Commands do
     args = rest |> List.first("") |> String.trim()
 
     case List.keyfind(@commands, word, 0) do
-      {_word, :login, _description} -> {:command, {:login, args}}
-      {_word, command, _description} -> {:command, command}
-      nil -> {:runtime, name, args}
+      {_word, command, _description} when command in [:login, :settings] ->
+        {:command, {command, args}}
+
+      {_word, command, _description} ->
+        {:command, command}
+
+      nil ->
+        {:runtime, name, args}
     end
   end
 

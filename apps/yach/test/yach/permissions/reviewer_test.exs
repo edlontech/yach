@@ -89,17 +89,9 @@ defmodule Yach.Permissions.ReviewerTest do
   end
 
   test "model selection and local catalog registration" do
-    old = System.get_env("YACH_REVIEWER_MODEL")
-
-    on_exit(fn ->
-      if old,
-        do: System.put_env("YACH_REVIEWER_MODEL", old),
-        else: System.delete_env("YACH_REVIEWER_MODEL")
-    end)
-
-    System.put_env("YACH_REVIEWER_MODEL", "override:m")
+    Yach.SettingsHelper.put_settings([{"defaults.reviewer_model", "override:m"}])
     assert Reviewer.model("session:m") == "override:m"
-    System.delete_env("YACH_REVIEWER_MODEL")
+    Yach.Settings.reset("defaults.reviewer_model")
     Mimic.stub(Yach.Auth.ChatGPT, :status, fn -> {:signed_in, %{plan_usage?: true}} end)
     assert Reviewer.model("session:m") == "chatgpt:codex-auto-review"
     Mimic.stub(Yach.Auth.ChatGPT, :status, fn -> :signed_out end)

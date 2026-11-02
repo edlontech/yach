@@ -5,7 +5,8 @@ defmodule YachTui.Picker do
   and toggling their enabled state), MCP
   server status for `/mcp` and, one level down, the tools of one server
   (`server`) with their enabled state, auth providers for `/login` and
-  `/logout`, and the team for `/agents`.
+  `/logout`, the team for `/agents`, and `Yach.Settings.list/0` for
+  `/settings`.
 
   A label is a plain string or a styled `ExRatatui.Text`. Typing narrows
   `items` to labels whose text contains `query` (case-insensitive); `all`
@@ -40,6 +41,7 @@ defmodule YachTui.Picker do
             | :login
             | :logout
             | :agents
+            | :settings
         }
 
   @dim %Style{modifiers: [:dim]}
@@ -204,6 +206,36 @@ defmodule YachTui.Picker do
 
   # Frontmatter descriptions may wrap; a span cannot hold newlines.
   defp one_line(text), do: text |> String.split(~r/\s+/, trim: true) |> Enum.join(" ")
+
+  @doc """
+  Builds the settings list in schema order: each row shows the key, its value
+  (yellow, with the default, when changed) and what it does. Each value is the
+  `Yach.Settings.list/0` entry.
+  """
+  @spec settings([Yach.Settings.entry()]) :: t()
+  def settings(entries) do
+    items = for entry <- entries, do: {setting_label(entry), entry}
+    %__MODULE__{items: items, all: items, kind: :settings}
+  end
+
+  defp setting_label(entry) do
+    value = Yach.Settings.format(entry.type, entry.value)
+
+    changed =
+      if entry.modified?,
+        do: [
+          Span.new(value, style: %Style{fg: :yellow, modifiers: [:bold]}),
+          Span.new("  (default #{Yach.Settings.format(entry.type, entry.default)})", style: @dim)
+        ],
+        else: [Span.new(value)]
+
+    Text.new([
+      Line.new(
+        [Span.new(entry.key <> "  ", style: %Style{modifiers: [:bold]})] ++
+          changed ++ [Span.new("  " <> entry.doc, style: @dim)]
+      )
+    ])
+  end
 
   @doc """
   Builds the `/login` or `/logout` list from `Yach.Auth.ApiKey.providers/0`

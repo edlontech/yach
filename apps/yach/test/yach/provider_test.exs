@@ -150,13 +150,6 @@ defmodule Yach.ProviderTest do
   describe "cache_retention" do
     setup do
       caller = self()
-      previous = Application.get_env(:yach, :prompt_cache)
-
-      on_exit(fn ->
-        if previous,
-          do: Application.put_env(:yach, :prompt_cache, previous),
-          else: Application.delete_env(:yach, :prompt_cache)
-      end)
 
       Mimic.stub(Sycophant, :generate_text, fn model, messages, opts ->
         send(caller, {:request, model, opts})
@@ -172,7 +165,11 @@ defmodule Yach.ProviderTest do
     end
 
     test "is sent only for providers with configured retention, keyed by the original spec" do
-      Application.put_env(:yach, :prompt_cache, retention: [anthropic: "1h", openai: "24h"])
+      Yach.SettingsHelper.put_settings([
+        {"prompt_cache.retention.anthropic", "1h"},
+        {"prompt_cache.retention.openai", "24h"}
+      ])
+
       Mimic.stub(Yach.Auth.ChatGPT, :access_token, fn -> {:ok, "test-token"} end)
 
       {:ok, _} = Yach.Provider.request("anthropic:claude", nil, [], fn _ -> :ok end, tools: [])

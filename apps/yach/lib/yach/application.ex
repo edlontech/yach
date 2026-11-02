@@ -12,6 +12,7 @@ defmodule Yach.Application do
   releases in the user's projects (and would expose `RELEASE_COOKIE`).
   """
   use Application
+  require Logger
   alias Yach.Auth.ApiKey
 
   @impl true
@@ -21,6 +22,7 @@ defmodule Yach.Application do
     File.mkdir_p!(Path.dirname(Keyword.fetch!(config, :database)))
 
     migrate!()
+    load_settings()
 
     if Application.get_env(:yach, :load_api_keys, true), do: ApiKey.load()
 
@@ -59,6 +61,11 @@ defmodule Yach.Application do
     after
       Yach.Repo.stop()
     end
+  end
+
+  defp load_settings do
+    with {:ok, warnings} <- Yach.Settings.load(),
+         do: Enum.each(warnings, &Logger.warning("ignoring setting #{&1}"))
   end
 
   defp drop_launcher_env do

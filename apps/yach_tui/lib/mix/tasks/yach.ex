@@ -10,12 +10,13 @@ defmodule Mix.Tasks.Yach do
 
   Options:
 
-    * `--model` - model for a new session. Defaults to the model of the most
-      recently used session, then `YACH_MODEL`, then the first model in
-      `Yach.Models.available/0`. Change it later with `/models`.
+    * `--model` - model for a new session. Defaults to the `defaults.model`
+      setting, then the model of the most recently used session, then the
+      first model in `Yach.Models.available/0`. Change it later with `/models`.
     * `--resume` - id of a saved session to resume, with its own model.
     * `--mode` - permission mode: ask, auto or yolo. New sessions default to
-      `YACH_MODE`, then the mode of the most recently used session, then ask;
+      the `defaults.mode` setting, then the mode of the most recently used
+      session, then ask;
       resumed sessions keep their mode unless overridden.
     * `--cwd` - working directory for a new session; defaults to the
       current directory.
@@ -25,8 +26,8 @@ defmodule Mix.Tasks.Yach do
   and a new session starts on a placeholder model, replaced by the first
   model of the provider you sign in to.
 
-  A new session inherits the reasoning effort (`/effort`) of the most recently
-  used session too.
+  A new session takes its reasoning effort from the `defaults.effort` setting,
+  then the most recently used session. See `/settings`.
 
   This task is a thin wrapper around `YachTui.CLI.main/1`, which the installed
   release also calls. Logs go to `~/.yach/logs/tui.log` while the TUI runs.

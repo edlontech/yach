@@ -110,14 +110,8 @@ defmodule Yach.Session.CacheSegmentTest do
   end
 
   test "retention none shows no cache segment" do
-    previous = Application.get_env(:yach, :prompt_cache)
-    Application.put_env(:yach, :prompt_cache, retention: [fake: "none"])
-
-    on_exit(fn ->
-      if previous,
-        do: Application.put_env(:yach, :prompt_cache, previous),
-        else: Application.delete_env(:yach, :prompt_cache)
-    end)
+    # Retention only exists for anthropic and openai; PromptCacheTest covers "none" mapping to no ttl.
+    Mimic.stub(Yach.PromptCache, :ttl, fn _model -> nil end)
 
     id = start_session()
     :ok = Session.prompt(id, "hi")
