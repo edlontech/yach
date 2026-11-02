@@ -66,6 +66,47 @@ defmodule Yach.Tools.MCPTest do
              {:ok, "linear (global): needs sign-in (run /mcp login linear), 3 tools"}
   end
 
+  test "search names enabled servers whose tools are not listed yet", %{
+    context: context,
+    tmp_dir: tmp
+  } do
+    never_set = ~s|env: %{"X" => {:env, "YACH_MCP_NEVER_SET"}}|
+
+    write_mcp_exs(
+      Path.join(tmp, "home"),
+      ~s|fake: [transport: {:stdio, command: "elixir", #{never_set}}], | <>
+        ~s|cold: [transport: {:stdio, command: "elixir", #{never_set}}], | <>
+        ~s|off: [transport: {:stdio, command: "elixir", #{never_set}}]|
+    )
+
+    :ok = Catalog.reload(tmp)
+    :ok = Catalog.set_server_enabled(tmp, "off", false)
+
+    assert {:ok, text} = MCP.call(%{"search" => "echo"}, context)
+
+    assert text ==
+             "fake__echo: Echoes text\n" <>
+               "not searchable until started: cold. " <>
+               "Any call to <server>__<tool> starts the server and lists its tools."
+
+    assert {:ok, "no tools match\nnot searchable until started: cold." <> _} =
+             MCP.call(%{"search" => "zzz"}, context)
+  end
+
+  test "servers tells idle apart from disabled", %{context: context} do
+    Mimic.stub(Yach.MCP.Catalog, :servers, fn _keys ->
+      [
+        %{id: "idle", scope: :global, enabled: true, status: :stopped, tool_count: 1},
+        %{id: "off", scope: :global, enabled: false, status: :stopped, tool_count: 2},
+        %{id: "up", scope: :project, enabled: true, status: :ready, tool_count: 3}
+      ]
+    end)
+
+    assert MCP.call(%{"servers" => true}, context) ==
+             {:ok,
+              "idle (global): idle, 1 tools\noff (global): disabled, 2 tools\nup (project): running, 3 tools"}
+  end
+
   test "a call action never runs here", %{context: context} do
     assert MCP.call(%{"call" => "fake__echo", "args" => %{}}, context) ==
              {:error, "unresolved proxy call"}

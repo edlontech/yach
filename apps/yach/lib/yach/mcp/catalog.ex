@@ -56,6 +56,7 @@ defmodule Yach.MCP.Catalog do
           status: Server.status(),
           reason: String.t() | nil,
           enabled: boolean(),
+          listed: boolean(),
           tool_count: non_neg_integer(),
           disabled_count: non_neg_integer(),
           lifecycle: :lazy | :keep_alive,
@@ -95,7 +96,10 @@ defmodule Yach.MCP.Catalog do
   @spec topic() :: String.t()
   def topic, do: "mcp"
 
-  @doc "One row per server visible from `scope_keys`, project servers first."
+  @doc """
+  One row per server visible from `scope_keys`, project servers first.
+  `listed` is false until the server's tool catalog has been read once.
+  """
   @spec servers([scope_key()]) :: [server_row()]
   def servers(scope_keys) do
     for row <- call({:servers, scope_keys}, []) do
@@ -275,6 +279,7 @@ defmodule Yach.MCP.Catalog do
           id: decl.id,
           scope: if(key == @global, do: :global, else: :project),
           enabled: not server_disabled?(scope, decl.id),
+          listed: cached_tools(scope, decl.id) != nil,
           tool_count: length(cached_tools(scope, decl.id) || []),
           disabled_count: MapSet.size(disabled(scope, decl.id)),
           lifecycle: decl.lifecycle,

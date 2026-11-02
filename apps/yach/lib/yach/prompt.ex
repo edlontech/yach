@@ -119,7 +119,7 @@ defmodule Yach.Prompt do
     - jobs: list, read, wait for or kill background jobs
     - edit: precise text replacement; batch all changes to one file into a single call
     - write: create a new file or fully rewrite one
-    - mcp: search, describe and call tools from connected MCP servers
+    - mcp: search, describe and call tools from configured MCP servers; servers start on first call
     </tools>
 
     <rules>
