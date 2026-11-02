@@ -59,7 +59,7 @@ The TUI shows `session recovered` and the next prompt works without restarting. 
 
 ## Settings
 
-`/settings` opens a filterable list of every setting with its value; changed values are highlighted next to their default. Enter flips an on/off setting or cycles a choice, and for anything else it closes the list and puts `/settings <key> <current value>` in the input to edit. Delete resets the selected setting. `/settings <key> <value>` sets one directly, and `/settings <key> default` resets it.
+`/settings` opens the settings grouped into tabs by key prefix (Defaults, Tools, Jobs, Compaction, Prompt cache, Team and TUI); ←/→ or Tab switches tabs, and typing searches every tab by key or description. Values are coloured by type, changed ones are marked with a yellow dot and shown next to their default, and each tab shows how many of its settings you changed. Enter flips an on/off setting or cycles a choice, and for anything else it closes the list and puts `/settings <key> <current value>` in the input to edit. Delete resets the selected setting. `/settings <key> <value>` sets one directly, and `/settings <key> default` resets it.
 
 | Key | Default | What it does |
 |---|---|---|

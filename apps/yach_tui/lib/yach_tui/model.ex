@@ -809,6 +809,14 @@ defmodule YachTui.Model do
   end
 
   defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :settings} = picker} = m, %Key{
+         code: code
+       })
+       when code in ["left", "right", "tab"] do
+    direction = if code == "left", do: :left, else: :right
+    {%{m | picker: Picker.switch_tab(picker, direction)}, []}
+  end
+
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :settings} = picker} = m, %Key{
          code: "delete"
        }) do
     case Picker.selected_value(picker) do
@@ -1132,7 +1140,7 @@ defmodule YachTui.Model do
     do: %{model | picker: Picker.agents(items), focus: :picker}
 
   def open_picker(%__MODULE__{picker: %Picker{kind: :settings} = old} = model, :settings, items) do
-    picker = Picker.filter(Picker.settings(items), old.query)
+    picker = Picker.filter(Picker.settings(items, old.tab), old.query)
     selected = min(old.selected, max(length(picker.items) - 1, 0))
     %{model | picker: %{picker | selected: selected}, focus: :picker}
   end

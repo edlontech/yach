@@ -13,6 +13,8 @@ defmodule YachTui.Picker do
   keeps the unfiltered list. The model list groups each provider's models
   under a coloured, non-selectable header row (`:header` value) that movement
   skips; providers are ordered by name, models by name within each provider.
+  The settings list is split into tabs by key prefix (`tab`): with no query it
+  shows the active tab, and a query searches every tab.
   """
 
   alias ExRatatui.Style
@@ -21,7 +23,7 @@ defmodule YachTui.Picker do
   alias ExRatatui.Text.Span
 
   @enforce_keys [:kind]
-  defstruct [:kind, :server, items: [], all: [], query: "", selected: 0]
+  defstruct [:kind, :server, :tab, items: [], all: [], query: "", selected: 0]
 
   @type label :: String.t() | Text.t()
   @type item :: {label(), term()}
@@ -31,6 +33,7 @@ defmodule YachTui.Picker do
           query: String.t(),
           selected: non_neg_integer(),
           server: String.t() | nil,
+          tab: String.t() | nil,
           kind:
             :sessions
             | :messages
@@ -45,6 +48,7 @@ defmodule YachTui.Picker do
         }
 
   @dim %Style{modifiers: [:dim]}
+  @bold %Style{modifiers: [:bold]}
   @status %{
     ready: {"●", %Style{fg: :green}},
     starting: {"◐", %Style{fg: :yellow}},
@@ -208,33 +212,96 @@ defmodule YachTui.Picker do
   defp one_line(text), do: text |> String.split(~r/\s+/, trim: true) |> Enum.join(" ")
 
   @doc """
-  Builds the settings list in schema order: each row shows the key, its value
-  (yellow, with the default, when changed) and what it does. Each value is the
-  `Yach.Settings.list/0` entry.
+  Builds the settings list from `Yach.Settings.list/0` entries, in schema
+  order, opened on `tab` (a key prefix such as `"tools"`) or the first one.
+  Each row shows a yellow dot when changed, the key, its value coloured by
+  type (with the default when changed) and what it does, in aligned columns.
+  Each value is the entry.
   """
-  @spec settings([Yach.Settings.entry()]) :: t()
-  def settings(entries) do
-    items = for entry <- entries, do: {setting_label(entry), entry}
-    %__MODULE__{items: items, all: items, kind: :settings}
+  @spec settings([Yach.Settings.entry()], String.t() | nil) :: t()
+  def settings(entries, tab \\ nil) do
+    all = for entry <- entries, do: {entry.key <> "  " <> entry.doc, entry}
+    tabs = Enum.uniq(Enum.map(entries, &section/1))
+    tab = if tab in tabs, do: tab, else: List.first(tabs)
+    refilter(%__MODULE__{all: all, kind: :settings, tab: tab})
   end
 
-  defp setting_label(entry) do
+  @doc "The settings tabs in schema order, each with its count of changed settings."
+  @spec setting_tabs(t()) :: [{String.t(), non_neg_integer()}]
+  def setting_tabs(%__MODULE__{kind: :settings, all: all}) do
+    all
+    |> Enum.map(&elem(&1, 1))
+    |> Enum.chunk_by(&section/1)
+    |> Enum.map(fn [entry | _] = group -> {section(entry), Enum.count(group, & &1.modified?)} end)
+  end
+
+  @doc "Moves a settings picker to the next (`:right`) or previous (`:left`) tab, clearing the query."
+  @spec switch_tab(t(), :left | :right) :: t()
+  def switch_tab(%__MODULE__{kind: :settings} = picker, direction) do
+    tabs = Enum.map(setting_tabs(picker), &elem(&1, 0))
+    index = Enum.find_index(tabs, &(&1 == picker.tab)) || 0
+    delta = if direction == :right, do: 1, else: -1
+    tab = Enum.at(tabs, rem(index + delta + length(tabs), length(tabs)))
+    refilter(%{picker | tab: tab, query: ""})
+  end
+
+  defp section(%{key: key}), do: key |> String.split(".", parts: 2) |> hd()
+
+  # Inside a tab the shared prefix is dropped; search results keep it, dimmed.
+  defp setting_rows(entries, full?) do
+    rows =
+      for entry <- entries do
+        [prefix, name] = String.split(entry.key, ".", parts: 2)
+        key = if full?, do: [{prefix <> ".", @dim}, {name, @bold}], else: [{name, @bold}]
+        {key, value_cells(entry), entry}
+      end
+
+    key_width = rows |> Enum.map(&cells_width(elem(&1, 0))) |> Enum.max(fn -> 0 end)
+    value_width = rows |> Enum.map(&cells_width(elem(&1, 1))) |> Enum.max(fn -> 0 end)
+
+    for {key, value, entry} <- rows do
+      marker =
+        if entry.modified?, do: Span.new("● ", style: %Style{fg: :yellow}), else: Span.new("  ")
+
+      spans =
+        [marker] ++
+          cells(key, key_width + 2) ++
+          cells(value, value_width + 2) ++ [Span.new(entry.doc, style: @dim)]
+
+      {Text.new([Line.new(spans)]), entry}
+    end
+  end
+
+  defp value_cells(entry) do
     value = Yach.Settings.format(entry.type, entry.value)
+    style = value_style(entry.type, entry.value)
 
-    changed =
-      if entry.modified?,
-        do: [
-          Span.new(value, style: %Style{fg: :yellow, modifiers: [:bold]}),
-          Span.new("  (default #{Yach.Settings.format(entry.type, entry.default)})", style: @dim)
-        ],
-        else: [Span.new(value)]
+    if entry.modified?,
+      do: [
+        {value, %{style | modifiers: [:bold | style.modifiers]}},
+        {"  (default #{Yach.Settings.format(entry.type, entry.default)})", @dim}
+      ],
+      else: [{value, style}]
+  end
 
-    Text.new([
-      Line.new(
-        [Span.new(entry.key <> "  ", style: %Style{modifiers: [:bold]})] ++
-          changed ++ [Span.new("  " <> entry.doc, style: @dim)]
-      )
-    ])
+  defp value_style(_type, nil), do: %Style{modifiers: [:dim, :italic]}
+  defp value_style(:boolean, true), do: %Style{fg: :green}
+  defp value_style(:boolean, false), do: %Style{fg: :red}
+  defp value_style({:enum, _values}, _value), do: %Style{fg: :magenta}
+  defp value_style(:model, _value), do: %Style{fg: :light_blue}
+
+  defp value_style(type, _value) when type in [:duration, :duration_or_zero],
+    do: %Style{fg: :cyan}
+
+  defp value_style(_number, _value), do: %Style{fg: :light_cyan}
+
+  defp cells_width(cells), do: cells |> Enum.map(&String.length(elem(&1, 0))) |> Enum.sum()
+
+  # Pads the last cell so the next column lines up.
+  defp cells(cells, width) do
+    {text, style} = List.last(cells)
+    padded = String.pad_trailing(text, String.length(text) + width - cells_width(cells))
+    Enum.map(List.replace_at(cells, -1, {padded, style}), fn {t, s} -> Span.new(t, style: s) end)
   end
 
   @doc """
@@ -367,6 +434,17 @@ defmodule YachTui.Picker do
     do: refilter(%{picker | query: String.slice(picker.query, 0..-2//1)})
 
   def filter(picker, text), do: refilter(%{picker | query: picker.query <> text})
+
+  defp refilter(%__MODULE__{kind: :settings, query: ""} = picker) do
+    entries = for {_label, entry} <- picker.all, section(entry) == picker.tab, do: entry
+    %{picker | items: setting_rows(entries, false), selected: 0}
+  end
+
+  defp refilter(%__MODULE__{kind: :settings} = picker) do
+    query = String.downcase(picker.query)
+    entries = for {label, entry} <- picker.all, String.downcase(label) =~ query, do: entry
+    %{picker | items: setting_rows(entries, true), selected: 0}
+  end
 
   defp refilter(%__MODULE__{query: ""} = picker),
     do: %{picker | items: picker.all, selected: first_selectable(picker.all)}

@@ -23,6 +23,7 @@ defmodule YachTui.View do
   alias ExRatatui.Widgets.Textarea
   alias YachTui.Completion
   alias YachTui.Model
+  alias YachTui.Picker
   alias YachTui.Question
   alias YachTui.StatusLine
   alias YachTui.TodoView
@@ -295,16 +296,21 @@ defmodule YachTui.View do
     title = if picker.query == "", do: title(picker), else: "#{title(picker)}: #{picker.query}"
 
     block = %Block{
-      titles: [
-        %Title{content: title},
-        %Title{content: hint(picker), position: :bottom, style: @dim}
-      ],
+      titles:
+        picker_titles(picker, title) ++
+          [%Title{content: hint(picker), position: :bottom, style: @dim}],
       borders: [:all]
     }
 
+    block =
+      if picker.kind == :settings,
+        do: %{block | border_type: :rounded, border_style: %Style{fg: :cyan}},
+        else: block
+
     width =
       cond do
-        picker.kind in [:mcp, :mcp_tools, :settings] -> 85
+        picker.kind == :settings -> 95
+        picker.kind in [:mcp, :mcp_tools] -> 85
         picker.kind in [:models, :skills] -> 70
         true -> 60
       end
@@ -318,8 +324,44 @@ defmodule YachTui.View do
   defp hint(%{kind: :mcp_tools}), do: "[space] toggle  [esc] back"
   defp hint(%{kind: :skills}), do: "[space] on/off  [enter] use  [esc] close"
   defp hint(%{kind: :agents}), do: "[enter] view  [ctrl+x] stop  [esc] close"
-  defp hint(%{kind: :settings}), do: "[enter] toggle or edit  [del] reset  [esc] close"
+
+  defp hint(%{kind: :settings}),
+    do: "[\u2190/\u2192] tab  [enter] toggle or edit  [del] reset  [esc] close"
+
   defp hint(_picker), do: "[enter] select  [esc] close"
+
+  defp picker_titles(%{kind: :settings, query: ""} = picker, title) do
+    [
+      %Title{content: Line.new(setting_tabs(picker))},
+      %Title{
+        content: title,
+        alignment: :right,
+        style: %Style{fg: :cyan, modifiers: [:bold]}
+      }
+    ]
+  end
+
+  defp picker_titles(_picker, title), do: [%Title{content: title}]
+
+  # A yellow count marks tabs with changed settings.
+  defp setting_tabs(picker) do
+    picker
+    |> Picker.setting_tabs()
+    |> Enum.map(fn {tab, changed} ->
+      style =
+        if tab == picker.tab,
+          do: %Style{fg: :black, bg: :cyan, modifiers: [:bold]},
+          else: @dim
+
+      [Span.new(" #{tab_name(tab)} ", style: style)] ++
+        if changed > 0, do: [Span.new("\u25cf#{changed} ", style: %Style{fg: :yellow})], else: []
+    end)
+    |> Enum.intersperse([Span.new("\u2502", style: @dim)])
+    |> Enum.concat()
+  end
+
+  defp tab_name("tui"), do: "TUI"
+  defp tab_name(tab), do: tab |> String.replace("_", " ") |> String.capitalize()
 
   defp title(%{kind: :sessions}), do: "resume session"
   defp title(%{kind: :messages}), do: "fork from message"

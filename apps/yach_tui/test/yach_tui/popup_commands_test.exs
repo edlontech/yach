@@ -4,6 +4,7 @@ defmodule YachTui.PopupCommandsTest do
   alias ExRatatui.Event.Key
   alias ExRatatui.Runtime
   alias Yach.Session
+  alias YachTui.Picker
 
   @tag :tmp_dir
   test "/skills opens a filterable popup and Enter arms the selected skill", %{tmp_dir: cwd} do
@@ -268,6 +269,44 @@ defmodule YachTui.PopupCommandsTest do
 
     submit(pid, "/settings jobs.timeout soon")
     assert_screen(pid, "expected a duration")
+  end
+
+  @tag :tmp_dir
+  test "/settings groups settings into tabs that arrows switch and a query searches across",
+       %{tmp_dir: cwd} do
+    Yach.SettingsHelper.put_settings([{"team.depth", "2"}])
+    {_id, pid} = start_app(cwd: cwd)
+
+    submit(pid, "/settings")
+    assert_screen(pid, "Defaults")
+    assert_screen(pid, "Team \u25cf1")
+    assert state(pid).picker.tab == "defaults"
+    assert Enum.all?(state(pid).picker.items, &String.starts_with?(elem(&1, 1).key, "defaults."))
+
+    press(pid, "left")
+    assert state(pid).picker.tab == "tui"
+    assert_screen(pid, "show_thinking")
+
+    press(pid, "right")
+    press(pid, "right")
+    assert state(pid).picker.tab == "tools"
+    press(pid, "down")
+    press(pid, "down")
+    press(pid, "down")
+    assert Picker.selected_value(state(pid).picker).key == "tools.codemode"
+    press(pid, "enter")
+    eventually(fn -> Yach.Settings.get("tools.codemode") == true end)
+
+    eventually(fn ->
+      Picker.setting_tabs(state(pid).picker) |> List.keyfind("tools", 0) == {"tools", 1}
+    end)
+
+    assert state(pid).picker.tab == "tools"
+    assert Picker.selected_value(state(pid).picker).key == "tools.codemode"
+
+    for char <- String.graphemes("idle_t"), do: press(pid, char)
+    assert_screen(pid, "team.idle_timeout")
+    assert [%{key: "team.idle_timeout"}] = Enum.map(state(pid).picker.items, &elem(&1, 1))
   end
 
   defp start_app(opts) do
