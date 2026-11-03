@@ -4,7 +4,9 @@ defmodule Yach.Tools.Bash do
 
   Output is capped by `Output.tail/1`. Standard input is closed, so
   a command that reads stdin (`cat`, `wc`, `rg` without a path) sees EOF
-  instead of blocking on the port forever.
+  instead of blocking on the port forever. A foreground command traps exits
+  while it runs, so a timeout or cancel that stops the calling task also
+  kills the command's process tree.
   """
   @behaviour Yach.Tool
   alias Yach.Session.Jobs
@@ -43,12 +45,34 @@ defmodule Yach.Tools.Bash do
   end
 
   def call(%{"command" => command}, %{cwd: cwd}) when is_binary(command) do
-    {output, code} =
-      System.shell(command, cd: cwd, stderr_to_stdout: true, close_stdin: true)
+    trap? = Process.flag(:trap_exit, true)
+    {port, os_pid} = Jobs.open_shell(command, cwd)
+    Process.unlink(port)
 
-    output = Output.tail(output)
-    if code == 0, do: {:ok, output}, else: {:ok, output <> "\n[exit #{code}]"}
+    try do
+      collect(port, os_pid, [])
+    after
+      Process.flag(:trap_exit, trap?)
+    end
   end
 
   def call(_, _), do: {:error, "missing command"}
+
+  defp collect(port, os_pid, acc) do
+    receive do
+      {^port, {:data, chunk}} ->
+        collect(port, os_pid, [acc | chunk])
+
+      {^port, {:exit_status, code}} ->
+        output = acc |> IO.iodata_to_binary() |> Output.tail()
+        if code == 0, do: {:ok, output}, else: {:ok, output <> "\n[exit #{code}]"}
+
+      {:EXIT, _from, :normal} ->
+        collect(port, os_pid, acc)
+
+      {:EXIT, _from, reason} ->
+        Jobs.kill_tree(os_pid)
+        exit(reason)
+    end
+  end
 end

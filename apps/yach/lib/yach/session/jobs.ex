@@ -84,23 +84,7 @@ defmodule Yach.Session.Jobs do
 
   @impl true
   def handle_call({:shell, context, command}, _from, state) do
-    port =
-      Port.open({:spawn_executable, System.find_executable("sh")}, [
-        :binary,
-        :exit_status,
-        :stderr_to_stdout,
-        :use_stdio,
-        :hide,
-        args: ["-c", "(#{command}\n) </dev/null"],
-        cd: context.cwd
-      ])
-
-    os_pid =
-      case Port.info(port, :os_pid) do
-        {:os_pid, os_pid} -> os_pid
-        nil -> nil
-      end
-
+    {port, os_pid} = open_shell(command, context.cwd)
     id = announce(state, context)
     register(state, context, id, :bash, command, %{port: port, os_pid: os_pid})
   end
@@ -296,14 +280,43 @@ defmodule Yach.Session.Jobs do
   # NOTE: processes that detach (setsid, nohup &) leave the tree and can survive,
   # and a command that ignores SIGTERM keeps running while the job is :killed.
   defp stop_os_process(job) do
-    if job.os_pid != nil do
-      pids = job.os_pid |> tree() |> Enum.map(&Integer.to_string/1)
-      System.cmd("kill", ["-TERM" | pids], stderr_to_stdout: true)
-    end
-
+    kill_tree(job.os_pid)
     Port.close(job.port)
   rescue
     ArgumentError -> :ok
+  end
+
+  @doc """
+  Opens `sh -c command` in `cwd` on a port owned by the caller, with stdin
+  closed and stderr merged into stdout. Returns the port and the shell's OS pid.
+  """
+  @spec open_shell(String.t(), Path.t()) :: {port(), non_neg_integer() | nil}
+  def open_shell(command, cwd) do
+    port =
+      Port.open({:spawn_executable, System.find_executable("sh")}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        :use_stdio,
+        :hide,
+        args: ["-c", "(#{command}\n) </dev/null"],
+        cd: cwd
+      ])
+
+    case Port.info(port, :os_pid) do
+      {:os_pid, os_pid} -> {port, os_pid}
+      nil -> {port, nil}
+    end
+  end
+
+  @doc "Sends SIGTERM to `os_pid` and all its descendants."
+  @spec kill_tree(non_neg_integer() | nil) :: :ok
+  def kill_tree(nil), do: :ok
+
+  def kill_tree(os_pid) do
+    pids = os_pid |> tree() |> Enum.map(&Integer.to_string/1)
+    System.cmd("kill", ["-TERM" | pids], stderr_to_stdout: true)
+    :ok
   end
 
   defp tree(os_pid) do

@@ -38,6 +38,31 @@ defmodule Yach.Tools.BashTest do
   end
 
   @tag :tmp_dir
+  test "stopping the tool task kills the command's process tree", %{tmp_dir: cwd} do
+    ctx = %{session_id: "s", tool_call_id: "c", cwd: cwd}
+    tasks = start_supervised!(Task.Supervisor)
+    pid_file = Path.join(cwd, "pid")
+    command = "sleep 30 & echo $! > pid; wait"
+    task = Task.Supervisor.async_nolink(tasks, fn -> Bash.call(%{"command" => command}, ctx) end)
+
+    sleep = wait_for(fn -> with {:ok, pid} <- File.read(pid_file), do: String.trim(pid) end)
+    assert alive?(sleep)
+    :ok = Task.Supervisor.terminate_child(tasks, task.pid)
+    assert wait_for(fn -> not alive?(sleep) end)
+  end
+
+  defp alive?(os_pid),
+    do: match?({_, 0}, System.cmd("kill", ["-0", os_pid], stderr_to_stdout: true))
+
+  defp wait_for(fun, tries \\ 100) do
+    case fun.() do
+      result when result not in [nil, false, ""] and not is_tuple(result) -> result
+      _ when tries > 0 -> Process.sleep(20) && wait_for(fun, tries - 1)
+      _ -> flunk("condition never held")
+    end
+  end
+
+  @tag :tmp_dir
   test "starts a background job", %{tmp_dir: cwd} do
     id = "bash-#{System.unique_integer([:positive])}"
     start_supervised!({Yach.Session.Jobs, session: %{id: id}})
