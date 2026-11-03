@@ -339,6 +339,22 @@ defmodule Yach.MCP.CatalogTest do
     assert "fake__echo" in mcp_names("global")
   end
 
+  test "a queued probe does not start a server disabled while it waited", %{
+    home: home,
+    cwd: cwd
+  } do
+    busy = for i <- 1..5, do: fake("", "busy#{i}", ["--slow-init", "1000"])
+    write_mcp_exs(home, Enum.join(busy ++ [fake("", "queued")], ", "))
+
+    :ok = Catalog.reload(cwd)
+    assert Catalog.set_server_enabled(cwd, "queued", false) == :ok
+
+    started = for _ <- 1..5, do: receive_probe_start()
+    assert Enum.sort(started) == Enum.map(1..5, &"busy#{&1}")
+    await(fn -> Enum.all?(1..5, &(Store.list_mcp_catalogs(["global"]) |> has?("busy#{&1}"))) end)
+    refute_receive {:telemetry, @start, %{server_id: "queued"}}, 500
+  end
+
   test "a config error keeps the previous servers and is reported on each", %{
     home: home,
     cwd: cwd
@@ -458,6 +474,13 @@ defmodule Yach.MCP.CatalogTest do
       id
     end
   end
+
+  defp receive_probe_start do
+    assert_receive {:telemetry, @start, %{server_id: id, reason: :probe}}, 5_000
+    id
+  end
+
+  defp has?(rows, id), do: Enum.any?(rows, &(&1.server_id == id))
 
   defp put_catalog(key, id, tools, info) do
     Catalog.put_catalog(key, id, tools, info)

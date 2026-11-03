@@ -724,16 +724,28 @@ defmodule Yach.MCP.Catalog do
 
   defp start_probes(%{probe_queue: [{key, decl} | rest], probing: probing} = state)
        when probing < @max_probes do
-    catalog = self()
+    if probe_current?(state, key, decl) do
+      catalog = self()
 
-    Task.Supervisor.start_child(state.tasks, fn ->
-      send(catalog, {:probed, key, decl.id, decl.digest, probe(key, decl)})
-    end)
+      Task.Supervisor.start_child(state.tasks, fn ->
+        send(catalog, {:probed, key, decl.id, decl.digest, probe(key, decl)})
+      end)
 
-    start_probes(%{state | probe_queue: rest, probing: probing + 1})
+      start_probes(%{state | probe_queue: rest, probing: probing + 1})
+    else
+      start_probes(%{state | probe_queue: rest})
+    end
   end
 
   defp start_probes(state), do: state
+
+  # A queued entry is skipped once its server is disabled, removed or redeclared.
+  defp probe_current?(state, key, %{id: id, digest: digest}) do
+    case state.scopes[key] do
+      %{declarations: %{^id => %{digest: ^digest}}} = scope -> not server_disabled?(scope, id)
+      _other -> false
+    end
+  end
 
   defp probe(key, decl) do
     name = Server.name(key, decl.id)
