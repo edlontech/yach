@@ -24,6 +24,30 @@ defmodule Yach.ProjectTrustTest do
     assert ProjectTrust.scope_key(tmp) == "project:" <> Path.expand(tmp)
   end
 
+  test "an untrusted project asks for trust when any trust-gated path exists", %{tmp_dir: tmp} do
+    refute ProjectTrust.needs_prompt?(tmp)
+
+    for path <- [
+          ".yach/plugins.exs",
+          ".yach/mcp.exs",
+          ".mcp.json",
+          ".yach/permissions.cedar",
+          "AGENTS.md",
+          ".yach/skills",
+          ".agents/skills",
+          ".yach/agents",
+          ".agents/agents"
+        ] do
+      dir = Path.join(tmp, String.replace(path, "/", "_"))
+      target = Path.join(dir, path)
+      File.mkdir_p!(Path.dirname(target))
+      File.write!(target, "")
+      assert ProjectTrust.needs_prompt?(dir), path
+      :ok = ProjectTrust.grant(dir)
+      refute ProjectTrust.needs_prompt?(dir), path
+    end
+  end
+
   test "a file is not a project root", %{tmp_dir: tmp} do
     file = Path.join(tmp, "f")
     File.write!(file, "")

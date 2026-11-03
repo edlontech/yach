@@ -1,7 +1,7 @@
 defmodule Yach.ProjectTrust do
   @moduledoc """
-  Records which project directories may have their `.yach/plugins.exs`
-  evaluated and their skills loaded.
+  Records which project directories may have their project files loaded:
+  plugins, MCP servers, permission rules, `AGENTS.md`, skills and agents.
 
   Trust attaches to a canonical directory path and survives changes to its
   contents. Granting is an explicit client action; nothing reachable from a
@@ -10,6 +10,27 @@ defmodule Yach.ProjectTrust do
   """
 
   alias Yach.Store
+
+  @gated [
+    ".yach/plugins.exs",
+    ".yach/mcp.exs",
+    ".mcp.json",
+    ".yach/permissions.cedar",
+    "AGENTS.md",
+    ".yach/skills",
+    ".agents/skills",
+    ".yach/agents",
+    ".agents/agents"
+  ]
+
+  @doc """
+  True when `path` holds a trust-gated project file and is not yet trusted,
+  so a client should ask the user before those files take effect.
+  """
+  @spec needs_prompt?(Path.t()) :: boolean()
+  def needs_prompt?(path) do
+    Enum.any?(@gated, &File.exists?(Path.join(path, &1))) and not trusted?(path)
+  end
 
   @doc "Resolves `path` through symlinks and requires an existing directory."
   @spec canonical_root(Path.t()) :: {:ok, Path.t()} | {:error, :not_a_directory}

@@ -1044,7 +1044,8 @@ defmodule YachTui.Model do
     request = %{
       request_id: :trust,
       kind: :trust,
-      prompt: "Trust project #{cwd}? Its plugins.exs and skills will be loaded.",
+      prompt:
+        "Trust project #{cwd}? Its plugins, MCP servers, rules, AGENTS.md, skills and agents will be loaded.",
       source: "core"
     }
 

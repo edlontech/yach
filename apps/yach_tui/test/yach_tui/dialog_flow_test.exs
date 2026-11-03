@@ -157,6 +157,13 @@ defmodule YachTui.DialogFlowTest do
   end
 
   @tag :tmp_dir
+  test "an untrusted project with only AGENTS.md asks for trust", %{tmp_dir: cwd} do
+    File.write!(Path.join(cwd, "AGENTS.md"), "rules")
+    {_id, pid} = start_app(cwd: cwd)
+    assert_screen(pid, "Trust project")
+  end
+
+  @tag :tmp_dir
   test "n declines trust and closes the prompt", %{tmp_dir: cwd} do
     File.mkdir_p!(Path.join(cwd, ".agents/skills"))
     {id, pid} = start_app(cwd: cwd)

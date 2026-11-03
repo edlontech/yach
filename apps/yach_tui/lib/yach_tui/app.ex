@@ -111,7 +111,10 @@ defmodule YachTui.App do
 
     with %{info: info} = state <- load_viewed(id, root),
          {:ok, client_id} <- Session.attach_client(root) do
-      Map.merge(state, %{client_id: client_id, ask_trust?: ask_trust?(info.cwd)})
+      Map.merge(state, %{
+        client_id: client_id,
+        ask_trust?: Yach.ProjectTrust.needs_prompt?(info.cwd)
+      })
     end
   end
 
@@ -127,7 +130,7 @@ defmodule YachTui.App do
   defp execute({:ui_reply, request_id, reply}, model),
     do: Session.ui_reply(model.root_id, request_id, reply)
 
-  defp execute({:check_trust, cwd}, _model), do: ask_trust?(cwd)
+  defp execute({:check_trust, cwd}, _model), do: Yach.ProjectTrust.needs_prompt?(cwd)
 
   defp execute({:trust, cwd}, _model) do
     with :ok <- Yach.ProjectTrust.grant(cwd), do: Yach.Plugins.reload(cwd)
@@ -260,16 +263,6 @@ defmodule YachTui.App do
 
     runtime = for entry <- commands, do: {"/" <> entry.name, entry.description}
     Commands.list() ++ Enum.sort(runtime)
-  end
-
-  defp ask_trust?(cwd) do
-    project? =
-      Enum.any?(
-        [".yach/plugins.exs", ".yach/skills", ".agents/skills"],
-        &File.exists?(Path.join(cwd, &1))
-      )
-
-    project? and not Yach.ProjectTrust.trusted?(cwd)
   end
 
   defp terminal_size do
