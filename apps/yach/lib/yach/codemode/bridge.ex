@@ -25,8 +25,8 @@ defmodule Yach.Codemode.Bridge do
   end
 
   @doc """
-  Runs several tools at once and returns their results in order, each as
-  `{:ok, text}` or `{:error, message}`.
+  Runs several tools at once, at most one per scheduler at a time, and
+  returns their results in order, each as `{:ok, text}` or `{:error, message}`.
   """
   @spec many(String.t(), [{String.t(), map()}]) :: [{:ok, String.t()} | {:error, String.t()}]
   def many(token, calls) when is_list(calls) do
@@ -35,7 +35,7 @@ defmodule Yach.Codemode.Bridge do
     calls
     |> Task.async_stream(fn {name, args} -> run(target, name, args) end,
       ordered: true,
-      max_concurrency: max(length(calls), 1),
+      max_concurrency: System.schedulers_online(),
       timeout: remaining(target),
       on_timeout: :kill_task
     )
