@@ -70,8 +70,10 @@ defmodule Yach.Tools.Bash do
       {:EXIT, _from, :normal} ->
         collect(port, os_pid, acc)
 
+      # Killed off this process, so whoever stops the task is not held up by
+      # the tree walk; the shell outlives the closed port until it is signalled.
       {:EXIT, _from, reason} ->
-        Jobs.kill_tree(os_pid)
+        spawn(fn -> Jobs.kill_tree(os_pid) end)
         exit(reason)
     end
   end
