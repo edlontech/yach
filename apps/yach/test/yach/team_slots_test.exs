@@ -194,11 +194,13 @@ defmodule Yach.TeamSlotsTest do
     scout = child_id(root, "scout-1")
     Session.subscribe(scout)
 
-    server = Registry.whereis({:server, scout})
-    Process.exit(server, :kill)
-    assert_receive %Event{type: :session_started, session_id: ^scout}
-    team = :sys.get_state(Registry.whereis({:team, root}))
-    assert team.members[scout].awaiting?
+    # An idle scout still marked awaiting: its turn ends unreported, then the
+    # flag is set back.
+    team = Registry.whereis({:team, root})
+    :sys.replace_state(team, &put_in(&1.members[scout].awaiting?, false))
+    assert :ok = Session.cancel(scout)
+    wait_until(fn -> Session.status(scout) == :idle end)
+    :sys.replace_state(team, &put_in(&1.members[scout].awaiting?, true))
 
     assert :ok = Team.cancel_descendants(root)
     wait_until(fn -> agent_results(root) != [] end)

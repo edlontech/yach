@@ -174,6 +174,27 @@ defmodule Yach.Session.AgentResumeTest do
            )
   end
 
+  test "a child whose server restarts mid-task is reported failed at once", %{tmp_dir: cwd} do
+    stub_model(fn
+      %{role: :user, content: "go"} -> [spawn_call("block forever")]
+      _ -> []
+    end)
+
+    root = start_root(cwd)
+    :ok = Session.prompt(root, "go")
+    assert_receive {:blocked, _request}, 2_000
+    assert_receive %Yach.Event{type: :turn_finished, session_id: ^root}, 2_000
+
+    [child] = for row <- Yach.Store.list_team(root), row.handle == "engineer-1", do: row.id
+    Process.exit(Registry.whereis({:server, child}), :kill)
+    assert_receive %Yach.Event{type: :turn_finished, session_id: ^root}, 2_000
+
+    assert Enum.any?(
+             Session.history(root),
+             &(&1.message.content == "[engineer-1 finished: failed]\nsession restarted mid-task")
+           )
+  end
+
   test "a fork taken between a spawn and its result starts without notices", %{tmp_dir: cwd} do
     stub_model(fn
       %{role: :user, content: "go"} -> [spawn_call("block forever")]

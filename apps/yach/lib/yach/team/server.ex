@@ -17,7 +17,8 @@ defmodule Yach.Team.Server do
   `Output.tail/1`, goes to live `wait` callers or else to the
   parent's server as `{:agent, :result, result}`, never both. Stopping an
   agent with a task in flight reports it `:cancelled`, except to a parent
-  stopped in the same cascade. The team stops when the root's supervisor
+  stopped in the same cascade. An agent whose server restarts mid-task is
+  reported `:failed` when it announces `:session_started`. The team stops when the root's supervisor
   goes down, after stopping every member deepest first.
 
   At most `generating` agents' model requests run at once: each request task
@@ -388,6 +389,25 @@ defmodule Yach.Team.Server do
 
   def handle_info(%Event{type: :session_started, session_id: id}, %{root_id: id} = state),
     do: {:noreply, push_widget(%{state | widget: :unpushed})}
+
+  # A server restarted inside its running supervisor sends no :DOWN and never
+  # finishes the turn it lost. A fresh spawn or resume is still idle here.
+  def handle_info(%Event{type: :session_started, session_id: id}, state) do
+    case state.members do
+      %{^id => %{awaiting?: true, status: status} = m} when status not in [:idle, :stopped] ->
+        result = %{
+          handle: m.handle,
+          status: :failed,
+          text: "session restarted mid-task",
+          change: nil
+        }
+
+        {:noreply, state |> report(id, result, true) |> push_widget()}
+
+      _ ->
+        {:noreply, state}
+    end
+  end
 
   def handle_info(%Event{type: :status_changed, session_id: id, data: %{status: status}}, state) do
     case state.members do
