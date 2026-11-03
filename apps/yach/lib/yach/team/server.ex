@@ -75,6 +75,7 @@ defmodule Yach.Team.Server do
 
   alias Yach.Error.Invalid.AgentLimit
   alias Yach.Error.Invalid.AgentNotFound
+  alias Yach.Error.Invalid.SessionNotFound
   alias Yach.Event
   alias Yach.Session
   alias Yach.Session.Registry
@@ -199,8 +200,10 @@ defmodule Yach.Team.Server do
 
       case Yach.Sessions.start_agent(params) do
         {:ok, child_id} ->
-          state = start_task(state, child_id, params, depth, task)
-          {:reply, {:ok, handle}, push_widget(state)}
+          case start_task(state, child_id, params, depth, task) do
+            {:ok, state} -> {:reply, {:ok, handle}, push_widget(state)}
+            {:error, _} = error -> {:reply, error, state}
+          end
 
         {:error, _} = error ->
           {:reply, error, state}
@@ -639,21 +642,32 @@ defmodule Yach.Team.Server do
   defp money(cost) when cost < 1, do: "$" <> :erlang.float_to_binary(cost, decimals: 4)
   defp money(cost), do: "$" <> :erlang.float_to_binary(cost, decimals: 2)
 
+  # A child that died or refused its task is stopped and not tracked.
   defp start_task(state, child_id, params, depth, task) do
-    sup = Registry.whereis({:supervisor, child_id})
     :ok = Session.subscribe(child_id)
 
-    row = %{
-      id: child_id,
-      handle: params.handle,
-      agent: params.agent.name,
-      agent_config: %{"color" => params.agent.color},
-      parent_session_id: params.parent.id
-    }
+    with sup when is_pid(sup) <- Registry.whereis({:supervisor, child_id}),
+         :ok <- Session.prompt(child_id, task) do
+      row = %{
+        id: child_id,
+        handle: params.handle,
+        agent: params.agent.name,
+        agent_config: %{"color" => params.agent.color},
+        parent_session_id: params.parent.id
+      }
 
-    state = add(state, member(row, depth, Process.monitor(sup), :idle))
-    :ok = Session.prompt(child_id, task)
-    put_in(state.members[child_id].awaiting?, true)
+      member = %{member(row, depth, Process.monitor(sup), :idle) | awaiting?: true}
+      {:ok, add(state, member)}
+    else
+      nil -> abandon(child_id, {:error, %SessionNotFound{session_id: child_id}})
+      {:error, _} = error -> abandon(child_id, error)
+    end
+  end
+
+  defp abandon(child_id, error) do
+    Session.unsubscribe(child_id)
+    Yach.Sessions.stop(child_id)
+    error
   end
 
   defp fetch_agent(cwd, name) do

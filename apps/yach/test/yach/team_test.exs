@@ -94,6 +94,22 @@ defmodule Yach.TeamTest do
     settle(root)
   end
 
+  test "a task the child refuses is an error, not a team crash", %{tmp_dir: cwd} do
+    root = start_root(cwd)
+    busy = %Yach.Error.Invalid.SessionBusy{session_id: "x"}
+    Mimic.stub(Session, :prompt, fn _id, _task -> {:error, busy} end)
+
+    assert {:error, ^busy} = Team.spawn(root, "scout", "work")
+    team = Registry.whereis({:team, root})
+    assert is_pid(team)
+    assert {:error, ^busy} = Team.spawn(root, "scout", "work")
+    assert Registry.whereis({:team, root}) == team
+    assert Team.roster(root) == []
+
+    child = Enum.find(Yach.Store.list_team(root), & &1.handle)
+    assert Registry.whereis({:supervisor, child.id}) == nil
+  end
+
   test "refuses spawns beyond depth, live cap and allowed agents", %{tmp_dir: cwd} do
     root = start_root(cwd)
 
