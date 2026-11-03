@@ -440,6 +440,20 @@ defmodule YachTui.ModelTest do
       assert {:noreply, %{picker: nil}, []} = Model.handle_key(empty, key("enter"))
     end
 
+    test "reopening the settings picker keeps its tab, filter and cursor", %{m: m} do
+      entries = Yach.Settings.list()
+      m = Model.open_picker(m, :settings, entries)
+      [_first, {tab, _count} | _] = YachTui.Picker.setting_tabs(m.picker)
+      m = %{m | picker: %{m.picker | tab: tab, selected: 1}}
+
+      reopened = Model.open_picker(m, :settings, entries)
+      assert reopened.picker.tab == tab
+      assert reopened.picker.selected == 1
+
+      filtered = %{m | picker: YachTui.Picker.filter(m.picker, "timeout")}
+      assert Model.open_picker(filtered, :settings, entries).picker.query == "timeout"
+    end
+
     test "skills picker toggles with space and arms only enabled skills", %{m: m} do
       skills = [
         %Yach.Skill{name: "off", description: "d", enabled: false},

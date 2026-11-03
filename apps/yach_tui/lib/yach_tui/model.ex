@@ -89,6 +89,8 @@ defmodule YachTui.Model do
 
   @request_keys [:request_id, :kind, :prompt, :source]
   @select_keys @request_keys ++ [:options, :multi]
+  # Pickers that keep their cursor and filter when reopened over themselves.
+  @reopenable [:skills, :mcp, :agents, :settings]
 
   @type focus :: :input | :transcript | :queue | :picker | :usage_view
   @typedoc "A plain widget line, or a core `agents` line with its `#rrggbb` color."
@@ -1123,47 +1125,26 @@ defmodule YachTui.Model do
   def open_picker(model, :models, items),
     do: %{model | picker: Picker.models(items, model.model_name), focus: :picker}
 
-  def open_picker(%__MODULE__{picker: %Picker{kind: :skills} = old} = model, :skills, items) do
-    picker = Picker.filter(Picker.skills(items), old.query)
+  def open_picker(%__MODULE__{picker: %Picker{kind: kind} = old} = model, kind, items)
+      when kind in @reopenable do
+    picker = Picker.filter(build_picker(kind, items, old), old.query)
     selected = min(old.selected, max(length(picker.items) - 1, 0))
     %{model | picker: %{picker | selected: selected}, focus: :picker}
   end
 
-  def open_picker(model, :skills, items),
-    do: %{model | picker: Picker.skills(items), focus: :picker}
-
-  def open_picker(%__MODULE__{picker: %Picker{kind: :mcp} = old} = model, :mcp, items) do
-    picker = Picker.filter(Picker.mcp(items), old.query)
-    selected = min(old.selected, max(length(picker.items) - 1, 0))
-    %{model | picker: %{picker | selected: selected}, focus: :picker}
-  end
-
-  def open_picker(model, :mcp, items),
-    do: %{model | picker: Picker.mcp(items), focus: :picker}
-
-  def open_picker(%__MODULE__{picker: %Picker{kind: :agents} = old} = model, :agents, items) do
-    picker = Picker.filter(Picker.agents(items), old.query)
-    selected = min(old.selected, max(length(picker.items) - 1, 0))
-    %{model | picker: %{picker | selected: selected}, focus: :picker}
-  end
-
-  def open_picker(model, :agents, items),
-    do: %{model | picker: Picker.agents(items), focus: :picker}
-
-  def open_picker(%__MODULE__{picker: %Picker{kind: :settings} = old} = model, :settings, items) do
-    picker = Picker.filter(Picker.settings(items, old.tab), old.query)
-    selected = min(old.selected, max(length(picker.items) - 1, 0))
-    %{model | picker: %{picker | selected: selected}, focus: :picker}
-  end
-
-  def open_picker(model, :settings, items),
-    do: %{model | picker: Picker.settings(items), focus: :picker}
+  def open_picker(model, kind, items) when kind in @reopenable,
+    do: %{model | picker: build_picker(kind, items, nil), focus: :picker}
 
   def open_picker(model, {:mcp_tools, server}, items),
     do: %{model | picker: Picker.mcp_tools(server, items), focus: :picker}
 
   def open_picker(model, kind, items) when kind in [:login, :logout],
     do: %{model | picker: Picker.providers(kind, items), focus: :picker}
+
+  defp build_picker(:skills, items, _old), do: Picker.skills(items)
+  defp build_picker(:mcp, items, _old), do: Picker.mcp(items)
+  defp build_picker(:agents, items, _old), do: Picker.agents(items)
+  defp build_picker(:settings, items, old), do: Picker.settings(items, old && old.tab)
 
   @doc """
   Routes a mouse event. The wheel scrolls the transcript, and clicking or
