@@ -3,7 +3,9 @@ defmodule YachTui.Transcript.Entry do
   One transcript block: a user or assistant message, a reasoning block, a tool
   call with its result, a compaction marker, or a notice.
 
-  Compaction entries keep their collapsed label in `result`.
+  Compaction entries keep their collapsed label in `result`. A tool entry caches
+  its result in `tail` as the line count and up to the last 200 lines, newest
+  first, so rendering never splits the whole result again.
 
   `height` memoizes the measured row count (0 for hidden reasoning); `dirty?`
   marks text that changed without being re-measured yet.
@@ -15,6 +17,7 @@ defmodule YachTui.Transcript.Entry do
             text: "",
             tool_call: nil,
             result: nil,
+            tail: nil,
             status: nil,
             started_at: nil,
             duration_ms: nil,
@@ -31,6 +34,7 @@ defmodule YachTui.Transcript.Entry do
           text: String.t(),
           tool_call: Sycophant.ToolCall.t() | nil,
           result: String.t() | nil,
+          tail: {pos_integer(), [String.t()]} | nil,
           status: status(),
           started_at: integer() | nil,
           duration_ms: non_neg_integer() | nil,

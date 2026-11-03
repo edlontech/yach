@@ -169,7 +169,7 @@ defmodule YachTui.Transcript do
 
     update_tool(t, call.id, fn e ->
       duration = e.started_at && System.monotonic_time(:millisecond) - e.started_at
-      %{e | status: status, result: text, duration_ms: duration}
+      %{e | status: status, result: text, tail: tail(text), duration_ms: duration}
     end)
   end
 
@@ -427,7 +427,12 @@ defmodule YachTui.Transcript do
   defp history_entry(%{message: %{role: :tool_result} = message}, acc) do
     Enum.map(acc, fn
       %Entry{kind: :tool, tool_call: %{id: id}} = e when id == message.tool_call_id ->
-        %{e | result: message.content, status: status(message.metadata["status"])}
+        %{
+          e
+          | result: message.content,
+            tail: tail(message.content),
+            status: status(message.metadata["status"])
+        }
 
       e ->
         e
@@ -500,7 +505,7 @@ defmodule YachTui.Transcript do
 
   defp widget_for(%Entry{kind: :tool, expanded?: false} = e, width) do
     %Paragraph{
-      text: truncate("▸ " <> tool_header(e), width - 2) <> result_preview(e.result, width),
+      text: truncate("▸ " <> tool_header(e), width - 2) <> result_preview(e.tail, width),
       style: tool_style(e),
       block: @padded,
       wrap: true
@@ -509,7 +514,7 @@ defmodule YachTui.Transcript do
 
   defp widget_for(%Entry{kind: :tool} = e, _width) do
     args = Enum.map(e.tool_call.arguments, fn {k, v} -> "#{k}: #{format_arg(v)}" end)
-    body = Enum.join(["▾ " <> tool_header(e) | args] ++ result_lines(e.result), "\n")
+    body = Enum.join(["▾ " <> tool_header(e) | args] ++ result_lines(e.tail), "\n")
     %Paragraph{text: body, style: tool_style(e), block: @padded, wrap: true}
   end
 
@@ -556,31 +561,31 @@ defmodule YachTui.Transcript do
   defp format_arg(value) when is_binary(value), do: value
   defp format_arg(value), do: inspect(value)
 
-  defp result_preview(result, width) when is_binary(result) do
-    case result |> String.trim_trailing() |> String.split("\n") do
-      [""] ->
-        ""
-
-      lines ->
-        collapsed = Yach.Settings.get("tui.collapsed_result_lines")
-        hidden = length(lines) - collapsed
-        kept = lines |> Enum.take(-collapsed) |> Enum.map(&truncate(&1, width - 2))
-        hint = if hidden > 0, do: ["… #{hidden} earlier lines"], else: []
-        "\n" <> Enum.join(hint ++ kept, "\n")
-    end
+  defp tail(result) when is_binary(result) do
+    lines = result |> String.trim_trailing() |> String.split("\n")
+    {length(lines), lines |> Enum.take(-@result_lines) |> Enum.reverse()}
   end
 
-  defp result_preview(_result, _width), do: ""
+  defp tail(_result), do: nil
+
+  defp result_preview({_count, [""]}, _width), do: ""
+
+  defp result_preview({count, newest}, width) do
+    collapsed = Yach.Settings.get("tui.collapsed_result_lines")
+    kept = newest |> Enum.take(collapsed) |> Enum.reverse() |> Enum.map(&truncate(&1, width - 2))
+    hidden = count - length(kept)
+    hint = if hidden > 0, do: ["… #{hidden} earlier lines"], else: []
+    "\n" <> Enum.join(hint ++ kept, "\n")
+  end
+
+  defp result_preview(nil, _width), do: ""
 
   defp result_lines(nil), do: []
 
-  defp result_lines(result) do
-    lines = String.split(result, "\n")
-    extra = length(lines) - @result_lines
-
-    if extra > 0,
-      do: ["… #{extra} earlier lines" | Enum.take(lines, -@result_lines)],
-      else: lines
+  defp result_lines({count, newest}) do
+    lines = Enum.reverse(newest)
+    hidden = count - length(lines)
+    if hidden > 0, do: ["… #{hidden} earlier lines" | lines], else: lines
   end
 
   defp first_line(text), do: text |> String.split("\n", parts: 2) |> hd()

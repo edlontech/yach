@@ -404,6 +404,25 @@ defmodule YachTui.TranscriptTest do
     refute widget.text =~ "line 300\n"
   end
 
+  test "a tool result loaded from history previews its tail like a live one" do
+    output = Enum.map_join(1..12, "\n", &"line #{&1}") <> "\n"
+
+    t =
+      Transcript.from_history(
+        [
+          row("a1", %Message{role: :assistant, content: "", tool_calls: [@read]}),
+          row("r1", result(@read, output, "ok"))
+        ],
+        80,
+        10,
+        true
+      )
+
+    [{collapsed, _height}] = Transcript.items(t)
+    assert collapsed.text =~ "\u2026 7 earlier lines\nline 8\n"
+    assert String.ends_with?(collapsed.text, "line 12")
+  end
+
   test "streaming reasoning grows expanded and folds on toggle" do
     t =
       Transcript.from_history([], 40, 10, true)
