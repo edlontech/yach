@@ -11,7 +11,7 @@ defmodule YachTui.Transcript do
   `expanded?` or the width changes. `follow?` keeps the view pinned to the
   bottom until the user selects upward.
 
-  User, assistant, reasoning and tool entries each get their own background,
+  User, assistant, reasoning, tool and skill entries each get their own background,
   one padding row above and below, and a blank gap row after them; a user
   entry opens with a rule that separates turns. An entry's `height` excludes
   the gap, while scrolling counts it. Assistant text and expanded reasoning render as markdown.
@@ -50,7 +50,7 @@ defmodule YachTui.Transcript do
         }
 
   @gap 1
-  @boxed [:user, :assistant, :reasoning, :tool]
+  @boxed [:user, :assistant, :reasoning, :tool, :skill]
   @result_lines 200
   @dim %Style{modifiers: [:dim]}
 
@@ -59,6 +59,7 @@ defmodule YachTui.Transcript do
   @assistant %Style{bg: {:rgb, 28, 30, 34}}
   @reasoning %Style{fg: {:rgb, 160, 150, 175}, bg: {:rgb, 40, 32, 48}, modifiers: [:italic]}
   @tool_bg {:rgb, 30, 38, 34}
+  @skill %Style{fg: {:rgb, 222, 196, 132}, bg: {:rgb, 44, 38, 26}}
   @padded %Block{padding: {1, 1, 1, 1}}
   @turn_rule %Block{
     borders: [:top],
@@ -200,6 +201,10 @@ defmodule YachTui.Transcript do
   @doc "Appends a system notice."
   @spec notice(t(), String.t()) :: t()
   def notice(t, text), do: append(t, new(:notice, text))
+
+  @doc "Appends a skill-loaded entry; `source` is who loaded it."
+  @spec skill_loaded(t(), String.t(), :model | :user) :: t()
+  def skill_loaded(t, name, source), do: append(t, new(:skill, name, result: source))
 
   @doc "Expands or collapses the selected entry."
   @spec toggle_selected(t()) :: t()
@@ -524,6 +529,16 @@ defmodule YachTui.Transcript do
     args = Enum.map(e.tool_call.arguments, fn {k, v} -> "#{k}: #{format_arg(v)}" end)
     body = Enum.join(["▾ " <> tool_header(e) | args] ++ result_lines(e.tail), "\n")
     %Paragraph{text: body, style: tool_style(e), block: @padded, wrap: true}
+  end
+
+  defp widget_for(%Entry{kind: :skill, text: name, result: source}, width) do
+    by = if source == :user, do: "by you", else: "by model"
+
+    %Paragraph{
+      text: truncate("◆ skill loaded  #{name}  #{by}", width - 2),
+      style: @skill,
+      block: @padded
+    }
   end
 
   defp widget_for(%Entry{kind: :notice, text: text}, _width),

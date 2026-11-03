@@ -130,9 +130,9 @@ defmodule YachTui.ModelTest do
              ]
     end
 
-    test "a loaded skill adds a notice", %{m: m} do
+    test "a loaded skill adds a skill entry", %{m: m} do
       {m, []} = event(m, :skill_loaded, %{name: "elixir", path: "/p/SKILL.md", source: :model})
-      assert %{kind: :notice, text: "skill loaded: elixir"} = List.last(m.transcript.entries)
+      assert %{kind: :skill, text: "elixir", result: :model} = List.last(m.transcript.entries)
     end
 
     test "mirrors the prompt queue without duplicates", %{m: m} do

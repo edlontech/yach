@@ -373,8 +373,8 @@ defmodule YachTui.Model do
   defp event(m, :ui_widget, %{source: source, key: key, lines: lines}),
     do: {%{m | widgets: Map.put(m.widgets, {source, key}, lines)}, []}
 
-  defp event(m, :skill_loaded, %{name: name}),
-    do: {transcript(m, &Transcript.notice(&1, "skill loaded: #{name}")), []}
+  defp event(m, :skill_loaded, %{name: name, source: source}),
+    do: {transcript(m, &Transcript.skill_loaded(&1, name, source)), []}
 
   defp event(m, :command_finished, %{name: name, result: {:error, error}}),
     do: {transcript(m, &Transcript.notice(&1, "/#{name} failed: #{message(error)}")), []}

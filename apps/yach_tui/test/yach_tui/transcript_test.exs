@@ -326,6 +326,19 @@ defmodule YachTui.TranscriptTest do
       assert pending != failed
     end
 
+    test "a loaded skill is a padded, boxed entry with its own background" do
+      t =
+        Transcript.from_history([], 40, 10, true)
+        |> Transcript.tool_started(@read)
+        |> Transcript.skill_loaded("elixir", :user)
+
+      [tool, skill] = Enum.map(Transcript.items(t), &elem(&1, 0))
+      assert skill.text =~ "skill loaded  elixir  by you"
+      assert skill.style.bg not in [nil, tool.style.bg]
+      assert [_, %{kind: :skill, height: 3}] = t.entries
+      assert Transcript.total_height(t) == 3 + 1 + 3 + 1
+    end
+
     test "notice appends a notice entry" do
       t = Transcript.notice(Transcript.from_history([], 40, 10, true), "cancelled")
       assert [%{kind: :notice, text: "cancelled"}] = t.entries
