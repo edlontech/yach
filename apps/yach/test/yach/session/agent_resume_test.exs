@@ -145,6 +145,35 @@ defmodule Yach.Session.AgentResumeTest do
     assert_receive %Yach.Event{type: :turn_finished, session_id: ^root}, 2_000
   end
 
+  test "an agent result held mid-turn survives its parent's crash", %{tmp_dir: cwd} do
+    sleep = %Sycophant.ToolCall{id: "fg", name: "bash", arguments: %{"command" => "sleep 5"}}
+
+    stub_model(fn
+      %{role: :user, content: "go"} -> [spawn_call("block fixed it"), sleep]
+      _ -> []
+    end)
+
+    {:ok, root} = Sessions.start(model: "fake:m", cwd: cwd, mode: :yolo)
+    on_exit(fn -> Sessions.stop(root) end)
+    Session.subscribe(root)
+    :ok = Session.prompt(root, "go")
+    assert_receive {:blocked, child}, 2_000
+    send(child, :go)
+    server = Registry.whereis({:server, root})
+    wait_until(fn -> match?({:running_tools, %{notices: [_]}}, :sys.get_state(server)) end)
+
+    Process.exit(server, :kill)
+    assert_receive %Yach.Event{type: :session_started, session_id: ^root}, 2_000
+    assert_receive %Yach.Event{type: :turn_finished, session_id: ^root}, 2_000
+
+    assert interrupted(root) == []
+
+    assert Enum.any?(
+             Session.history(root),
+             &(&1.message.content == "[engineer-1 finished: done]\nfixed it")
+           )
+  end
+
   test "a fork taken between a spawn and its result starts without notices", %{tmp_dir: cwd} do
     stub_model(fn
       %{role: :user, content: "go"} -> [spawn_call("block forever")]

@@ -273,6 +273,29 @@ defmodule Yach.Session.JobsFlowTest do
   end
 
   @tag :tmp_dir
+  test "a job notice and a queued prompt held mid-turn survive a crash", %{tmp_dir: cwd} do
+    stub_model(fn
+      %{role: :user, content: "go"} -> [bash("bg", "echo done"), bash("fg", "sleep 5", false)]
+      _ -> []
+    end)
+
+    id = start_session(cwd)
+    assert :ok = Session.prompt(id, "go")
+    server = Yach.Session.Registry.whereis({:server, id})
+    wait_until(fn -> match?({:running_tools, %{notices: [_]}}, :sys.get_state(server)) end)
+    assert {:queued, _} = Session.prompt(id, "later")
+
+    Process.exit(server, :kill)
+    assert_receive %Yach.Event{type: :session_started, data: %{recovered: true}}, 2_000
+    wait_until(fn -> Enum.any?(Session.history(id), &(&1.message.content == "later")) end)
+
+    contents = Enum.map(Session.history(id), & &1.message.content)
+    assert Enum.any?(contents, &(is_binary(&1) and &1 =~ "[job j1 finished: "))
+    refute Enum.any?(contents, &(is_binary(&1) and &1 =~ "[job j1 interrupted"))
+    assert Session.queue(id) == []
+  end
+
+  @tag :tmp_dir
   test "runs a job-nested call while idle", %{tmp_dir: cwd} do
     File.write!(Path.join(cwd, "a.txt"), "contents\n")
     server = start_job(start_session(cwd))

@@ -92,6 +92,7 @@ defmodule Yach.Session.Server do
     history = History.load(session.head_message_id)
     orphans = History.orphaned_tool_calls(history)
     todo = Todo.from_history(history)
+    {notices, queue} = restore_pending(session.pending)
 
     data =
       struct!(
@@ -103,21 +104,28 @@ defmodule Yach.Session.Server do
           todo: todo,
           todo_saved: todo,
           widgets: todo_widget(%{}, todo),
+          notices: notices,
+          queue: queue,
           started_at: System.monotonic_time(),
           tool_timeout: Yach.Settings.get("tools.timeout")
         ] ++ Keyword.take(opts, [:tool_timeout, :command_timeout])
       )
 
     data = Enum.reduce(orphans, data, &persist(&2, interrupted_result(&1)))
+    held = Enum.map(data.notices, &%{message: &1})
 
     data =
-      Enum.reduce(History.orphaned_jobs(data.history), data, &persist(&2, interrupted_notice(&1)))
+      Enum.reduce(
+        History.orphaned_jobs(data.history ++ held),
+        data,
+        &persist(&2, interrupted_notice(&1))
+      )
 
     own = Enum.filter(data.history, &(&1.session_id == session.id))
 
     data =
       session
-      |> stopped_orphans(History.orphaned_agents(own))
+      |> stopped_orphans(History.orphaned_agents(own ++ held))
       |> Enum.reduce(data, &persist(&2, agent_interrupted(&1)))
 
     if session.parent_session_id, do: announce_member(session)
@@ -142,7 +150,9 @@ defmodule Yach.Session.Server do
       repaired_orphans: length(orphans)
     })
 
-    {:ok, :idle, data, [{{:timeout, :vcs}, @vcs_interval, :vcs_poll}]}
+    # Restored notices and prompts run as they would have without the restart.
+    {:ok, :idle, data,
+     [{{:timeout, :vcs}, @vcs_interval, :vcs_poll}, {:next_event, :internal, :drain_queue}]}
   end
 
   @impl true
@@ -512,10 +522,34 @@ defmodule Yach.Session.Server do
     data
   end
 
+  # Oldest first, one at a time, so each row leaves the persisted pending
+  # state in the same transaction that writes it.
+  defp flush_notices(%{notices: []} = data), do: data
+
   defp flush_notices(data) do
-    data.notices
-    |> Enum.reverse()
-    |> Enum.reduce(%{data | notices: []}, &persist(&2, &1))
+    {oldest, rest} = List.pop_at(data.notices, -1)
+    %{data | notices: rest} |> persist(oldest) |> flush_notices()
+  end
+
+  # Held notices (newest first) and queued prompts, saved so a restart
+  # delivers them instead of losing them.
+  defp pending(data) do
+    %{
+      "notices" => Enum.map(data.notices, &Sycophant.Serializable.to_map/1),
+      "queue" => for({id, text} <- :queue.to_list(data.queue), do: %{"id" => id, "text" => text})
+    }
+  end
+
+  defp save_pending(data) do
+    :ok = Store.put_pending(data.session.id, pending(data))
+    data
+  end
+
+  defp restore_pending(pending) do
+    pending = pending || %{}
+    notices = Enum.map(pending["notices"] || [], &Sycophant.Serializable.Decoder.from_map/1)
+    queue = for %{"id" => id, "text" => text} <- pending["queue"] || [], do: {id, text}
+    {notices, :queue.from_list(queue)}
   end
 
   defp next_request(data, actions \\ []) do
@@ -668,7 +702,7 @@ defmodule Yach.Session.Server do
       id = Ecto.UUID.generate()
       broadcast(data, :prompt_queued, %{prompt_id: id, text: text})
 
-      {:keep_state, %{data | queue: :queue.in({id, text}, data.queue)},
+      {:keep_state, save_pending(%{data | queue: :queue.in({id, text}, data.queue)}),
        [{:reply, from, {:queued, id}}]}
     end
   end
@@ -738,7 +772,7 @@ defmodule Yach.Session.Server do
     if :queue.len(queue) < :queue.len(data.queue),
       do: broadcast(data, :prompt_dequeued, %{prompt_id: id, reason: :removed})
 
-    {:keep_state, %{data | queue: queue}, [{:reply, from, :ok}]}
+    {:keep_state, save_pending(%{data | queue: queue}), [{:reply, from, :ok}]}
   end
 
   defp handle_common(_state, {:call, from}, :queue, data) do
@@ -1084,7 +1118,7 @@ defmodule Yach.Session.Server do
         nested_audit: nested_audit
     }
 
-    data = apply_jobs_segment(data)
+    data = data |> save_pending() |> apply_jobs_segment()
 
     # A message instead of a next_event, so finishes already in the mailbox
     # join the same turn.
@@ -1093,7 +1127,7 @@ defmodule Yach.Session.Server do
   end
 
   defp handle_common(state, :info, {:agent, :result, result}, data) do
-    data = %{data | notices: [agent_notice(result) | data.notices]}
+    data = save_pending(%{data | notices: [agent_notice(result) | data.notices]})
     if state == :idle, do: send(self(), :drain_notices)
     {:keep_state, data}
   end
@@ -1104,7 +1138,7 @@ defmodule Yach.Session.Server do
          {:agent, :message, %{from: _, text: _, hop: _, wake: wake} = message},
          data
        ) do
-    data = %{data | notices: [message_notice(message) | data.notices]}
+    data = save_pending(%{data | notices: [message_notice(message) | data.notices]})
 
     # Drained at once, so a team checking idle expiry next sees the turn.
     if wake and state == :idle,
@@ -1743,11 +1777,14 @@ defmodule Yach.Session.Server do
            %{data | todo_saved: data.todo}}
 
     {:ok, row} =
-      Store.insert_message(%{
-        session_id: data.session.id,
-        parent_id: List.last(data.history) && List.last(data.history).id,
-        message: message
-      })
+      Store.insert_message(
+        %{
+          session_id: data.session.id,
+          parent_id: List.last(data.history) && List.last(data.history).id,
+          message: message
+        },
+        pending: pending(data)
+      )
 
     if publish?, do: broadcast(data, :message, %{message: row})
     %{data | history: data.history ++ [row]}

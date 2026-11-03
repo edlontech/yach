@@ -17,6 +17,7 @@ defmodule Yach.Store.Session do
     field :system_prompt, :string
     field :cwd, :string
     field :head_message_id, :string
+    field :pending, :map
     timestamps(type: :utc_datetime_usec)
   end
 

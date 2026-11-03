@@ -55,7 +55,7 @@ To check recovery, start the TUI under a node name with `elixir --sname yach -S 
 Process.exit(Yach.Session.Registry.whereis({:server, id}), :kill)
 ```
 
-The TUI shows `session recovered` and the next prompt works without restarting. `Yach.Sessions.list/0` returns the most recently updated session first, so this targets the session you are using.
+The TUI shows `session recovered` and the next prompt works without restarting. Queued prompts and background job or agent results that were waiting for the turn to end are saved as they arrive, so the restarted session delivers them and runs the queue. The same applies when a stopped session is resumed. `Yach.Sessions.list/0` returns the most recently updated session first, so this targets the session you are using.
 
 ## Settings
 

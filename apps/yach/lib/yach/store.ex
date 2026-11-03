@@ -39,18 +39,19 @@ defmodule Yach.Store do
   @doc """
   Inserts a message and makes it the session's head in the same transaction.
 
+  `pending:` also replaces the session's pending state in that transaction.
   Returns `{:error, :session_not_found}` when the session row does not exist.
   """
-  @spec insert_message(map()) :: {:ok, Message.t()} | {:error, term()}
-  def insert_message(attrs) do
+  @spec insert_message(map(), keyword()) :: {:ok, Message.t()} | {:error, term()}
+  def insert_message(attrs, opts \\ []) do
     attrs = Map.put(attrs, :id, Ecto.UUID.generate())
 
+    set =
+      Keyword.take(opts, [:pending]) ++
+        [head_message_id: attrs.id, updated_at: DateTime.utc_now()]
+
     Repo.transaction(fn ->
-      {count, _} =
-        Repo.update_all(
-          from(s in Session, where: s.id == ^attrs.session_id),
-          set: [head_message_id: attrs.id, updated_at: DateTime.utc_now()]
-        )
+      {count, _} = Repo.update_all(from(s in Session, where: s.id == ^attrs.session_id), set: set)
 
       if count == 0, do: Repo.rollback(:session_not_found)
 
@@ -59,6 +60,13 @@ defmodule Yach.Store do
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
+  end
+
+  @doc "Replaces a session's pending state: held notices and queued prompts."
+  @spec put_pending(String.t(), map()) :: :ok
+  def put_pending(session_id, pending) do
+    Repo.update_all(from(s in Session, where: s.id == ^session_id), set: [pending: pending])
+    :ok
   end
 
   @doc "Fetches a message row."
