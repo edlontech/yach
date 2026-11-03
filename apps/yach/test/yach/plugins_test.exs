@@ -359,7 +359,8 @@ defmodule Yach.PluginsTest do
 
     test "snapshots and entries include the proxy and direct tools", ctx do
       :ok = Plugins.reload(ctx.cwd)
-      Catalog.put_catalog("global", "fake", [%{"name" => "echo"}], %{})
+      digest = get_in(:sys.get_state(Catalog).scopes, ["global", :declarations, "fake", :digest])
+      Catalog.put_catalog("global", "fake", [%{"name" => "echo"}], %{}, digest)
       :sys.get_state(Yach.MCP.Catalog)
 
       names = Enum.map(Plugins.entries(ctx.cwd).tools, & &1.spec.name)
@@ -368,7 +369,8 @@ defmodule Yach.PluginsTest do
 
     test "a plugin tool may not take the name of a direct MCP tool", ctx do
       :ok = Plugins.reload(ctx.cwd)
-      Catalog.put_catalog("global", "fake", [%{"name" => "echo"}], %{})
+      digest = get_in(:sys.get_state(Catalog).scopes, ["global", :declarations, "fake", :digest])
+      Catalog.put_catalog("global", "fake", [%{"name" => "echo"}], %{}, digest)
       :sys.get_state(Yach.MCP.Catalog)
 
       assert GenServer.call(Plugins, {:check_names, {ctx.scope, "other"}, {["fake__echo"], []}}) ==

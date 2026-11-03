@@ -20,7 +20,8 @@ defmodule Yach.MCP.ProxyTest do
     )
 
     :ok = Catalog.reload(tmp)
-    Catalog.put_catalog("global", "fake", [%{"name" => "echo"}], %{})
+    digest = get_in(:sys.get_state(Catalog).scopes, ["global", :declarations, "fake", :digest])
+    Catalog.put_catalog("global", "fake", [%{"name" => "echo"}], %{}, digest)
     :sys.get_state(Yach.MCP.Catalog)
 
     read = Entry.from_module(Yach.Tools.Read)

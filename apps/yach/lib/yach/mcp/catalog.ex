@@ -10,7 +10,7 @@ defmodule Yach.MCP.Catalog do
   `Yach.MCP.Server` owner. A server whose cached row matches its digest is
   usable at once; one without is probed in a background task (five at a
   time) that starts it, lets the owner report its catalog through
-  `put_catalog/4`, and stops it again unless it is `:keep_alive`. Reload never
+  `put_catalog/5`, and stops it again unless it is `:keep_alive`. Reload never
   waits on a server.
 
   When a declaration changes, the catalog read under the old digest stays
@@ -210,10 +210,15 @@ defmodule Yach.MCP.Catalog do
       else: :not_mcp
   end
 
-  @doc "Stores a server's freshly read catalog. Owners call this; it never blocks them."
-  @spec put_catalog(scope_key(), String.t(), [map()], map()) :: :ok
-  def put_catalog(scope_key, server_id, tools, server_info),
-    do: GenServer.cast(__MODULE__, {:put_catalog, scope_key, server_id, tools, server_info})
+  @doc """
+  Stores a server's freshly read catalog. Owners call this; it never blocks
+  them. `digest` is the declaration the owner read it under; a catalog whose
+  declaration has since changed is dropped.
+  """
+  @spec put_catalog(scope_key(), String.t(), [map()], map(), String.t()) :: :ok
+  def put_catalog(scope_key, server_id, tools, server_info, digest),
+    do:
+      GenServer.cast(__MODULE__, {:put_catalog, scope_key, server_id, tools, server_info, digest})
 
   @doc """
   Stops one enabled server visible from `cwd` and probes it again to re-read
@@ -484,12 +489,9 @@ defmodule Yach.MCP.Catalog do
     {:noreply, start_probes(state)}
   end
 
-  def handle_cast({:put_catalog, key, id, tools, info}, state) do
+  def handle_cast({:put_catalog, key, id, tools, info, digest}, state) do
     case get_in(state.scopes, [key, :declarations, id]) do
-      nil ->
-        {:noreply, state}
-
-      decl ->
+      %{digest: ^digest} = decl ->
         persist(fn ->
           Store.upsert_mcp_catalog(%{
             scope_key: key,
@@ -510,6 +512,9 @@ defmodule Yach.MCP.Catalog do
         state = state |> put_tools(key, id, tools, info) |> register_direct(key, id)
         publish()
         {:noreply, state}
+
+      _removed_or_redeclared ->
+        {:noreply, state}
     end
   end
 
@@ -520,13 +525,14 @@ defmodule Yach.MCP.Catalog do
     state =
       case {result, get_in(state.scopes, [key, :declarations, id])} do
         {{:error, reason}, %{digest: ^digest}} ->
-          issue = "#{id}: probe failed: #{reason}"
+          prefix = "#{id}: probe failed: "
+          issue = prefix <> reason
+          # A new failure replaces the last one; other issues stay.
+          fresh = fn issues ->
+            Enum.reject(issues, &String.starts_with?(&1, prefix)) ++ [issue]
+          end
 
-          update_scope(
-            state,
-            key,
-            &%{&1 | issues: Map.update(&1.issues, id, [issue], fn i -> i ++ [issue] end)}
-          )
+          update_scope(state, key, &%{&1 | issues: Map.update(&1.issues, id, [issue], fresh)})
 
         _other ->
           state

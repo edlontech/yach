@@ -5,7 +5,7 @@ defmodule Yach.MCP.Server do
   Clients start on demand: `ensure_ready/3` from `:stopped` or `:failed`
   resolves environment references, starts an `Anubis.Client` tree under
   `Yach.MCP.ClientSupervisor`, waits for the handshake and the tool list in a
-  task, hands the catalog to `Catalog.put_catalog/4` and replies to
+  task, hands the catalog to `Catalog.put_catalog/5` and replies to
   every caller that arrived while it was `:starting`. Calls themselves run
   in the caller; the owner only tracks
   in-flight callers (`checkout/2`, `checkin/1`) and stops a lazy client once
@@ -191,7 +191,7 @@ defmodule Yach.MCP.Server do
 
   @impl true
   def handle_info({:booted, client, {:ok, tools, info}}, %{client: client} = s) do
-    Catalog.put_catalog(s.scope_key, s.declaration.id, tools, info)
+    Catalog.put_catalog(s.scope_key, s.declaration.id, tools, info, s.declaration.digest)
     register_elicitation(client, name(s.scope_key, s.declaration.id))
     reply_waiters(s, {:ok, client})
     {:noreply, arm_idle(%{s | status: :ready, waiters: [], auth_retried: false, reject_fp: nil})}

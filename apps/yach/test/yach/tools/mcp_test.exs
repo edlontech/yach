@@ -17,6 +17,7 @@ defmodule Yach.Tools.MCPTest do
     )
 
     :ok = Catalog.reload(tmp)
+    digest = get_in(:sys.get_state(Catalog).scopes, ["global", :declarations, "fake", :digest])
 
     Catalog.put_catalog(
       "global",
@@ -29,7 +30,8 @@ defmodule Yach.Tools.MCPTest do
           "annotations" => %{"readOnlyHint" => true}
         }
       ],
-      %{}
+      %{},
+      digest
     )
 
     :sys.get_state(Yach.MCP.Catalog)

@@ -307,6 +307,29 @@ defmodule Yach.MCP.CatalogTest do
     assert Store.list_mcp_disabled_tools(["global"]) == []
   end
 
+  test "a catalog read under an older declaration is dropped", %{home: home, cwd: cwd} do
+    write_mcp_exs(home, dormant("fake"))
+    :ok = Catalog.reload(cwd)
+
+    Catalog.put_catalog("global", "fake", @tools, %{}, "old-digest")
+    :sys.get_state(Catalog)
+
+    assert [%{tool_count: 0}] = Catalog.servers(["global"])
+    assert Store.list_mcp_catalogs(["global"]) == []
+  end
+
+  test "repeated probe failures are reported once", %{home: home, cwd: cwd} do
+    write_mcp_exs(home, dormant("fake"))
+    :ok = Catalog.reload(cwd)
+    await(fn -> :sys.get_state(Catalog).probing == 0 end)
+
+    :ok = Catalog.refresh(cwd, "fake")
+    await(fn -> :sys.get_state(Catalog).probing == 0 end)
+
+    [%{warnings: warnings}] = Catalog.servers(["global"])
+    assert Enum.count(warnings, &(&1 =~ "probe failed")) == 1
+  end
+
   test "a call to a tool disabled after the turn's snapshot is refused", %{
     home: home,
     cwd: cwd
@@ -524,9 +547,12 @@ defmodule Yach.MCP.CatalogTest do
   defp has?(rows, id), do: Enum.any?(rows, &(&1.server_id == id))
 
   defp put_catalog(key, id, tools, info) do
-    Catalog.put_catalog(key, id, tools, info)
+    Catalog.put_catalog(key, id, tools, info, digest(key, id))
     :sys.get_state(Catalog)
   end
+
+  defp digest(key, id),
+    do: get_in(:sys.get_state(Catalog).scopes, [key, :declarations, id, :digest])
 
   defp flush_telemetry do
     receive do
