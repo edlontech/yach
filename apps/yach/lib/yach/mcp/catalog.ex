@@ -25,7 +25,9 @@ defmodule Yach.MCP.Catalog do
 
   Servers and tools disabled through `set_server_enabled/3` and
   `set_tool_enabled/4` are stored per scope and survive reconnects and config
-  changes. A disabled server keeps its declaration and cached catalog but is
+  changes. They are read from storage only when a scope is first created;
+  after that this process's state is authoritative, so a reload cannot undo a
+  toggle made while it ran. A disabled server keeps its declaration and cached catalog but is
   stopped, never probed or kept alive, and none of its tools resolve.
 
   Each server row reports `auth`: nil for servers that do not use OAuth (stdio,
@@ -86,13 +88,7 @@ defmodule Yach.MCP.Catalog do
 
       keys = Enum.map(scopes, &elem(&1, 0))
       rows = Store.list_mcp_catalogs(keys)
-      disabled = Store.list_mcp_disabled_tools(keys)
-      disabled_servers = Store.list_mcp_disabled_servers(keys)
-
-      call(
-        {:apply, project_key, scopes, rows, disabled, disabled_servers},
-        {:error, :catalog_unavailable}
-      )
+      call({:apply, project_key, scopes, rows}, {:error, :catalog_unavailable})
     end
   end
 
@@ -250,27 +246,13 @@ defmodule Yach.MCP.Catalog do
   @impl true
   def handle_call(:home, _from, state), do: {:reply, state.home, state}
 
-  def handle_call({:apply, project_key, loaded, rows, disabled, disabled_servers}, _from, state) do
+  def handle_call({:apply, project_key, loaded, rows}, _from, state) do
     state =
       if Enum.any?(loaded, &(elem(&1, 0) == project_key)) do
         state
       else
         apply_scope(state, project_key, nil, {:ok, %{declarations: [], warnings: []}}, [])
       end
-
-    state =
-      Enum.reduce(loaded, state, fn {key, root, _result}, acc ->
-        by_server =
-          for {^key, id, name} <- disabled, reduce: %{} do
-            map -> Map.update(map, id, MapSet.new([name]), &MapSet.put(&1, name))
-          end
-
-        servers = for {^key, id} <- disabled_servers, into: MapSet.new(), do: id
-
-        acc
-        |> ensure_scope(key, root)
-        |> update_scope(key, &%{&1 | disabled: by_server, disabled_servers: servers})
-      end)
 
     state =
       Enum.reduce(loaded, state, fn {key, root, result}, acc ->
@@ -583,20 +565,30 @@ defmodule Yach.MCP.Catalog do
     sync_proxy(state, key)
   end
 
+  defp ensure_scope(state, key, _root) when is_map_key(state.scopes, key), do: state
+
   defp ensure_scope(state, key, root) do
+    tools = persist(fn -> Store.list_mcp_disabled_tools([key]) end, [])
+    servers = persist(fn -> Store.list_mcp_disabled_servers([key]) end, [])
+
+    disabled =
+      for {_key, id, name} <- tools, reduce: %{} do
+        map -> Map.update(map, id, MapSet.new([name]), &MapSet.put(&1, name))
+      end
+
     scope = %{
       root: root,
       declarations: %{},
       catalogs: %{},
       stale: %{},
-      disabled: %{},
-      disabled_servers: MapSet.new(),
+      disabled: disabled,
+      disabled_servers: MapSet.new(servers, fn {_key, id} -> id end),
       warnings: [],
       issues: %{},
       config_error: nil
     }
 
-    %{state | scopes: Map.put_new(state.scopes, key, scope)}
+    put_in(state.scopes[key], scope)
   end
 
   defp update_scope(state, key, fun), do: %{state | scopes: Map.update!(state.scopes, key, fun)}

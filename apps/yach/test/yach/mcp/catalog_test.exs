@@ -307,6 +307,27 @@ defmodule Yach.MCP.CatalogTest do
     assert Store.list_mcp_disabled_tools(["global"]) == []
   end
 
+  test "toggles live in memory once a scope exists and load from storage on a new one", %{
+    home: home,
+    cwd: cwd
+  } do
+    write_mcp_exs(home, dormant("fake", ~s|, direct_tools: ["echo"]|))
+    :ok = Catalog.reload(cwd)
+    put_catalog("global", "fake", @tools, %{})
+    :ok = Catalog.set_tool_enabled(cwd, "fake", "echo", false)
+    :ok = Catalog.set_server_enabled(cwd, "fake", false)
+
+    Store.set_mcp_tool_enabled("global", "fake", "echo", true)
+    Store.set_mcp_server_enabled("global", "fake", true)
+    :ok = Catalog.reload(cwd)
+    assert [%{enabled: false, disabled_count: 1}] = Catalog.servers(["global"])
+
+    GenServer.stop(GenServer.whereis(Catalog))
+    start_catalog!(home)
+    :ok = Catalog.reload(cwd)
+    assert [%{enabled: true, disabled_count: 0}] = Catalog.servers(["global"])
+  end
+
   test "a disabled server stays listed but stops, hides its tools and is not probed", %{
     home: home,
     cwd: cwd
