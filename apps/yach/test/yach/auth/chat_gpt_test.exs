@@ -83,6 +83,25 @@ defmodule Yach.Auth.ChatGPTTest do
     assert Store.read("openai_chatgpt") == {:ok, %{record | credential: rotated}}
   end
 
+  test "a slow refresh does not hold up other calls to the token owner" do
+    sign_in(credential("stale", 60))
+    test = self()
+
+    Mimic.stub(OpenAI, :refresh, fn _credential ->
+      send(test, {:refreshing, self()})
+      receive do: (:go -> {:ok, credential("rotated", 3600)})
+    end)
+
+    token = Task.async(&ChatGPT.access_token/0)
+    assert_receive {:refreshing, refresher}
+
+    cancel = Task.async(&ChatGPT.cancel_login/0)
+    assert Task.yield(cancel, 500) == {:ok, :ok}
+
+    send(refresher, :go)
+    assert Task.await(token) == {:ok, "rotated"}
+  end
+
   test "uses the token another VM rotated while this one waited for the lease" do
     record = sign_in(credential("stale", 60))
     Mimic.reject(OpenAI, :refresh, 1)

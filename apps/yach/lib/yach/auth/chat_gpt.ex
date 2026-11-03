@@ -1,10 +1,12 @@
 defmodule Yach.Auth.ChatGPT do
   @moduledoc """
-  The single in-VM owner of ChatGPT plan tokens.
+  Signs in to a ChatGPT plan and hands out its tokens.
 
   The credential file is the source of truth and is read on every request, so a
   login, logout, or refresh by another VM is seen at once. No credential is ever
-  held in process state.
+  held in process state. `access_token/0` runs in the caller and refreshes
+  under `Yach.Auth.Lease`, which serializes refreshes across processes and VMs,
+  so a slow refresh never holds up this process.
 
   A login races the loopback callback against a pasted redirect URL; the first
   one carrying the pending `state` wins and the exchange runs in a
@@ -41,11 +43,7 @@ defmodule Yach.Auth.ChatGPT do
 
   @doc "Returns a valid access token, refreshing under the lease when it is about to expire."
   @spec access_token() :: {:ok, String.t()} | {:error, ChatGPTError.t()}
-  def access_token do
-    GenServer.call(__MODULE__, :access_token, 60_000)
-  catch
-    :exit, _reason -> error(:refresh_failed)
-  end
+  def access_token, do: token(read(), &refresh_under_lease/1)
 
   @doc "Reports the sign-in state from the credential file."
   @spec status() ::
@@ -210,10 +208,6 @@ defmodule Yach.Auth.ChatGPT do
 
   def handle_call(:cancel_login, _from, state),
     do: {:reply, :ok, end_login(state, {:login_failed, :cancelled})}
-
-  def handle_call(:access_token, _from, state) do
-    {:reply, token(read(), &refresh_under_lease/1), state}
-  end
 
   def handle_call(:cached_models, _from, state), do: {:reply, cached_models(state), state}
 
