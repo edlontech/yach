@@ -30,6 +30,17 @@ defmodule Yach.Store do
   @spec list_sessions() :: [Session.t()]
   def list_sessions, do: Repo.all(from s in Session, order_by: [desc: s.updated_at])
 
+  @doc "The most recently updated root session, if any."
+  @spec last_root_session() :: Session.t() | nil
+  def last_root_session do
+    Repo.one(
+      from s in Session,
+        where: is_nil(s.parent_session_id),
+        order_by: [desc: s.updated_at],
+        limit: 1
+    )
+  end
+
   @doc "Lists team sessions in insertion order."
   @spec list_team(String.t()) :: [Session.t()]
   def list_team(team_id) do

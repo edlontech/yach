@@ -9,6 +9,8 @@ defmodule Yach.Sessions do
   alias Yach.Session.Registry
   alias Yach.Store
 
+  @placeholder_model "openai:gpt-5"
+
   @doc "Starts the dynamic supervisor that owns every session."
   @spec start_link(keyword()) :: Supervisor.on_start()
   def start_link(opts), do: DynamicSupervisor.start_link(__MODULE__, opts, name: __MODULE__)
@@ -19,12 +21,16 @@ defmodule Yach.Sessions do
   @doc """
   Persists a new session from `opts` and starts it.
 
-  `:model` is required; `:mode`, `:effort`, `:cwd` and `:system_prompt` are
-  optional. Returns the new session id.
+  `:model`, `:mode`, `:effort`, `:cwd` and `:system_prompt` are optional. A
+  key left out (an explicit `nil` effort counts as given) comes from its
+  `defaults.*` setting, then the most recently used root session, then the
+  first available model, `Yach.Permissions.Mode.default/0` and no effort.
+  Returns the new session id.
   """
   @spec start(keyword()) :: {:ok, String.t()} | {:error, term()}
   def start(opts) do
     id = Ecto.UUID.generate()
+    opts = with_defaults(opts)
 
     with {:ok, session} <-
            Store.insert_session(%{
@@ -32,7 +38,7 @@ defmodule Yach.Sessions do
              root_session_id: id,
              team_id: id,
              model: Keyword.fetch!(opts, :model),
-             permission_mode: Atom.to_string(Keyword.get(opts, :mode, Mode.default())),
+             permission_mode: Atom.to_string(Keyword.fetch!(opts, :mode)),
              reasoning_effort: opts[:effort] && Atom.to_string(opts[:effort]),
              cwd: Keyword.get(opts, :cwd) || File.cwd!(),
              system_prompt: Keyword.get(opts, :system_prompt)
@@ -40,6 +46,32 @@ defmodule Yach.Sessions do
       start_child(session, opts)
     end
   end
+
+  defp with_defaults(opts) do
+    last =
+      if Enum.all?([:model, :mode, :effort], &Keyword.has_key?(opts, &1)),
+        do: nil,
+        else: Store.last_root_session()
+
+    opts
+    |> Keyword.put_new_lazy(:model, fn ->
+      Yach.Settings.get("defaults.model") || (last && last.model) || first_available() ||
+        @placeholder_model
+    end)
+    |> Keyword.put_new_lazy(:mode, fn ->
+      case Mode.parse(Yach.Settings.get("defaults.mode") || (last && last.permission_mode)) do
+        {:ok, mode} -> mode
+        :error -> Mode.default()
+      end
+    end)
+    |> Keyword.put_new_lazy(:effort, fn ->
+      Yach.Session.parse_effort(
+        Yach.Settings.get("defaults.effort") || (last && last.reasoning_effort)
+      )
+    end)
+  end
+
+  defp first_available, do: Yach.Models.available() |> List.first() |> then(&(&1 && &1.spec))
 
   @doc "Returns the id of running session `id`, starting it from the store if needed."
   @spec resume(String.t()) :: {:ok, String.t()} | {:error, SessionNotFound.t()}

@@ -22,6 +22,36 @@ defmodule Yach.SessionsTest do
      end}
   end
 
+  test "unset model, mode and effort come from settings, then the last root session", %{
+    track: track
+  } do
+    {:ok, first} = Sessions.start(model: "fake:m", mode: :yolo, effort: :high)
+    track.(first)
+
+    {:ok, inherited} = Sessions.start([])
+    track.(inherited)
+    assert %{model: "fake:m", permission_mode: :yolo} = Session.info(inherited)
+    assert Session.info(inherited).reasoning_effort == :high
+
+    {:ok, explicit} = Sessions.start(model: "fake:x", mode: :auto, effort: nil)
+    track.(explicit)
+
+    assert %{model: "fake:x", permission_mode: :auto, reasoning_effort: nil} =
+             Session.info(explicit)
+
+    Yach.SettingsHelper.put_settings([
+      {"defaults.model", "fake:other"},
+      {"defaults.mode", "ask"},
+      {"defaults.effort", "low"}
+    ])
+
+    {:ok, configured} = Sessions.start([])
+    track.(configured)
+
+    assert %{model: "fake:other", permission_mode: :ask, reasoning_effort: :low} =
+             Session.info(configured)
+  end
+
   test "starts and forks independent teams while preserving the root", %{track: track} do
     {:ok, id} = Sessions.start(model: "fake:m")
     track.(id)

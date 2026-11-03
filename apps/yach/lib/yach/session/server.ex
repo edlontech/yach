@@ -1395,12 +1395,7 @@ defmodule Yach.Session.Server do
       |> then(&Regex.match?(~r/\A#{&1}\z/, name))
   end
 
-  defp effort(session),
-    do:
-      Enum.find(
-        Yach.Session.reasoning_efforts(),
-        &(Atom.to_string(&1) == session.reasoning_effort)
-      )
+  defp effort(session), do: Yach.Session.parse_effort(session.reasoning_effort)
 
   defp empty_summary do
     %Yach.Error.Provider.RequestFailed{cause: %RuntimeError{message: "empty summary"}}

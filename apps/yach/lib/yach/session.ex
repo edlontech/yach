@@ -16,6 +16,10 @@ defmodule Yach.Session do
   @spec reasoning_efforts() :: [reasoning_effort()]
   def reasoning_efforts, do: @efforts
 
+  @doc "Parses a stored effort name without interning atoms; anything else is `nil`."
+  @spec parse_effort(String.t() | nil) :: reasoning_effort() | nil
+  def parse_effort(text), do: Enum.find(@efforts, &(Atom.to_string(&1) == text))
+
   @spec subscribe(String.t()) :: :ok
   def subscribe(id), do: PubSub.subscribe(id)
 
