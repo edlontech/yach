@@ -8,6 +8,7 @@ defmodule Yach.Session.Server do
   alias Yach.Plugin.Payload
   alias Yach.Session.Compaction
   alias Yach.Session.History
+  alias Yach.Session.Keepalive
   alias Yach.Session.PubSub
   alias Yach.Session.Registry
   alias Yach.Store
@@ -906,13 +907,7 @@ defmodule Yach.Session.Server do
         {:keep_state, data, [{:reply, from, {:error, :unsupported}}]}
 
       segment ->
-        segments =
-          if segment,
-            do: Map.put(data.segments, {source, key}, segment),
-            else: Map.delete(data.segments, {source, key})
-
-        broadcast(data, :ui_segment, %{source: source, key: key, segment: segment})
-        {:keep_state, %{data | segments: segments}, [{:reply, from, :ok}]}
+        {:keep_state, put_segment(data, source, key, segment), [{:reply, from, :ok}]}
     end
   end
 
@@ -1003,12 +998,8 @@ defmodule Yach.Session.Server do
 
     data =
       Enum.reduce(data.segments, data, fn
-        {{^source, key}, _segment}, acc ->
-          broadcast(acc, :ui_segment, %{source: source, key: key, segment: nil})
-          %{acc | segments: Map.delete(acc.segments, {source, key})}
-
-        _other, acc ->
-          acc
+        {{^source, key}, _segment}, acc -> put_segment(acc, source, key, nil)
+        _other, acc -> acc
       end)
 
     stale = for {id, %{source: ^source}} <- data.requests, do: id
@@ -1817,18 +1808,11 @@ defmodule Yach.Session.Server do
 
   defp apply_vcs(data, vcs) do
     if vcs == data.vcs do
-      %{data | vcs: vcs}
+      data
     else
-      segment = vcs_segment(vcs)
-
-      segments =
-        if segment,
-          do: Map.put(data.segments, {"core", "vcs"}, segment),
-          else: Map.delete(data.segments, {"core", "vcs"})
-
-      broadcast(data, :ui_segment, %{source: "core", key: "vcs", segment: segment})
+      data = put_segment(%{data | vcs: vcs}, "core", "vcs", vcs_segment(vcs))
       broadcast(data, :vcs_changed, %{vcs: vcs})
-      %{data | vcs: vcs, segments: segments}
+      data
     end
   end
 
@@ -1839,13 +1823,23 @@ defmodule Yach.Session.Server do
         n -> %{text: "jobs #{n}", color: :cyan, align: :left, priority: @jobs_priority}
       end
 
-    segments =
-      if segment,
-        do: Map.put(data.segments, {"core", "jobs"}, segment),
-        else: Map.delete(data.segments, {"core", "jobs"})
+    put_segment(data, "core", "jobs", segment)
+  end
 
-    broadcast(data, :ui_segment, %{source: "core", key: "jobs", segment: segment})
-    %{data | segments: segments}
+  # Sets or, with nil, clears a status segment and tells clients when it changed.
+  defp put_segment(data, source, key, segment) do
+    if Map.get(data.segments, {source, key}) == segment do
+      data
+    else
+      broadcast(data, :ui_segment, %{source: source, key: key, segment: segment})
+
+      segments =
+        if segment,
+          do: Map.put(data.segments, {source, key}, segment),
+          else: Map.delete(data.segments, {source, key})
+
+      %{data | segments: segments}
+    end
   end
 
   # Keepalive pings are aborted before the provider reports usage.
@@ -1857,31 +1851,16 @@ defmodule Yach.Session.Server do
   # After a completed root turn, opens the keepalive window and schedules the
   # first ping. Agents and providers with configured retention are not pinged.
   defp arm_keepalive(%{session: %{parent_session_id: nil, model: model}} = data) do
-    case Yach.PromptCache.keepalive(model) do
-      :off ->
-        {data, []}
-
-      {_interval, window} ->
-        data = %{data | keepalive_until: System.monotonic_time(:millisecond) + window}
-        {data, next_ping(data)}
-    end
+    data = %{data | keepalive_until: Keepalive.window_end(model, now_ms())}
+    {data, next_ping(data)}
   end
 
   defp arm_keepalive(data), do: {data, []}
 
-  defp next_ping(%{keepalive_until: until} = data) when is_integer(until) do
-    case Yach.PromptCache.keepalive(data.session.model) do
-      {interval, _window} ->
-        if System.monotonic_time(:millisecond) + interval <= until,
-          do: [{{:timeout, :keepalive}, interval, :ping}],
-          else: []
+  defp next_ping(data),
+    do: Keepalive.next_ping(data.session.model, data.keepalive_until, now_ms())
 
-      :off ->
-        []
-    end
-  end
-
-  defp next_ping(_data), do: []
+  defp now_ms, do: System.monotonic_time(:millisecond)
 
   # Replays the turn's exact prefix plus one unpersisted user message, so the
   # provider reads the cached prefix and resets its TTL. The message is unique
@@ -1936,9 +1915,9 @@ defmodule Yach.Session.Server do
   # successful model response. Re-arming replaces a pending expiry, which then
   # fires in any state. A nil TTL means caching is off: no indicator.
   defp touch_cache(data) do
-    case Yach.PromptCache.ttl(data.session.model) do
+    case Keepalive.cache_expiry(data.session.model) do
       nil -> {data, []}
-      ttl -> {apply_cache_segment(data, :warm), [{{:timeout, :cache_cold}, ttl, :cold}]}
+      expiry -> {apply_cache_segment(data, :warm), [expiry]}
     end
   end
 
@@ -1946,14 +1925,12 @@ defmodule Yach.Session.Server do
     {text, color} =
       if state == :warm, do: {"cache warm", :green}, else: {"cache cold", :dark_gray}
 
-    segment = %{text: text, color: color, align: :left, priority: @cache_priority}
-
-    if data.segments[{"core", "cache"}] == segment do
-      data
-    else
-      broadcast(data, :ui_segment, %{source: "core", key: "cache", segment: segment})
-      %{data | segments: Map.put(data.segments, {"core", "cache"}, segment)}
-    end
+    put_segment(data, "core", "cache", %{
+      text: text,
+      color: color,
+      align: :left,
+      priority: @cache_priority
+    })
   end
 
   defp job_notice(job, nested_calls) do
