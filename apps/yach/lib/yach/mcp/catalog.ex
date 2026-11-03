@@ -13,6 +13,10 @@ defmodule Yach.MCP.Catalog do
   `put_catalog/4`, and stops it again unless it is `:keep_alive`. Reload never
   waits on a server.
 
+  When a declaration changes, the catalog read under the old digest stays
+  searchable and describable as a stale catalog until the new one arrives.
+  It never resolves entries, confirmation policy or direct tools.
+
   This process registers the `mcp` proxy entry for every scope with at least
   one server, and each provider-legal `direct_tools` entry that no built-in or
   plugin tool already uses, so they vanish when it stops. Owners only ever
@@ -98,7 +102,7 @@ defmodule Yach.MCP.Catalog do
 
   @doc """
   One row per server visible from `scope_keys`, project servers first.
-  `listed` is false until the server's tool catalog has been read once.
+  `listed` is false while the server has neither a current nor a stale catalog.
   """
   @spec servers([scope_key()]) :: [server_row()]
   def servers(scope_keys) do
@@ -209,6 +213,14 @@ defmodule Yach.MCP.Catalog do
   def put_catalog(scope_key, server_id, tools, server_info),
     do: GenServer.cast(__MODULE__, {:put_catalog, scope_key, server_id, tools, server_info})
 
+  @doc """
+  Stops one enabled server visible from `cwd` and probes it again to re-read
+  its tools. Its cached catalog stays in use until the new one arrives.
+  """
+  @spec refresh(Path.t(), String.t()) :: :ok | {:error, term()}
+  def refresh(cwd, server_id),
+    do: call({:refresh, Yach.Plugins.scope_keys(cwd), server_id}, {:error, :catalog_unavailable})
+
   @doc "Stops one server visible from `cwd`, drops its cached catalog and probes it again."
   @spec reconnect(Path.t(), String.t()) :: :ok | {:error, term()}
   def reconnect(cwd, server_id),
@@ -279,7 +291,7 @@ defmodule Yach.MCP.Catalog do
           id: decl.id,
           scope: if(key == @global, do: :global, else: :project),
           enabled: not server_disabled?(scope, decl.id),
-          listed: cached_tools(scope, decl.id) != nil,
+          listed: search_tools(scope, decl.id) != nil,
           tool_count: length(cached_tools(scope, decl.id) || []),
           disabled_count: MapSet.size(disabled(scope, decl.id)),
           lifecycle: decl.lifecycle,
@@ -358,7 +370,7 @@ defmodule Yach.MCP.Catalog do
 
     results =
       for {key, decl} <- visible(state, keys),
-          tool <- cached_tools(state.scopes[key], decl.id) || [],
+          tool <- search_tools(state.scopes[key], decl.id) || [],
           not disabled?(state.scopes[key], decl.id, tool["name"]),
           name = "#{decl.id}__#{tool["name"]}",
           description = tool["description"] || "",
@@ -372,7 +384,9 @@ defmodule Yach.MCP.Catalog do
   def handle_call({:describe, keys, name}, _from, state) do
     reply =
       case find_tool(state, keys, name) do
-        {:ok, key, decl, tool} when is_map(tool) ->
+        {:ok, key, decl, tool} ->
+          tool = stale_tool(state.scopes[key], decl.id, tool)
+
           {:ok,
            %{spec: tool_entry(key, decl.id, tool).spec, annotations: tool["annotations"] || %{}}}
 
@@ -421,8 +435,30 @@ defmodule Yach.MCP.Catalog do
       {key, decl} ->
         stop_client(key, id, :reconnect)
         persist(fn -> Store.delete_mcp_catalog(key, id) end)
-        state = update_scope(state, key, &%{&1 | catalogs: Map.delete(&1.catalogs, id)})
+
+        state =
+          update_scope(
+            state,
+            key,
+            &%{&1 | catalogs: Map.delete(&1.catalogs, id), stale: Map.delete(&1.stale, id)}
+          )
+
         {:reply, :ok, state |> enqueue_probe(key, decl) |> start_probes()}
+    end
+  end
+
+  def handle_call({:refresh, keys, id}, _from, state) do
+    case Enum.find(visible(state, keys), fn {_key, decl} -> decl.id == id end) do
+      nil ->
+        {:reply, {:error, "unknown server"}, state}
+
+      {key, decl} ->
+        if server_disabled?(state.scopes[key], id) do
+          {:reply, {:error, "server is disabled"}, state}
+        else
+          stop_client(key, id, :refresh)
+          {:reply, :ok, state |> enqueue_probe(key, decl) |> start_probes()}
+        end
     end
   end
 
@@ -532,9 +568,15 @@ defmodule Yach.MCP.Catalog do
     state =
       Enum.reduce(report.declarations, state, fn decl, acc ->
         case old[decl.id] do
-          %{digest: digest} when digest == decl.digest -> acc
-          nil -> add_server(acc, key, decl, rows)
-          _changed -> acc |> remove_server(key, decl.id) |> add_server(key, decl, [])
+          %{digest: digest} when digest == decl.digest ->
+            acc
+
+          nil ->
+            add_server(acc, key, decl, rows)
+
+          _changed ->
+            stale = search_tools(acc.scopes[key], decl.id)
+            acc |> remove_server(key, decl.id) |> add_server(key, decl, [], stale)
         end
       end)
 
@@ -546,6 +588,7 @@ defmodule Yach.MCP.Catalog do
       root: root,
       declarations: %{},
       catalogs: %{},
+      stale: %{},
       disabled: %{},
       disabled_servers: MapSet.new(),
       warnings: [],
@@ -558,21 +601,26 @@ defmodule Yach.MCP.Catalog do
 
   defp update_scope(state, key, fun), do: %{state | scopes: Map.update!(state.scopes, key, fun)}
 
-  defp add_server(state, key, decl, rows) do
+  defp add_server(state, key, decl, rows, stale \\ nil) do
     start_owner(key, decl)
 
     state =
       update_scope(state, key, &%{&1 | declarations: Map.put(&1.declarations, decl.id, decl)})
 
-    state =
-      case Enum.find(rows, &(&1.server_id == decl.id and &1.config_digest == decl.digest)) do
-        nil ->
-          state
+    digest = decl.digest
 
-        row ->
+    state =
+      case Enum.find(rows, &(&1.server_id == decl.id)) do
+        %{config_digest: ^digest} = row ->
           state
           |> put_tools(key, decl.id, row.tools, row.server_info)
           |> register_direct(key, decl.id)
+
+        %{tools: tools} ->
+          put_stale(state, key, decl.id, tools)
+
+        nil ->
+          put_stale(state, key, decl.id, stale)
       end
 
     if server_disabled?(state.scopes[key], decl.id), do: state, else: activate(state, key, decl)
@@ -602,6 +650,7 @@ defmodule Yach.MCP.Catalog do
         scope
         | declarations: Map.delete(scope.declarations, id),
           catalogs: Map.delete(scope.catalogs, id),
+          stale: Map.delete(scope.stale, id),
           issues: Map.delete(scope.issues, id)
       }
     end)
@@ -714,10 +763,27 @@ defmodule Yach.MCP.Catalog do
       update_scope(
         state,
         key,
-        &%{&1 | catalogs: Map.put(&1.catalogs, id, %{tools: tools, server_info: info})}
+        &%{
+          &1
+          | catalogs: Map.put(&1.catalogs, id, %{tools: tools, server_info: info}),
+            stale: Map.delete(&1.stale, id)
+        }
       )
 
+  defp put_stale(state, _key, _id, nil), do: state
+
+  defp put_stale(state, key, id, tools),
+    do: update_scope(state, key, &%{&1 | stale: Map.put(&1.stale, id, tools)})
+
   defp cached_tools(scope, id), do: get_in(scope, [:catalogs, id, :tools])
+
+  defp search_tools(scope, id), do: cached_tools(scope, id) || scope.stale[id]
+
+  defp stale_tool(scope, id, tool) do
+    if cached_tools(scope, id),
+      do: tool,
+      else: Enum.find(scope.stale[id] || [], tool, &(&1["name"] == tool["name"]))
+  end
 
   defp put_server_enabled(scope, id, enabled?) do
     set =

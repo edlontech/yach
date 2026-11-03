@@ -90,6 +90,42 @@ defmodule Yach.MCP.CatalogTest do
     end)
   end
 
+  test "a changed declaration keeps the old tools searchable until the new catalog arrives",
+       %{home: home, cwd: cwd} do
+    write_mcp_exs(home, dormant("fake"))
+    :ok = Catalog.reload(cwd)
+    put_catalog("global", "fake", @tools, %{})
+
+    write_mcp_exs(home, dormant("fake", ", call_timeout: 1_000"))
+    :ok = Catalog.reload(cwd)
+
+    assert [%{name: "fake__echo"}] = Catalog.search(["global"], "echo")
+    assert [%{listed: true, tool_count: 0}] = Catalog.servers(["global"])
+
+    assert {:ok, %{spec: %{parameters: %{"properties" => _}}}} =
+             Catalog.describe(["global"], "fake__echo")
+
+    assert Catalog.policy(cwd, "fake__echo") == :confirm
+
+    put_catalog("global", "fake", [%{"name" => "fresh"}], %{})
+    assert Catalog.search(["global"], "echo") == []
+    assert [%{name: "fake__fresh"}] = Catalog.search(["global"], "")
+  end
+
+  test "a cached row from an older declaration is searchable after a restart",
+       %{home: home, cwd: cwd} do
+    write_mcp_exs(home, dormant("fake"))
+    :ok = Catalog.reload(cwd)
+    put_catalog("global", "fake", @tools, %{})
+
+    GenServer.stop(GenServer.whereis(Catalog))
+    start_catalog!(home)
+    write_mcp_exs(home, dormant("fake", ", call_timeout: 1_000"))
+    :ok = Catalog.reload(cwd)
+
+    assert [%{name: "fake__echo"}] = Catalog.search(["global"], "echo")
+  end
+
   test "removing every server unregisters the proxy and direct tools", %{home: home, cwd: cwd} do
     write_mcp_exs(home, dormant("fake", ~s|, direct_tools: ["echo"]|))
     :ok = Catalog.reload(cwd)
@@ -214,6 +250,25 @@ defmodule Yach.MCP.CatalogTest do
     assert Catalog.reconnect(cwd, "fake") == :ok
     assert_receive {:telemetry, @stop, %{reason: :reconnect}}, 1_000
     assert_receive {:telemetry, @start, %{reason: :probe}}, 1_000
+  end
+
+  test "refresh re-reads a server's tools and keeps the cached ones meanwhile",
+       %{home: home, cwd: cwd} do
+    write_mcp_exs(home, fake(", lifecycle: :keep_alive") <> ", " <> dormant("off"))
+    :ok = Catalog.reload(cwd)
+    await(fn -> Enum.any?(Store.list_mcp_catalogs(["global"]), &(&1.server_id == "fake")) end)
+    :ok = Catalog.set_server_enabled(cwd, "off", false)
+    flush_catalog()
+    flush_telemetry()
+
+    assert Catalog.refresh(cwd, "nope") == {:error, "unknown server"}
+    assert Catalog.refresh(cwd, "off") == {:error, "server is disabled"}
+    assert Catalog.refresh(cwd, "fake") == :ok
+    assert [_ | _] = Catalog.search(["global"], "echo")
+    assert_receive {:telemetry, @stop, %{reason: :refresh}}, 1_000
+    assert_receive {:telemetry, @start, %{reason: :probe}}, 1_000
+    assert_receive {:telemetry, @refresh, %{server_id: "fake"}}, 5_000
+    flush_catalog()
   end
 
   test "a disabled tool is hidden, unresolvable, unregistered and persisted", %{

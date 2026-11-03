@@ -319,7 +319,7 @@ defmodule YachTui.View do
   end
 
   defp hint(%{kind: :mcp}),
-    do: "[enter] tools  [space] on/off  [ctrl+r] reconnect  [ctrl+l] auth"
+    do: "[enter] tools [space] on/off [^r] reconnect [^f] refresh [^l] auth"
 
   defp hint(%{kind: :mcp_tools}), do: "[space] toggle  [esc] back"
   defp hint(%{kind: :skills}), do: "[space] on/off  [enter] use  [esc] close"
@@ -387,5 +387,5 @@ defmodule YachTui.View do
   defp empty_label(%{kind: :logout}), do: "not signed in to any provider"
   defp empty_label(%{kind: :skills}), do: "no skills found"
   defp empty_label(%{kind: :mcp}), do: "no MCP servers declared"
-  defp empty_label(%{kind: :mcp_tools}), do: "no tools cached yet: reconnect the server"
+  defp empty_label(%{kind: :mcp_tools}), do: "no tools cached yet: refresh the server"
 end

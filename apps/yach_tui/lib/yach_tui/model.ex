@@ -747,6 +747,16 @@ defmodule YachTui.Model do
   end
 
   defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :mcp} = picker} = m, %Key{
+         code: "f",
+         modifiers: ["ctrl"]
+       }) do
+    case Picker.selected_value(picker) do
+      nil -> {m, []}
+      server -> {m, [{:command, "mcp", "refresh " <> server.id}, {:open_picker, :mcp}]}
+    end
+  end
+
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :mcp} = picker} = m, %Key{
          code: "l",
          modifiers: ["ctrl"]
        }) do

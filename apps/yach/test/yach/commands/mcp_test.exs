@@ -80,9 +80,24 @@ defmodule Yach.Commands.MCPTest do
     assert run("reconnect nope", context) == "reconnect nope: unknown server"
   end
 
+  test "refresh re-reads a known server's tools and reports an unknown one", %{
+    home: home,
+    context: context
+  } do
+    write_mcp_exs(home, fake(", lifecycle: :keep_alive"))
+    :ok = Catalog.reload(context.cwd)
+    await(fn -> match?([%{status: :ready}], Catalog.servers(["global"])) end)
+    forward_telemetry([[:yach, :mcp, :server, :stop]])
+
+    assert run("refresh fake", context) == "refresh fake: ok"
+    assert_receive {:telemetry, _, %{reason: :refresh}}, 1_000
+    assert run("refresh nope", context) == "refresh nope: unknown server"
+  end
+
   test "anything else is the usage", %{context: context} do
     assert MCP.call("bogus", context) ==
-             {:error, "usage: /mcp [reconnect <id> | login <id> [<redirect-url>] | logout <id>]"}
+             {:error,
+              "usage: /mcp [reconnect <id> | refresh <id> | login <id> [<redirect-url>] | logout <id>]"}
   end
 
   describe "OAuth" do

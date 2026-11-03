@@ -74,7 +74,7 @@ defmodule YachTui.PopupCommandsTest do
     screen = draw(model)
     assert screen =~ "\u2716 docs  project  failed  3 tools (1 off)  keep-alive  unavailable"
     assert screen =~ "\u26a0 missing tool"
-    assert screen =~ "[enter] tools  [space] on/off  [ctrl+r] reconnect"
+    assert screen =~ "[enter] tools [space] on/off [^r] reconnect [^f] refresh"
 
     assert {:noreply, ^model, [{:mcp_server, "docs", false}, {:open_picker, :mcp}]} =
              YachTui.Model.handle_key(model, %Key{code: " ", kind: "press"})
@@ -88,6 +88,9 @@ defmodule YachTui.PopupCommandsTest do
 
     assert {:noreply, ^model, [{:command, "mcp", "reconnect docs"}, {:open_picker, :mcp}]} =
              YachTui.Model.handle_key(model, %Key{code: "r", kind: "press", modifiers: ["ctrl"]})
+
+    assert {:noreply, ^model, [{:command, "mcp", "refresh docs"}, {:open_picker, :mcp}]} =
+             YachTui.Model.handle_key(model, %Key{code: "f", kind: "press", modifiers: ["ctrl"]})
 
     assert {:noreply, ^model, [{:open_picker, {:mcp_tools, "docs"}}]} =
              YachTui.Model.handle_key(model, %Key{code: "enter", kind: "press"})
@@ -143,7 +146,7 @@ defmodule YachTui.PopupCommandsTest do
     end
 
     model = picker.([row])
-    hint = "[enter] tools  [space] on/off  [ctrl+r] reconnect  [ctrl+l] auth"
+    hint = "[enter] tools [space] on/off [^r] reconnect [^f] refresh [^l] auth"
     assert String.length(hint) <= 66
     assert draw(model) =~ hint <> "─"
 

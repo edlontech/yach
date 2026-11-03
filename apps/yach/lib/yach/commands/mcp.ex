@@ -5,6 +5,8 @@ defmodule Yach.Commands.MCP do
 
     * `/mcp reconnect ID` stops that server, drops its cached catalog and
       probes it again.
+    * `/mcp refresh ID` re-reads that server's tools, keeping its cached
+      catalog until the new one arrives.
     * `/mcp login ID` starts an OAuth sign-in: the authorization URL is opened
       in the client's browser and printed, and the outcome is reported when the
       sign-in ends. `/mcp login ID URL` completes it with the redirect URL
@@ -16,19 +18,20 @@ defmodule Yach.Commands.MCP do
   alias Yach.MCP.Catalog
   alias Yach.MCP.OAuth
 
-  @usage "usage: /mcp [reconnect <id> | login <id> [<redirect-url>] | logout <id>]"
+  @usage "usage: /mcp [reconnect <id> | refresh <id> | login <id> [<redirect-url>] | logout <id>]"
 
   @impl true
   def name, do: "mcp"
 
   @impl true
-  def description, do: "list MCP servers, reconnect, sign in or out"
+  def description, do: "list MCP servers, reconnect, refresh tools, sign in or out"
 
   @impl true
   def call(args, context) do
     case String.split(args) do
       [] -> list(context)
-      ["reconnect", id] -> reconnect(id, context)
+      ["reconnect", id] -> run("reconnect", id, &Catalog.reconnect/2, context)
+      ["refresh", id] -> run("refresh", id, &Catalog.refresh/2, context)
       ["login", id] -> login(id, context)
       ["login", id, url] -> complete(id, url, context)
       ["logout", id] -> logout(id, context)
@@ -36,16 +39,16 @@ defmodule Yach.Commands.MCP do
     end
   end
 
-  defp reconnect(id, context) do
-    case Catalog.reconnect(context.cwd, id) do
+  defp run(action, id, fun, context) do
+    case fun.(context.cwd, id) do
       :ok ->
-        Yach.UI.notify(context, "reconnect #{id}: ok")
+        Yach.UI.notify(context, "#{action} #{id}: ok")
 
       {:error, reason} when is_binary(reason) ->
-        Yach.UI.notify(context, "reconnect #{id}: #{reason}")
+        Yach.UI.notify(context, "#{action} #{id}: #{reason}")
 
       {:error, reason} ->
-        Yach.UI.notify(context, "reconnect #{id}: #{inspect(reason)}")
+        Yach.UI.notify(context, "#{action} #{id}: #{inspect(reason)}")
     end
   end
 
