@@ -39,7 +39,7 @@ defmodule Yach.MCP do
     name = "#{server_id}__#{tool}"
     server = Server.name(scope_key, server_id)
 
-    with {:ok, decl} <- declaration(scope_key, server_id, name),
+    with {:ok, decl} <- declaration(scope_key, server_id, tool, name),
          :ok <- Server.checkout(server, context) do
       deadline = Map.get(context, :deadline_ms) || now() + decl.call_timeout
 
@@ -84,10 +84,10 @@ defmodule Yach.MCP do
     end
   end
 
-  defp declaration(scope_key, server_id, name) do
-    case Catalog.declaration(scope_key, server_id) do
+  defp declaration(scope_key, server_id, tool, name) do
+    case Catalog.declaration(scope_key, server_id, tool) do
       {:ok, decl} -> {:ok, decl}
-      :error -> {:error, %Failed{name: name, reason: "unknown server"}}
+      {:error, reason} -> {:error, %Failed{name: name, reason: reason}}
     end
   end
 

@@ -129,7 +129,7 @@ defmodule Yach.MCP.ServerOAuthTest do
       scope = unique_scope_key()
       decl = declaration()
       server = start_owner!(decl, scope)
-      stub(Yach.MCP.Catalog, :declaration, fn ^scope, "remote" -> {:ok, decl} end)
+      stub(Yach.MCP.Catalog, :declaration, fn ^scope, "remote", "echo" -> {:ok, decl} end)
       script(script, :access_token, [{:ok, "tok-1", "fp-1"}, {:ok, "tok-2", "fp-2"}])
       test = self()
 

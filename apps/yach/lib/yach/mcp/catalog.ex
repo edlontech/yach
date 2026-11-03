@@ -188,8 +188,14 @@ defmodule Yach.MCP.Catalog do
   @spec entry([scope_key()], String.t()) :: {:ok, Entry.t()} | :error
   def entry(scope_keys, name), do: call({:entry, scope_keys, name}, :error)
 
-  @spec declaration(scope_key(), String.t()) :: {:ok, Config.declaration()} | :error
-  def declaration(scope_key, server_id), do: call({:declaration, scope_key, server_id}, :error)
+  @doc """
+  The declaration of `server_id` in `scope_key` for a call to `tool`, refused
+  when the server or that tool is disabled now, whatever the caller's snapshot.
+  """
+  @spec declaration(scope_key(), String.t(), String.t()) ::
+          {:ok, Config.declaration()} | {:error, String.t()}
+  def declaration(scope_key, server_id, tool),
+    do: call({:declaration, scope_key, server_id, tool}, {:error, "catalog unavailable"})
 
   @doc """
   Whether running `name` from `cwd` needs confirmation, by the server's
@@ -389,11 +395,18 @@ defmodule Yach.MCP.Catalog do
     {:reply, reply, state}
   end
 
-  def handle_call({:declaration, key, id}, _from, state) do
-    case get_in(state.scopes, [key, :declarations, id]) do
-      nil -> {:reply, :error, state}
-      decl -> {:reply, {:ok, decl}, state}
-    end
+  def handle_call({:declaration, key, id, tool}, _from, state) do
+    scope = state.scopes[key]
+
+    reply =
+      cond do
+        is_nil(get_in(state.scopes, [key, :declarations, id])) -> {:error, "unknown server"}
+        server_disabled?(scope, id) -> {:error, "server is disabled"}
+        disabled?(scope, id, tool) -> {:error, "tool is disabled"}
+        true -> {:ok, scope.declarations[id]}
+      end
+
+    {:reply, reply, state}
   end
 
   def handle_call({:policy, keys, name}, _from, state) do

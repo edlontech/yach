@@ -307,6 +307,26 @@ defmodule Yach.MCP.CatalogTest do
     assert Store.list_mcp_disabled_tools(["global"]) == []
   end
 
+  test "a call to a tool disabled after the turn's snapshot is refused", %{
+    home: home,
+    cwd: cwd
+  } do
+    write_mcp_exs(home, dormant("fake", ~s|, direct_tools: ["echo"]|))
+    :ok = Catalog.reload(cwd)
+    put_catalog("global", "fake", @tools, %{})
+    ctx = %{deadline_ms: System.monotonic_time(:millisecond) + 5_000}
+
+    :ok = Catalog.set_tool_enabled(cwd, "fake", "echo", false)
+
+    assert {:error, %Yach.Error.Tool.Failed{reason: "tool is disabled"}} =
+             Yach.MCP.call_tool("global", "fake", "echo", %{}, ctx)
+
+    :ok = Catalog.set_server_enabled(cwd, "fake", false)
+
+    assert {:error, %Yach.Error.Tool.Failed{reason: "server is disabled"}} =
+             Yach.MCP.call_tool("global", "fake", "destroy", %{}, ctx)
+  end
+
   test "toggles live in memory once a scope exists and load from storage on a new one", %{
     home: home,
     cwd: cwd
