@@ -404,6 +404,23 @@ defmodule YachTui.TranscriptTest do
     refute widget.text =~ "line 300\n"
   end
 
+  test "a start event for a call history already holds does not add a second entry" do
+    t =
+      Transcript.from_history(
+        [row("a1", %Message{role: :assistant, content: "", tool_calls: [@read]})],
+        80,
+        10,
+        false
+      )
+
+    t = Transcript.tool_started(t, @read)
+    assert [%{kind: :tool, status: :pending, started_at: started}] = t.entries
+    assert is_integer(started)
+
+    t = Transcript.tool_finished(t, @read, {:ok, "body"})
+    assert [%{kind: :tool, status: :ok, result: "body"}] = t.entries
+  end
+
   test "a tool result loaded from history previews its tail like a live one" do
     output = Enum.map_join(1..12, "\n", &"line #{&1}") <> "\n"
 

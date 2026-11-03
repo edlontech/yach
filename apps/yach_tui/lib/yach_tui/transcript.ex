@@ -151,10 +151,18 @@ defmodule YachTui.Transcript do
     end
   end
 
-  @doc "Appends a pending tool entry for a started call."
+  @doc """
+  Appends a pending tool entry for a started call. A call already shown,
+  because history loaded after the event was queued, keeps its one entry.
+  """
   @spec tool_started(t(), Sycophant.ToolCall.t()) :: t()
-  def tool_started(t, call),
-    do: append(t, %{tool_entry(call) | started_at: System.monotonic_time(:millisecond)})
+  def tool_started(t, %{id: id} = call) do
+    now = System.monotonic_time(:millisecond)
+
+    if Enum.any?(t.entries, &match?(%Entry{kind: :tool, tool_call: %{id: ^id}}, &1)),
+      do: update_tool(t, id, &%{&1 | started_at: &1.started_at || now}),
+      else: append(t, %{tool_entry(call) | started_at: now})
+  end
 
   @doc "Records a finished call's result, status and duration."
   @spec tool_finished(t(), Sycophant.ToolCall.t(), {:ok, String.t()} | {:error, Exception.t()}) ::
