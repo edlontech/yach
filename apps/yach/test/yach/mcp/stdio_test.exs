@@ -48,6 +48,21 @@ defmodule Yach.MCP.StdioTest do
              "previous diagnostic\nConnectionClosed(\"initialized request\")\n"
   end
 
+  test "a relative command resolves against the server's cwd", %{tmp_dir: tmp} do
+    File.mkdir_p!(Path.join(tmp, "bin"))
+    command = Path.join(tmp, "bin/srv")
+    File.write!(command, "#!/bin/sh\npwd\n")
+    File.chmod!(command, 0o700)
+
+    assert {:ok, opts} =
+             Stdio.redirect_stderr(
+               [command: "./bin/srv", args: [], cwd: tmp],
+               Path.join(tmp, "l")
+             )
+
+    assert System.cmd(opts[:command], opts[:args], cd: opts[:cwd]) == {"#{tmp}\n", 0}
+  end
+
   test "a missing executable returns an error before starting a shell", %{tmp_dir: tmp} do
     assert {:error, reason} =
              Stdio.redirect_stderr(

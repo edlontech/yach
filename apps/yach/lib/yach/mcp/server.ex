@@ -348,8 +348,7 @@ defmodule Yach.MCP.Server do
   defp resolve_transport({:stdio, stdio}) do
     with {:ok, args} <- resolve_all(stdio.args),
          {:ok, env} <- resolve_all(stdio.env) do
-      opts = [command: stdio.command, args: args, env: Map.new(env)]
-      opts = if stdio.cwd, do: [{:cwd, stdio.cwd} | opts], else: opts
+      opts = [command: stdio.command, args: args, env: Map.new(env), cwd: stdio.cwd]
 
       with {:ok, opts} <-
              Stdio.redirect_stderr(opts, Path.expand("~/.yach/logs/mcp.log")) do

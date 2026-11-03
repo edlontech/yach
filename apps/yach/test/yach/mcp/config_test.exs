@@ -51,6 +51,12 @@ defmodule Yach.MCP.ConfigTest do
            } = remote
   end
 
+  test "a mcp.exs stdio entry without cwd runs in the scope directory", %{tmp_dir: dir} do
+    write_exs(dir, ~s|%{servers: [local: [transport: {:stdio, command: "./srv"}]]}|)
+    assert {:ok, %{declarations: [local]}} = load(dir)
+    assert {:stdio, %{cwd: ^dir}} = local.transport
+  end
+
   test "mcp.exs http oauth settings parse and reject unknown keys", %{tmp_dir: dir} do
     write_exs(dir, """
     %{servers: [r: [transport: {:http, url: "https://x",
@@ -100,7 +106,7 @@ defmodule Yach.MCP.ConfigTest do
                 command: "srv",
                 args: [{:env, "ROOT"}],
                 env: %{"T" => {:env, "TOKEN", "x"}},
-                cwd: nil
+                cwd: dir
               }}
 
     assert local.confirm == :destructive and local.direct_tools == []

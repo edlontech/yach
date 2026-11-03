@@ -11,6 +11,8 @@ defmodule Yach.MCP.Config do
       and that entry is skipped. Values written exactly as `${NAME}` or
       `${NAME:-default}` become environment references.
 
+  A stdio server runs in `cwd:` resolved against `dir`, or in `dir` when unset.
+
   An http transport may carry `oauth: [client_id: value, client_secret: value]`
   (`"oauth": {"clientId", "clientSecret"}` in JSON) for servers that need a
   pre-registered OAuth client; both default to nil.
@@ -30,7 +32,7 @@ defmodule Yach.MCP.Config do
              command: String.t(),
              args: [value()],
              env: %{String.t() => value()},
-             cwd: Path.t() | nil
+             cwd: Path.t()
            }}
           | {:http,
              %{
@@ -71,7 +73,7 @@ defmodule Yach.MCP.Config do
   @spec load(Path.t(), String.t(), keyword()) :: {:ok, report()} | {:error, String.t()}
   def load(dir, json_name, opts) do
     with {:ok, exs} <- load_exs(dir, Keyword.get(opts, :timeout, 10_000)),
-         {:ok, json} <- load_json(Path.join(dir, json_name)) do
+         {:ok, json} <- load_json(dir, Path.join(dir, json_name)) do
       {:ok, merge(exs, json)}
     end
   end
@@ -138,7 +140,7 @@ defmodule Yach.MCP.Config do
          true <-
            (is_nil(opts[:cwd]) or is_binary(opts[:cwd])) ||
              {:error, "#{id}: cwd must be a string"} do
-      cwd = opts[:cwd] && Path.expand(opts[:cwd], dir)
+      cwd = Path.expand(opts[:cwd] || ".", dir)
       {:ok, {:stdio, %{command: opts[:command], args: opts[:args], env: opts[:env], cwd: cwd}}}
     end
   end
@@ -181,13 +183,16 @@ defmodule Yach.MCP.Config do
   defp valid_option?(:lifecycle, value), do: value in [:lazy, :keep_alive]
   defp valid_option?(_timeout, value), do: is_integer(value) and value > 0
 
-  defp load_json(path) do
+  defp load_json(dir, path) do
     with true <- File.regular?(path) || {:ok, {[], []}},
          {:ok, body} <- read(path),
          {:ok, decoded} <- decode(body),
          {:ok, servers} <- json_servers(decoded) do
       {:ok,
-       servers |> Enum.sort() |> Enum.map(fn {id, entry} -> json_entry(id, entry) end) |> split()}
+       servers
+       |> Enum.sort()
+       |> Enum.map(fn {id, entry} -> json_entry(id, entry, dir) end)
+       |> split()}
     else
       {:error, message} -> {:error, "#{path}: #{message}"}
       ok -> ok
@@ -206,10 +211,10 @@ defmodule Yach.MCP.Config do
   defp json_servers(%{"mcpServers" => %{} = servers}), do: {:ok, servers}
   defp json_servers(_decoded), do: {:error, ~s|expected {"mcpServers": {...}}|}
 
-  defp json_entry(id, entry) do
+  defp json_entry(id, entry, dir) do
     with :ok <- check_id(id),
          true <- is_map(entry) || {:warn, "#{id}: entry must be an object"},
-         {:ok, transport} <- json_transport(id, entry["type"], entry) do
+         {:ok, transport} <- json_transport(id, entry["type"], entry, dir) do
       {:ok, declaration(id, transport, @defaults)}
     else
       {:error, message} -> {:warn, message}
@@ -217,16 +222,18 @@ defmodule Yach.MCP.Config do
     end
   end
 
-  defp json_transport(id, type, entry) when type in [nil, "stdio"] do
+  defp json_transport(id, type, entry, dir) when type in [nil, "stdio"] do
     with {:ok, args} <- expand(id, Map.get(entry, "args", [])),
          {:ok, env} <- expand(id, Map.get(entry, "env", %{})),
          true <-
            (is_binary(entry["command"]) and is_list(args) and is_map(env)) ||
              {:warn, "#{id}: invalid stdio entry"},
-         do: {:ok, {:stdio, %{command: entry["command"], args: args, env: env, cwd: nil}}}
+         do:
+           {:ok,
+            {:stdio, %{command: entry["command"], args: args, env: env, cwd: Path.expand(dir)}}}
   end
 
-  defp json_transport(id, "http", entry) do
+  defp json_transport(id, "http", entry, _dir) do
     with {:ok, url} <- expand_value(id, entry["url"]),
          {:ok, headers} <- expand(id, Map.get(entry, "headers", %{})),
          true <- (value?(url) and is_map(headers)) || {:warn, "#{id}: invalid http entry"},
@@ -234,10 +241,10 @@ defmodule Yach.MCP.Config do
          do: {:ok, {:http, %{url: url, headers: headers, oauth: oauth}}}
   end
 
-  defp json_transport(id, type, _entry) when is_binary(type),
+  defp json_transport(id, type, _entry, _dir) when is_binary(type),
     do: {:warn, "#{id}: unsupported transport type #{type}"}
 
-  defp json_transport(id, type, _entry),
+  defp json_transport(id, type, _entry, _dir),
     do: {:warn, "#{id}: unsupported transport type #{inspect(type)}"}
 
   defp json_oauth(id, %{} = oauth) do

@@ -279,7 +279,7 @@ Scripts run in a [Dune](https://hexdocs.pm/dune) sandbox: pure Elixir only, no f
 
 ## MCP servers
 
-Yach reads MCP servers from two files per scope: `~/.yach/mcp.exs` and `~/.config/mcp/mcp.json` for every session, plus `<project>/.yach/mcp.exs` and `<project>/.mcp.json` once the project is trusted (both name commands to run, so trust gates reading them). On an id clash `mcp.exs` wins. `.mcp.json` uses the usual `mcpServers` format with stdio and `type: "http"` entries; a value written exactly as `${NAME}` or `${NAME:-default}` is read from the environment when the server starts.
+Yach reads MCP servers from two files per scope: `~/.yach/mcp.exs` and `~/.config/mcp/mcp.json` for every session, plus `<project>/.yach/mcp.exs` and `<project>/.mcp.json` once the project is trusted (both name commands to run, so trust gates reading them). On an id clash `mcp.exs` wins. `.mcp.json` uses the usual `mcpServers` format with stdio and `type: "http"` entries; a value written exactly as `${NAME}` or `${NAME:-default}` is read from the environment when the server starts. A stdio server runs in its scope directory (the project root, or your home directory for global servers) unless `mcp.exs` sets `cwd:`, which is relative to that directory; a relative command such as `./bin/srv` resolves against the server's working directory.
 
 ```elixir
 %{
