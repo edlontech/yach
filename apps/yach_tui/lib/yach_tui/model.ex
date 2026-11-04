@@ -105,6 +105,7 @@ defmodule YachTui.Model do
              :sessions
              | :models
              | :skills
+             | :tools
              | :mcp
              | {:mcp_tools, String.t()}
              | :login
@@ -873,6 +874,8 @@ defmodule YachTui.Model do
   defp picker_enter(:mcp, server, _closed, m),
     do: {m, [{:open_picker, {:mcp_tools, server.id}}]}
 
+  defp picker_enter(:tools, _spec, closed, _m), do: {closed, []}
+
   defp picker_enter(:login, %{id: :chatgpt}, closed, _m), do: {closed, [{:login, :start}]}
   defp picker_enter(:login, provider, closed, _m), do: {ask_api_key(closed, provider), []}
   defp picker_enter(:logout, %{id: :chatgpt}, closed, _m), do: {closed, [:logout]}
@@ -1029,6 +1032,7 @@ defmodule YachTui.Model do
 
   defp submit(m, _text, {:runtime, "skill", ""}), do: {m, [{:open_picker, :skills}]}
   defp submit(m, _text, {:runtime, "mcp", ""}), do: {m, [{:open_picker, :mcp}]}
+  defp submit(m, _text, {:runtime, "tools", ""}), do: {m, [{:open_picker, :tools}]}
 
   defp submit(m, _text, {:command, :fork}),
     do: {open_picker(m, :messages, Transcript.fork_candidates(m.transcript)), []}
@@ -1097,8 +1101,8 @@ defmodule YachTui.Model do
 
   @doc """
   Opens a picker over sessions (from `Yach.Sessions.list/0`), fork candidates,
-  models (from `Yach.Models.available/0`), skills (from `Yach.Skills.catalog/2`)
-  MCP servers (from `Yach.MCP.Catalog.servers/1`), the tools of one server
+  models (from `Yach.Models.available/0`), skills (from `Yach.Skills.catalog/2`),
+  the session's tools (from `Yach.Plugins.entries/1`), MCP servers (from `Yach.MCP.Catalog.servers/1`), the tools of one server
   (from `Yach.MCP.Catalog.tools/2`), auth providers for `/login` and
   `/logout`, or the team (from `Yach.Team.roster/1`). Reopening the server,
   skill or team list over itself keeps the cursor and filter.
@@ -1109,6 +1113,7 @@ defmodule YachTui.Model do
           | :messages
           | :models
           | :skills
+          | :tools
           | :mcp
           | {:mcp_tools, String.t()}
           | :login
@@ -1124,6 +1129,9 @@ defmodule YachTui.Model do
 
   def open_picker(model, :models, items),
     do: %{model | picker: Picker.models(items, model.model_name), focus: :picker}
+
+  def open_picker(model, :tools, items),
+    do: %{model | picker: Picker.tools(items), focus: :picker}
 
   def open_picker(%__MODULE__{picker: %Picker{kind: kind} = old} = model, kind, items)
       when kind in @reopenable do

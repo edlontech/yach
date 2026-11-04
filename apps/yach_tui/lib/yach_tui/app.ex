@@ -151,6 +151,7 @@ defmodule YachTui.App do
   defp execute({:stop_agent, handle}, model), do: Yach.Team.stop(model.root_id, handle)
   defp execute({:usage_report, period}, _model), do: Yach.Usage.report(period)
   defp execute({:open_picker, :skills}, model), do: Yach.Skills.catalog(model.cwd)
+  defp execute({:open_picker, :tools}, model), do: Yach.Plugins.entries(model.cwd).tools
 
   defp execute({:open_picker, :mcp}, model),
     do: Catalog.servers(Yach.Plugins.scope_keys(model.cwd))

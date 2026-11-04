@@ -43,6 +43,25 @@ defmodule YachTui.PopupCommandsTest do
   end
 
   @tag :tmp_dir
+  test "/tools lists the session's tools in a filterable popup", %{tmp_dir: cwd} do
+    {_id, pid} = start_app(cwd: cwd)
+    before = state(pid)
+    submit(pid, "/tools")
+    assert_screen(pid, "tools (")
+    assert state(pid).picker.kind == :tools
+    assert state(pid).transcript.entries == before.transcript.entries
+
+    for char <- String.graphemes("bash"), do: press(pid, char)
+    assert_screen(pid, "bash")
+    assert Picker.selected_value(state(pid).picker).name == "bash"
+
+    press(pid, "enter")
+    assert state(pid).picker == nil
+    assert state(pid).focus == :input
+    assert state(pid).transcript.entries == before.transcript.entries
+  end
+
+  @tag :tmp_dir
   test "/mcp shows server details in a popup without adding transcript output", %{tmp_dir: cwd} do
     {_id, pid} = start_app(cwd: cwd)
     before = state(pid)

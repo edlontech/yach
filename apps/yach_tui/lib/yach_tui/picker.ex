@@ -2,7 +2,7 @@ defmodule YachTui.Picker do
   @moduledoc """
   A modal list of `{label, value}` items: sessions for `/resume`, persisted
   messages for `/fork`, models for `/models`, skills for `/skills` (showing
-  and toggling their enabled state), MCP
+  and toggling their enabled state), the session's tools for `/tools`, MCP
   server status for `/mcp` and, one level down, the tools of one server
   (`server`) with their enabled state, auth providers for `/login` and
   `/logout`, the team for `/agents`, and `Yach.Settings.list/0` for
@@ -39,6 +39,7 @@ defmodule YachTui.Picker do
             | :messages
             | :models
             | :skills
+            | :tools
             | :mcp
             | :mcp_tools
             | :login
@@ -210,6 +211,33 @@ defmodule YachTui.Picker do
 
   # Frontmatter descriptions may wrap; a span cannot hold newlines.
   defp one_line(text), do: text |> String.split(~r/\s+/, trim: true) |> Enum.join(" ")
+
+  @doc """
+  Builds the read-only tool list from `Yach.Plugins.entries/1` tools, sorted
+  by name, each row showing the name and the first line of its description;
+  the value is the tool spec.
+  """
+  @spec tools([Yach.Tool.Entry.t()]) :: t()
+  def tools(entries) do
+    items =
+      entries
+      |> Enum.map(& &1.spec)
+      |> Enum.sort_by(& &1.name)
+      |> Enum.map(&{spec_label(&1), &1})
+
+    %__MODULE__{items: items, all: items, kind: :tools}
+  end
+
+  defp spec_label(spec) do
+    summary = spec.description |> String.split("\n", parts: 2) |> hd() |> String.trim()
+
+    Text.new([
+      Line.new([
+        Span.new(spec.name, style: @bold),
+        Span.new("  " <> summary, style: @dim)
+      ])
+    ])
+  end
 
   @doc """
   Builds the settings list from `Yach.Settings.list/0` entries, in schema
