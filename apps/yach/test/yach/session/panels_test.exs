@@ -280,6 +280,36 @@ defmodule Yach.Session.PanelsTest do
     assert Session.panels(id) == []
   end
 
+  test "the system prompt names active panels without values and stays identical across set calls",
+       %{tmp_dir: cwd} do
+    owner = self()
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
+      send(owner, {:system, hd(messages).content})
+      response(model, messages, "ok")
+    end)
+
+    id = start_root(cwd)
+    {:ok, _} = panel(id, @definition)
+    {:ok, _} = panel(id, %{"action" => "activate", "name" => "test-board"})
+
+    :ok = Session.prompt(id, "one")
+    assert_receive {:system, first}, 1_000
+    assert_receive %Yach.Event{type: :turn_finished}, 1_000
+
+    {:ok, _} =
+      panel(id, %{"action" => "set", "name" => "test-board", "values" => %{"failures" => 4242}})
+
+    :ok = Session.prompt(id, "two")
+    assert_receive {:system, second}, 1_000
+    assert_receive %Yach.Event{type: :turn_finished}, 1_000
+
+    assert first == second
+    assert first =~ ~s(- test-board "Test board": Keep the latest test outcome here.)
+    assert first =~ "fields: suite (status), failures (number)"
+    refute first =~ "4242"
+  end
+
   test "a teammate session refuses panel actions", %{tmp_dir: cwd} do
     stub_model()
     root = start_root(cwd)

@@ -104,6 +104,19 @@ defmodule Yach.PromptTest do
                "body\n\nYou are `engineer-1`, spawned by `root`. " <>
                  "Your final message of each task is returned to your parent."
     end
+
+    test "appends the panels section verbatim after the agents catalog when given" do
+      panels = "# Panels\n\nKeep them current.\n\n<active_panels>\n- a\n</active_panels>\n"
+      text = Prompt.system("base", "/work", [], [], [], catalog: [@agent], panels: panels)
+
+      assert text =~ "</available_agents>\n\n# Panels\n\nKeep them current."
+      assert String.ends_with?(text, "</active_panels>")
+    end
+
+    test "no panels section without the option" do
+      refute Prompt.system("base", "/work", [], [], [], catalog: [@agent]) =~ "# Panels"
+      refute Prompt.system("base", "/work", [], [], [], panels: "") =~ "# Panels"
+    end
   end
 
   describe "user/2" do

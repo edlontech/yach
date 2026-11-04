@@ -1272,7 +1272,7 @@ defmodule Yach.Session.Server do
              Yach.Skills.enabled(context.cwd),
              Yach.Instructions.list(context.cwd),
              Enum.map(specs, & &1.name),
-             agents_prompt(session)
+             [{:panels, panels_prompt(session)} | agents_prompt(session)]
            ),
          payload = Payload.model_payload(system_prompt, rows, model, specs),
          {:ok, %{system_prompt: prompt, context: blocks}} <-
@@ -1282,6 +1282,11 @@ defmodule Yach.Session.Server do
       safe_request(model, prompt, history, stream, specs, context, opts)
     end
   end
+
+  # Read from the store so root and teammates see the same boards; values are
+  # left out so the prompt stays cacheable across `set` calls.
+  defp panels_prompt(%{team_id: team_id}),
+    do: team_id |> Store.list_session_panels() |> Enum.map(&Panel.from_row/1) |> Panel.prompt()
 
   defp agents_prompt(%{parent_session_id: nil, cwd: cwd}), do: [catalog: Yach.Agents.list(cwd)]
 
