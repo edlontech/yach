@@ -316,7 +316,7 @@ defmodule YachTui.View do
     width =
       cond do
         picker.kind == :settings -> 95
-        picker.kind in [:mcp, :mcp_tools, :tools, :jobs, :job_output] -> 85
+        picker.kind in [:mcp, :mcp_tools, :tools, :jobs, :job_output, :panels, :panel] -> 85
         picker.kind in [:models, :skills] -> 70
         true -> 60
       end
@@ -333,6 +333,10 @@ defmodule YachTui.View do
   defp hint(%{kind: :agents}), do: "[enter] view  [ctrl+x] stop  [esc] close"
   defp hint(%{kind: :jobs}), do: "[enter] output  [ctrl+x] kill  [esc] close"
   defp hint(%{kind: :job_output}), do: "[esc] back"
+  defp hint(%{kind: :panels}), do: "[enter] open or activate  [ctrl+x] deactivate  [esc] close"
+
+  defp hint(%{kind: :panel, panel: panel}),
+    do: "updated by #{panel["updated_by"] || "-"}  [esc] back"
 
   defp hint(%{kind: :settings}),
     do: "[\u2190/\u2192] tab  [enter] toggle or edit  [del] reset  [esc] close"
@@ -387,6 +391,9 @@ defmodule YachTui.View do
   defp title(%{kind: :agents}), do: "team agents"
   defp title(%{kind: :jobs, all: items}), do: "background jobs (#{length(items)})"
 
+  defp title(%{kind: :panels}), do: "panels"
+  defp title(%{kind: :panel, panel: %{"structure" => s}}), do: ~s(#{s["title"]}  #{s["name"]})
+
   defp title(%{kind: :job_output, job: job}),
     do: "#{job.id} #{Jobs.status_text(job.status)}: #{job.summary}"
 
@@ -403,6 +410,7 @@ defmodule YachTui.View do
   defp empty_label(%{kind: :tools}), do: "no tools registered"
   defp empty_label(%{kind: :jobs}), do: "no background jobs"
   defp empty_label(%{kind: :job_output}), do: "no output yet"
+  defp empty_label(%{kind: :panel}), do: "no fields"
   defp empty_label(%{kind: :mcp}), do: "no MCP servers declared"
   defp empty_label(%{kind: :mcp_tools}), do: "no tools cached yet: refresh the server"
 end

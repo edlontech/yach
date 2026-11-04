@@ -97,7 +97,7 @@ defmodule YachTui.Model do
   @request_keys [:request_id, :kind, :prompt, :source]
   @select_keys @request_keys ++ [:options, :multi]
   # Pickers that keep their cursor and filter when reopened over themselves.
-  @reopenable [:skills, :mcp, :agents, :jobs, :settings]
+  @reopenable [:skills, :mcp, :agents, :jobs, :panels, :settings]
 
   @type focus :: :input | :transcript | :queue | :picker | :usage_view
   @typedoc """
@@ -131,6 +131,8 @@ defmodule YachTui.Model do
           | {:reset_setting, String.t()}
           | {:stop_agent, String.t()}
           | {:kill_job, String.t()}
+          | {:activate_panel, String.t()}
+          | {:deactivate_panel, String.t()}
           | {:usage_report, Yach.Usage.period()}
           | {:mcp_server, String.t(), boolean()}
           | {:mcp_tool, String.t(), String.t(), boolean()}
@@ -466,6 +468,25 @@ defmodule YachTui.Model do
 
   defp result(m, {:open_picker, kind}, items) when is_list(items),
     do: {open_picker(m, kind, items), []}
+
+  defp result(m, {:open_picker, :panels}, {active, structures}) when is_list(active),
+    do: {open_picker(m, :panels, {active, structures}), []}
+
+  defp result(m, {:open_picker, :panels}, {:error, error}), do: {notice(m, message(error)), []}
+
+  defp result(m, {action, _name}, {:ok, _text})
+       when action in [:activate_panel, :deactivate_panel],
+       do: {m, []}
+
+  # Activation closes the picker first, so the error reopens it; deactivation
+  # keeps it open and its key handler already reopens.
+  defp result(m, {:activate_panel, _name}, {:error, error}),
+    do: {notice(m, message(error)), [{:open_picker, :panels}]}
+
+  defp result(m, {:deactivate_panel, _name}, {:error, error}), do: {notice(m, message(error)), []}
+
+  defp result(m, {:open_picker, {:panel, _name}}, {:error, error}),
+    do: {notice(m, message(error)), []}
 
   defp result(m, {:open_picker, :settings}, {entries, problems}) do
     m = open_picker(m, :settings, entries)
@@ -833,6 +854,19 @@ defmodule YachTui.Model do
   defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :job_output}} = m, %Key{code: "esc"}),
        do: {m, [{:open_picker, :jobs}]}
 
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :panels} = picker} = m, %Key{
+         code: "x",
+         modifiers: ["ctrl"]
+       }) do
+    case Picker.selected_value(picker) do
+      {:active, %{"name" => name}} -> {m, [{:deactivate_panel, name}, {:open_picker, :panels}]}
+      _structure_or_none -> {m, []}
+    end
+  end
+
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :panel}} = m, %Key{code: "esc"}),
+    do: {m, [{:open_picker, :panels}]}
+
   defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :skills} = picker} = m, %Key{
          code: " ",
          modifiers: []
@@ -931,6 +965,15 @@ defmodule YachTui.Model do
   defp picker_enter(:tools, _spec, closed, _m), do: {closed, []}
   defp picker_enter(:jobs, job, _closed, m), do: {m, [{:open_picker, {:job_output, job.id}}]}
   defp picker_enter(:job_output, _line, _closed, m), do: {m, [{:open_picker, :jobs}]}
+
+  defp picker_enter(:panels, {:active, %{"name" => name}}, _closed, m),
+    do: {m, [{:open_picker, {:panel, name}}]}
+
+  defp picker_enter(:panels, {:structure, name}, closed, _m),
+    do: {closed, [{:activate_panel, name}]}
+
+  defp picker_enter(:panels, :header, _closed, m), do: {m, []}
+  defp picker_enter(:panel, _field, _closed, m), do: {m, [{:open_picker, :panels}]}
 
   defp picker_enter(:login, %{id: :chatgpt}, closed, _m), do: {closed, [{:login, :start}]}
   defp picker_enter(:login, provider, closed, _m), do: {ask_api_key(closed, provider), []}
@@ -1075,6 +1118,7 @@ defmodule YachTui.Model do
   defp submit(m, _text, {:command, :thinking}), do: {toggle_reasoning(m), []}
   defp submit(m, _text, {:command, :agents}), do: {m, [{:open_picker, :agents}]}
   defp submit(m, _text, {:command, :jobs}), do: {m, [{:open_picker, :jobs}]}
+  defp submit(m, _text, {:command, :panels}), do: {m, [{:open_picker, :panels}]}
   defp submit(m, _text, {:command, {:login, ""}}), do: {m, [{:open_picker, :login}]}
   defp submit(m, _text, {:command, {:login, url}}), do: {m, [{:login, {:complete, url}}]}
   defp submit(m, _text, {:command, :logout}), do: {m, [{:open_picker, :logout}]}
@@ -1187,6 +1231,8 @@ defmodule YachTui.Model do
           | :agents
           | :jobs
           | {:job_output, String.t()}
+          | :panels
+          | {:panel, String.t()}
           | :settings,
           [term()]
         ) :: t()
@@ -1206,7 +1252,10 @@ defmodule YachTui.Model do
       when kind in @reopenable do
     picker = Picker.filter(build_picker(kind, items, old), old.query)
     selected = min(old.selected, max(length(picker.items) - 1, 0))
-    %{model | picker: %{picker | selected: selected}, focus: :picker}
+    picker = %{picker | selected: selected}
+    # A header row may now sit where the cursor was, as after deactivating a panel.
+    picker = if Picker.selected_value(picker) == :header, do: Picker.first(picker), else: picker
+    %{model | picker: picker, focus: :picker}
   end
 
   def open_picker(model, kind, items) when kind in @reopenable,
@@ -1214,6 +1263,16 @@ defmodule YachTui.Model do
 
   def open_picker(model, {:mcp_tools, server}, items),
     do: %{model | picker: Picker.mcp_tools(server, items), focus: :picker}
+
+  def open_picker(model, {:panel, name}, panels) do
+    case Enum.find(panels, &(&1["name"] == name)) do
+      nil ->
+        notice(open_picker(model, :panels, {panels, []}), "panel #{name} is no longer active")
+
+      panel ->
+        %{model | picker: Picker.panel(panel), focus: :picker}
+    end
+  end
 
   def open_picker(model, {:job_output, id}, jobs) do
     case Enum.find(jobs, &(&1.id == id)) do
@@ -1229,6 +1288,7 @@ defmodule YachTui.Model do
   defp build_picker(:mcp, items, _old), do: Picker.mcp(items)
   defp build_picker(:agents, items, _old), do: Picker.agents(items)
   defp build_picker(:jobs, items, _old), do: Picker.jobs(items)
+  defp build_picker(:panels, {active, structures}, _old), do: Picker.panels(active, structures)
   defp build_picker(:settings, items, old), do: Picker.settings(items, old && old.tab)
 
   @doc """

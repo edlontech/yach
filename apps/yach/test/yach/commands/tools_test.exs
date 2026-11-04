@@ -29,6 +29,7 @@ defmodule Yach.Commands.ToolsTest do
                "bash",
                "edit",
                "jobs",
+               "panel",
                "read",
                "skill",
                "todo",

@@ -6,8 +6,9 @@ defmodule YachTui.Picker do
   server status for `/mcp` and, one level down, the tools of one server
   (`server`) with their enabled state, auth providers for `/login` and
   `/logout`, the team for `/agents`, background jobs for `/jobs` and, one
-  level down, the output lines of one job (`job`), and `Yach.Settings.list/0`
-  for `/settings`.
+  level down, the output lines of one job (`job`), active panels and
+  available structures for `/panels` and, one level down, the fields of one
+  panel (`panel`), and `Yach.Settings.list/0` for `/settings`.
 
   A label is a plain string or a styled `ExRatatui.Text`. Typing narrows
   `items` to labels whose text contains `query` (case-insensitive); `all`
@@ -24,7 +25,7 @@ defmodule YachTui.Picker do
   alias ExRatatui.Text.Span
 
   @enforce_keys [:kind]
-  defstruct [:kind, :server, :tab, :job, items: [], all: [], query: "", selected: 0]
+  defstruct [:kind, :server, :tab, :job, :panel, items: [], all: [], query: "", selected: 0]
 
   @type label :: String.t() | Text.t()
   @type item :: {label(), term()}
@@ -36,6 +37,7 @@ defmodule YachTui.Picker do
           server: String.t() | nil,
           tab: String.t() | nil,
           job: Yach.Session.Jobs.job() | nil,
+          panel: Yach.Panel.t() | nil,
           kind:
             :sessions
             | :messages
@@ -49,6 +51,8 @@ defmodule YachTui.Picker do
             | :agents
             | :jobs
             | :job_output
+            | :panels
+            | :panel
             | :settings
         }
 
@@ -156,6 +160,66 @@ defmodule YachTui.Picker do
       selected: max(length(items) - 1, 0)
     }
   end
+
+  @doc """
+  Builds the `/panels` list: the active panels first (value `{:active, panel}`),
+  then a header and the available structures (value `{:structure, name}`),
+  each tagged with its scope. With nothing to show, one non-selectable hint.
+  """
+  @spec panels([Yach.Panel.t()], [%{structure: map(), scope: :global | :project}]) :: t()
+  def panels([], []) do
+    items = [{"no panels; ask the model to define one", :header}]
+    %__MODULE__{items: items, all: items, kind: :panels}
+  end
+
+  def panels(active, structures) do
+    active_items =
+      for %{"structure" => s} = panel <- active,
+          do:
+            {~s(#{s["title"]}  #{s["name"]}  updated by #{panel["updated_by"] || "-"}),
+             {:active, panel}}
+
+    structure_items =
+      for %{structure: s, scope: scope} <- structures,
+          do: {"#{s["title"]}  #{s["name"]}  #{scope}", {:structure, s["name"]}}
+
+    header = if structure_items == [], do: [], else: [{"available structures", :header}]
+    items = active_items ++ header ++ structure_items
+    %__MODULE__{items: items, all: items, kind: :panels, selected: first_selectable(items)}
+  end
+
+  @doc """
+  Builds the full view of one panel: a row per field as `label: value`, list
+  items one per row indented, progress as its bar and numbers. Values are
+  field names.
+  """
+  @spec panel(Yach.Panel.t()) :: t()
+  def panel(%{"structure" => structure, "values" => values} = panel) do
+    items =
+      Enum.flat_map(structure["fields"], fn field ->
+        name = field["name"]
+        value = values[name]
+
+        case {field["type"], value} do
+          {"list", items} when is_list(items) and items != [] ->
+            [{"#{field["label"]}:", name} | Enum.map(items, &{"  " <> &1, name})]
+
+          _other ->
+            [{"#{field["label"]}: #{panel_value(field, value)}", name}]
+        end
+      end)
+
+    %__MODULE__{items: items, all: items, kind: :panel, panel: panel}
+  end
+
+  defp panel_value(_field, nil), do: "-"
+  defp panel_value(%{"type" => "list"}, []), do: "(empty)"
+
+  defp panel_value(%{"type" => "progress"}, %{"current" => current, "total" => total}),
+    do: YachTui.PanelView.bar(current, total)
+
+  defp panel_value(%{"type" => "number"} = field, n), do: "#{n}#{field["unit"]}"
+  defp panel_value(_field, value), do: to_string(value)
 
   defp money(nil), do: "$-"
   defp money(cost) when cost < 1, do: "$" <> :erlang.float_to_binary(cost, decimals: 4)
@@ -512,6 +576,11 @@ defmodule YachTui.Picker do
   defp selectable?(_item), do: true
 
   defp first_selectable(items), do: Enum.find_index(items, &selectable?/1) || 0
+
+  @doc "Moves the cursor to the first selectable row."
+  @spec first(t()) :: t()
+  def first(picker), do: %{picker | selected: first_selectable(picker.items)}
+
   @doc "Appends `text` to the filter; `:backspace` drops the last character."
   @spec filter(t(), String.t() | :backspace) :: t()
   def filter(picker, :backspace),

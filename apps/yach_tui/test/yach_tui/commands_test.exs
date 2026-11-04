@@ -26,6 +26,10 @@ defmodule YachTui.CommandsTest do
              {:command, {:settings, "jobs.timeout 1h"}}
   end
 
+  test "parses /panels" do
+    assert Commands.parse("/panels") == {:command, :panels}
+  end
+
   test "parses /help" do
     assert Commands.parse("/help") == {:command, :help}
   end
@@ -48,7 +52,7 @@ defmodule YachTui.CommandsTest do
 
   test "lists client-local commands with descriptions for /help" do
     assert [{"/new", "start a fresh session"} | _] = Commands.list()
-    assert length(Commands.list()) == 14
+    assert length(Commands.list()) == 15
     assert {"/help", "list commands"} in Commands.list()
   end
 

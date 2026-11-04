@@ -35,6 +35,67 @@ defmodule YachTui.PickerTest do
            ]
   end
 
+  test "panels lists active panels, then a header and structures with scope tags; empty shows the hint" do
+    structure = %{
+      "name" => "test-board",
+      "title" => "Test board",
+      "instruction" => "",
+      "fields" => []
+    }
+
+    active = %{
+      "name" => "test-board",
+      "structure" => structure,
+      "values" => %{},
+      "updated_by" => "reviewer"
+    }
+
+    other = %{structure | "name" => "deploy", "title" => "Deploy"}
+
+    picker =
+      Picker.panels([active], [
+        %{structure: other, scope: :global},
+        %{structure: structure, scope: :project}
+      ])
+
+    assert picker.kind == :panels
+
+    assert labels(picker) == [
+             "Test board  test-board  updated by reviewer",
+             "available structures",
+             "Deploy  deploy  global",
+             "Test board  test-board  project"
+           ]
+
+    assert [
+             {_, {:active, ^active}},
+             {_, :header},
+             {_, {:structure, "deploy"}},
+             {_, {:structure, "test-board"}}
+           ] =
+             picker.items
+
+    assert labels(Picker.panels([%{active | "updated_by" => nil}], [])) == [
+             "Test board  test-board  updated by -"
+           ]
+
+    assert [{"no panels; ask the model to define one", :header}] = Picker.panels([], []).items
+
+    detail =
+      Picker.panel(%{
+        active
+        | "structure" => %{
+            structure
+            | "fields" => [
+                %{"name" => "suite", "label" => "suite", "type" => "status", "unit" => nil}
+              ]
+          }
+      })
+
+    assert detail.kind == :panel
+    assert labels(detail) == ["suite: -"]
+  end
+
   test "messages select the newest entry and movement clamps" do
     picker = Picker.messages([{"user  a", "1"}, {"assistant  b", "2"}, {"user  c", "3"}])
     assert picker.kind == :messages

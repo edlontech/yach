@@ -288,6 +288,63 @@ defmodule YachTui.PopupCommandsTest do
   end
 
   @tag :tmp_dir
+  test "/panels activates a structure, opens its popup and deactivates it", %{tmp_dir: cwd} do
+    :ok = Yach.ProjectTrust.grant(cwd)
+
+    {:ok, structure} =
+      Yach.Panel.structure(%{
+        "name" => "test-board",
+        "title" => "Test board",
+        "instruction" => "Keep tests here.",
+        "fields" => [
+          %{"name" => "suite", "type" => "status"},
+          %{"name" => "failing", "type" => "list"}
+        ]
+      })
+
+    :ok = Yach.Panels.define(cwd, :project, structure)
+    {id, pid} = start_app(cwd: cwd)
+
+    submit(pid, "/panels")
+    assert_screen(pid, "panels")
+    assert_screen(pid, "Test board  test-board  project")
+
+    press(pid, "enter")
+    assert_screen(pid, "Test board  suite - · failing -")
+    assert [%{"name" => "test-board"}] = Session.panels(id)
+
+    {:ok, _} =
+      GenServer.call(
+        Yach.Session.Registry.whereis({:server, id}),
+        {:panel,
+         %{
+           "action" => "set",
+           "name" => "test-board",
+           "values" => %{"suite" => "ok", "failing" => ["a_test", "b_test"]}
+         }, "root"}
+      )
+
+    assert_screen(pid, "suite ok · failing (2)")
+
+    submit(pid, "/panels")
+    assert_screen(pid, "Test board  test-board  updated by root")
+    press(pid, "enter")
+    assert state(pid).picker.kind == :panel
+    assert_screen(pid, "suite: ok")
+    assert_screen(pid, "  a_test")
+    assert_screen(pid, "  b_test")
+    assert_screen(pid, "updated by root")
+
+    press(pid, "esc")
+    assert state(pid).picker.kind == :panels
+    press(pid, "x", ["ctrl"])
+    eventually(fn -> Session.panels(id) == [] end)
+    eventually(fn -> not Map.has_key?(state(pid).widgets, {"core", "panel:test-board"}) end)
+    assert state(pid).picker.kind == :panels
+    assert Picker.selected_value(state(pid).picker) == {:structure, "test-board"}
+  end
+
+  @tag :tmp_dir
   test "/settings lists, toggles, resets, pre-fills edits and sets directly", %{tmp_dir: cwd} do
     Yach.SettingsHelper.put_settings([])
     {_id, pid} = start_app(cwd: cwd)

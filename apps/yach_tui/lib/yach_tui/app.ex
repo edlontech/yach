@@ -152,6 +152,13 @@ defmodule YachTui.App do
   defp execute({:kill_job, id}, model), do: Session.kill_job(model.session_id, id)
 
   defp execute({:open_picker, :jobs}, model), do: Session.jobs(model.session_id)
+  defp execute({:open_picker, :panels}, model), do: panels(model)
+  defp execute({:open_picker, {:panel, _name}}, model), do: Session.panels(model.root_id)
+  defp execute({:activate_panel, name}, model), do: Session.activate_panel(model.root_id, name)
+
+  defp execute({:deactivate_panel, name}, model),
+    do: Session.deactivate_panel(model.root_id, name)
+
   defp execute({:open_picker, {:job_output, _id}}, model), do: Session.jobs(model.session_id)
   defp execute({:usage_report, period}, _model), do: Yach.Usage.report(period)
   defp execute({:open_picker, :skills}, model), do: Yach.Skills.catalog(model.cwd)
@@ -213,6 +220,13 @@ defmodule YachTui.App do
   defp execute({:alert, title, body}, _model), do: Alert.send(title, body)
   defp execute({:timer, :start}, _model), do: :timer.send_interval(1_000, :tick)
   defp execute({:timer, :stop}, model), do: :timer.cancel(model.timer)
+
+  defp panels(model) do
+    case Session.panels(model.root_id) do
+      {:error, _reason} = error -> error
+      active -> {active, Yach.Panels.list(model.cwd)}
+    end
+  end
 
   defp load(id) do
     with %{} = info <- Session.info(id),

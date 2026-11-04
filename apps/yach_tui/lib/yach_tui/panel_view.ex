@@ -39,15 +39,8 @@ defmodule YachTui.PanelView do
   defp field(%{label: label, type: "status", value: status}),
     do: [Span.new(label <> " "), Span.new(status, style: @status[status])]
 
-  defp field(%{label: label, type: "progress", value: %{"current" => current, "total" => total}}) do
-    filled = if total == 0, do: 0, else: round(current / total * @bar_cells)
-
-    [
-      Span.new(label <> " "),
-      Span.new(String.duplicate("▰", filled) <> String.duplicate("▱", @bar_cells - filled)),
-      Span.new(" #{current}/#{total}")
-    ]
-  end
+  defp field(%{label: label, type: "progress", value: %{"current" => current, "total" => total}}),
+    do: [Span.new(label <> " "), Span.new(bar(current, total))]
 
   defp field(%{label: label, type: "list", value: items}),
     do: [Span.new("#{label} (#{length(items)})")]
@@ -56,6 +49,15 @@ defmodule YachTui.PanelView do
     do: [Span.new("#{label} #{n}#{field[:unit]}")]
 
   defp field(%{label: label, value: text}), do: [Span.new("#{label} #{text}")]
+
+  @doc "A four-cell progress bar followed by `current/total`; empty when `total` is 0."
+  @spec bar(non_neg_integer(), non_neg_integer()) :: String.t()
+  def bar(current, total) do
+    filled = if total == 0, do: 0, else: round(current / total * @bar_cells)
+
+    String.duplicate("▰", filled) <>
+      String.duplicate("▱", @bar_cells - filled) <> " #{current}/#{total}"
+  end
 
   # Cuts the spans so the line fits in `width` columns, ending in an ellipsis
   # when anything was dropped.
