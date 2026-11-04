@@ -1147,7 +1147,8 @@ defmodule YachTui.Model do
           | :logout
           | :agents
           | :jobs
-          | {:job_output, String.t()},
+          | {:job_output, String.t()}
+          | :settings,
           [term()]
         ) :: t()
   def open_picker(model, :sessions, items),

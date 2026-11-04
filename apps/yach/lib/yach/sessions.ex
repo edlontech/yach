@@ -54,22 +54,31 @@ defmodule Yach.Sessions do
         else: Store.last_root_session()
 
     opts
-    |> Keyword.put_new_lazy(:model, fn ->
-      Yach.Settings.get("defaults.model") || (last && last.model) || first_available() ||
-        @placeholder_model
-    end)
-    |> Keyword.put_new_lazy(:mode, fn ->
-      case Mode.parse(Yach.Settings.get("defaults.mode") || (last && last.permission_mode)) do
-        {:ok, mode} -> mode
-        :error -> Mode.default()
-      end
-    end)
-    |> Keyword.put_new_lazy(:effort, fn ->
-      Yach.Session.parse_effort(
-        Yach.Settings.get("defaults.effort") || (last && last.reasoning_effort)
-      )
-    end)
+    |> Keyword.put_new_lazy(:model, fn -> default_model(last) end)
+    |> Keyword.put_new_lazy(:mode, fn -> default_mode(last) end)
+    |> Keyword.put_new_lazy(:effort, fn -> default_effort(last) end)
   end
+
+  defp default_model(last) do
+    Yach.Settings.get("defaults.model") || last_value(last, :model) || first_available() ||
+      @placeholder_model
+  end
+
+  defp default_mode(last) do
+    case Mode.parse(Yach.Settings.get("defaults.mode") || last_value(last, :permission_mode)) do
+      {:ok, mode} -> mode
+      :error -> Mode.default()
+    end
+  end
+
+  defp default_effort(last) do
+    Yach.Session.parse_effort(
+      Yach.Settings.get("defaults.effort") || last_value(last, :reasoning_effort)
+    )
+  end
+
+  defp last_value(nil, _field), do: nil
+  defp last_value(session, field), do: Map.fetch!(session, field)
 
   defp first_available, do: Yach.Models.available() |> List.first() |> then(&(&1 && &1.spec))
 

@@ -4,6 +4,7 @@ defmodule YachTui.PopupCommandsTest do
   alias ExRatatui.Event.Key
   alias ExRatatui.Runtime
   alias Yach.Session
+  alias Yach.Session.Jobs
   alias YachTui.Picker
 
   @tag :tmp_dir
@@ -264,10 +265,10 @@ defmodule YachTui.PopupCommandsTest do
   test "/jobs lists jobs, shows a job's output and kills it", %{tmp_dir: cwd} do
     {id, pid} = start_app(cwd: cwd)
     context = %{session_id: id, server: self(), cwd: cwd, tool_call_id: "call"}
-    {:ok, "j1"} = Yach.Session.Jobs.start_shell(context, "echo first; echo second; sleep 30")
+    {:ok, "j1"} = Jobs.start_shell(context, "echo first; echo second; sleep 30")
 
     eventually(fn ->
-      match?({:ok, %{output: "first\nsecond\n"}}, Yach.Session.Jobs.output(id, "j1"))
+      match?({:ok, %{output: "first\nsecond\n"}}, Jobs.output(id, "j1"))
     end)
 
     submit(pid, "/jobs")

@@ -21,6 +21,7 @@ defmodule YachTui.View do
   alias ExRatatui.Widgets.Scrollbar
   alias ExRatatui.Widgets.Table
   alias ExRatatui.Widgets.Textarea
+  alias Yach.Tools.Jobs
   alias YachTui.Completion
   alias YachTui.Model
   alias YachTui.Picker
@@ -382,7 +383,7 @@ defmodule YachTui.View do
   defp title(%{kind: :jobs, all: items}), do: "background jobs (#{length(items)})"
 
   defp title(%{kind: :job_output, job: job}),
-    do: "#{job.id} #{Yach.Tools.Jobs.status_text(job.status)}: #{job.summary}"
+    do: "#{job.id} #{Jobs.status_text(job.status)}: #{job.summary}"
 
   defp title(%{kind: :mcp_tools, server: server, all: items}),
     do: "#{server} tools (#{Enum.count(items, &elem(&1, 1).enabled)}/#{length(items)} on)"

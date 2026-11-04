@@ -2,6 +2,7 @@ defmodule Yach.Session.Server do
   @moduledoc "Stateful session process that loads persisted history and repairs interrupted tools."
   use GenStateMachine, callback_mode: [:state_functions, :state_enter]
 
+  alias Sycophant.Serializable.Decoder
   alias Yach.Event
   alias Yach.MCP.Proxy
   alias Yach.Permissions.Mode
@@ -548,7 +549,7 @@ defmodule Yach.Session.Server do
 
   defp restore_pending(pending) do
     pending = pending || %{}
-    notices = Enum.map(pending["notices"] || [], &Sycophant.Serializable.Decoder.from_map/1)
+    notices = Enum.map(pending["notices"] || [], &Decoder.from_map/1)
     queue = for %{"id" => id, "text" => text} <- pending["queue"] || [], do: {id, text}
     {notices, :queue.from_list(queue)}
   end

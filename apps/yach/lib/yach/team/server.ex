@@ -197,17 +197,7 @@ defmodule Yach.Team.Server do
       # Taken before the insert, so a row left by a failed start never collides.
       state = put_in(state.counters[name], n)
       params = %{parent: caller, agent: agent, handle: handle, context: context}
-
-      case Yach.Sessions.start_agent(params) do
-        {:ok, child_id} ->
-          case start_task(state, child_id, params, depth, task) do
-            {:ok, state} -> {:reply, {:ok, handle}, push_widget(state)}
-            {:error, _} = error -> {:reply, error, state}
-          end
-
-        {:error, _} = error ->
-          {:reply, error, state}
-      end
+      start_member(state, params, depth, task)
     else
       {:error, _} = error -> {:reply, error, state}
     end
@@ -643,6 +633,15 @@ defmodule Yach.Team.Server do
   defp money(cost), do: "$" <> :erlang.float_to_binary(cost, decimals: 2)
 
   # A child that died or refused its task is stopped and not tracked.
+  defp start_member(state, params, depth, task) do
+    with {:ok, child_id} <- Yach.Sessions.start_agent(params),
+         {:ok, state} <- start_task(state, child_id, params, depth, task) do
+      {:reply, {:ok, params.handle}, push_widget(state)}
+    else
+      {:error, _} = error -> {:reply, error, state}
+    end
+  end
+
   defp start_task(state, child_id, params, depth, task) do
     :ok = Session.subscribe(child_id)
 
