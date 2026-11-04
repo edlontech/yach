@@ -18,6 +18,7 @@ defmodule YachTui.Commands do
     {"/settings", :settings, "view or change settings (or /settings <key> <value>)"},
     {"/thinking", :thinking, "show or hide reasoning (Ctrl-T)"},
     {"/agents", :agents, "view or stop the team's agents (Ctrl-O)"},
+    {"/jobs", :jobs, "view the output of background jobs or kill them"},
     {"/login", :login, "sign in to a provider (or /login <ChatGPT redirect url>)"},
     {"/logout", :logout, "sign out of a provider"},
     {"/quit", :quit, "exit"},
@@ -34,6 +35,7 @@ defmodule YachTui.Commands do
           | {:settings, String.t()}
           | :thinking
           | :agents
+          | :jobs
           | {:login, String.t()}
           | :logout
           | :quit

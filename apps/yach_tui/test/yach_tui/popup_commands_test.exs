@@ -261,6 +261,32 @@ defmodule YachTui.PopupCommandsTest do
   end
 
   @tag :tmp_dir
+  test "/jobs lists jobs, shows a job's output and kills it", %{tmp_dir: cwd} do
+    {id, pid} = start_app(cwd: cwd)
+    context = %{session_id: id, server: self(), cwd: cwd, tool_call_id: "call"}
+    {:ok, "j1"} = Yach.Session.Jobs.start_shell(context, "echo first; echo second; sleep 30")
+
+    eventually(fn ->
+      match?({:ok, %{output: "first\nsecond\n"}}, Yach.Session.Jobs.output(id, "j1"))
+    end)
+
+    submit(pid, "/jobs")
+    assert_screen(pid, "background jobs (1)")
+    assert_screen(pid, "j1  running")
+
+    press(pid, "enter")
+    assert_screen(pid, "second")
+    assert state(pid).picker.kind == :job_output
+    assert state(pid).picker.selected == 1
+
+    press(pid, "esc")
+    assert_screen(pid, "background jobs (1)")
+    press(pid, "x", ["ctrl"])
+    assert_screen(pid, "j1  killed")
+    assert [%{status: :killed}] = Session.jobs(id)
+  end
+
+  @tag :tmp_dir
   test "/settings lists, toggles, resets, pre-fills edits and sets directly", %{tmp_dir: cwd} do
     Yach.SettingsHelper.put_settings([])
     {_id, pid} = start_app(cwd: cwd)

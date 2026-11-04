@@ -149,6 +149,10 @@ defmodule YachTui.App do
   defp execute({:open_picker, :models}, _model), do: Yach.Models.available()
   defp execute({:open_picker, :agents}, model), do: Yach.Team.roster(model.root_id)
   defp execute({:stop_agent, handle}, model), do: Yach.Team.stop(model.root_id, handle)
+  defp execute({:kill_job, id}, model), do: Session.kill_job(model.session_id, id)
+
+  defp execute({:open_picker, :jobs}, model), do: Session.jobs(model.session_id)
+  defp execute({:open_picker, {:job_output, _id}}, model), do: Session.jobs(model.session_id)
   defp execute({:usage_report, period}, _model), do: Yach.Usage.report(period)
   defp execute({:open_picker, :skills}, model), do: Yach.Skills.catalog(model.cwd)
   defp execute({:open_picker, :tools}, model), do: Yach.Plugins.entries(model.cwd).tools

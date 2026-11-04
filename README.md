@@ -269,6 +269,8 @@ Set `"background": true` on `bash` or `codemode` to run a command or script with
 
 Use the `jobs` tool with `"action": "list"`, or `"output"`, `"wait"` or `"kill"` with an `"id"`. `wait` returns before the call's deadline even if the job is still running; output is capped like foreground `bash` output. A `wait` or `kill` result means no separate notice for that job. Otherwise, a finished job posts a notice with its output to the session. If a turn is running, the notice goes with its next model request; if the session is idle, the runtime starts a turn with it. The TUI shows only the notice header, and `jobs <n>` in the status line counts running jobs.
 
+In the TUI, `/jobs` lists the viewed session's jobs, newest first, with their status, age and command. Enter opens a job's output (type to filter its lines, Esc goes back to the list) and Ctrl-X kills a running job. A job you kill does not wake the model: it gets the usual `[job <id> finished: killed]` notice with its next turn.
+
 Jobs die with the session and are reported as `[job <id> interrupted: ...]` on resume or fork if they were still running. For `bash` jobs, kill, job timeout and session shutdown send SIGTERM to the job's process tree (the shell and its descendants). Processes that detach (`setsid`, `nohup &`, double fork) can survive, and commands that ignore SIGTERM keep running. `codemode` jobs are stopped through the session's task supervisor; shells started by a script's nested foreground `bash` calls are not killed with it. A VM killed with `kill -9` leaves job processes behind.
 
 ## Codemode

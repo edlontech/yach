@@ -5,8 +5,9 @@ defmodule YachTui.Picker do
   and toggling their enabled state), the session's tools for `/tools`, MCP
   server status for `/mcp` and, one level down, the tools of one server
   (`server`) with their enabled state, auth providers for `/login` and
-  `/logout`, the team for `/agents`, and `Yach.Settings.list/0` for
-  `/settings`.
+  `/logout`, the team for `/agents`, background jobs for `/jobs` and, one
+  level down, the output lines of one job (`job`), and `Yach.Settings.list/0`
+  for `/settings`.
 
   A label is a plain string or a styled `ExRatatui.Text`. Typing narrows
   `items` to labels whose text contains `query` (case-insensitive); `all`
@@ -23,7 +24,7 @@ defmodule YachTui.Picker do
   alias ExRatatui.Text.Span
 
   @enforce_keys [:kind]
-  defstruct [:kind, :server, :tab, items: [], all: [], query: "", selected: 0]
+  defstruct [:kind, :server, :tab, :job, items: [], all: [], query: "", selected: 0]
 
   @type label :: String.t() | Text.t()
   @type item :: {label(), term()}
@@ -34,6 +35,7 @@ defmodule YachTui.Picker do
           selected: non_neg_integer(),
           server: String.t() | nil,
           tab: String.t() | nil,
+          job: Yach.Session.Jobs.job() | nil,
           kind:
             :sessions
             | :messages
@@ -45,6 +47,8 @@ defmodule YachTui.Picker do
             | :login
             | :logout
             | :agents
+            | :jobs
+            | :job_output
             | :settings
         }
 
@@ -99,6 +103,58 @@ defmodule YachTui.Picker do
   defp agent_label(member) do
     under = if member.parent == :root, do: "", else: "  under #{member.parent}"
     "#{member.handle} (#{member.agent}) #{member.status} #{money(member.usage.cost)}" <> under
+  end
+
+  @doc """
+  Builds the job list from `Yach.Session.Jobs.list/1`, newest first, each row
+  showing the id, status with its age, kind and command summary; the value is
+  the job.
+  """
+  @spec jobs([Yach.Session.Jobs.job()]) :: t()
+  def jobs(jobs) do
+    now = System.monotonic_time(:millisecond)
+    items = for job <- Enum.reverse(jobs), do: {job_label(job, now), job}
+    %__MODULE__{items: items, all: items, kind: :jobs}
+  end
+
+  defp job_label(job, now) do
+    age = div(now - job.started_at, 1_000)
+
+    {status, style} =
+      case job.status do
+        :running -> {"running #{age}s", %Style{fg: :yellow}}
+        {:exit, 0} -> {"exit 0, #{age}s ago", %Style{fg: :green}}
+        other -> {"#{Yach.Tools.Jobs.status_text(other)}, #{age}s ago", %Style{fg: :red}}
+      end
+
+    Text.new([
+      Line.new([
+        Span.new(job.id, style: @bold),
+        Span.new("  " <> status, style: style),
+        Span.new("  #{job.kind}  ", style: @dim),
+        Span.new(job.summary)
+      ])
+    ])
+  end
+
+  @doc """
+  Builds the output view of one job, a row per line with the last selected so
+  the newest output shows. Values are line numbers.
+  """
+  @spec job_output(Yach.Session.Jobs.job()) :: t()
+  def job_output(job) do
+    lines = job.output |> String.trim_trailing("\n") |> String.split("\n")
+    lines = if job.output == "", do: [], else: lines
+    lines = if job.truncated?, do: ["[output truncated]" | lines], else: lines
+    items = Enum.with_index(lines, 1)
+
+    %__MODULE__{
+      items: items,
+      all: items,
+      kind: :job_output,
+      job: job,
+      selected: max(length(items) - 1, 0)
+    }
   end
 
   defp money(nil), do: "$-"

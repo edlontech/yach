@@ -310,7 +310,7 @@ defmodule YachTui.View do
     width =
       cond do
         picker.kind == :settings -> 95
-        picker.kind in [:mcp, :mcp_tools, :tools] -> 85
+        picker.kind in [:mcp, :mcp_tools, :tools, :jobs, :job_output] -> 85
         picker.kind in [:models, :skills] -> 70
         true -> 60
       end
@@ -325,6 +325,8 @@ defmodule YachTui.View do
   defp hint(%{kind: :tools}), do: "[esc] close"
   defp hint(%{kind: :skills}), do: "[space] on/off  [enter] use  [esc] close"
   defp hint(%{kind: :agents}), do: "[enter] view  [ctrl+x] stop  [esc] close"
+  defp hint(%{kind: :jobs}), do: "[enter] output  [ctrl+x] kill  [esc] close"
+  defp hint(%{kind: :job_output}), do: "[esc] back"
 
   defp hint(%{kind: :settings}),
     do: "[\u2190/\u2192] tab  [enter] toggle or edit  [del] reset  [esc] close"
@@ -377,6 +379,10 @@ defmodule YachTui.View do
   defp title(%{kind: :login}), do: "sign in to"
   defp title(%{kind: :logout}), do: "sign out of"
   defp title(%{kind: :agents}), do: "team agents"
+  defp title(%{kind: :jobs, all: items}), do: "background jobs (#{length(items)})"
+
+  defp title(%{kind: :job_output, job: job}),
+    do: "#{job.id} #{Yach.Tools.Jobs.status_text(job.status)}: #{job.summary}"
 
   defp title(%{kind: :mcp_tools, server: server, all: items}),
     do: "#{server} tools (#{Enum.count(items, &elem(&1, 1).enabled)}/#{length(items)} on)"
@@ -389,6 +395,8 @@ defmodule YachTui.View do
   defp empty_label(%{kind: :logout}), do: "not signed in to any provider"
   defp empty_label(%{kind: :skills}), do: "no skills found"
   defp empty_label(%{kind: :tools}), do: "no tools registered"
+  defp empty_label(%{kind: :jobs}), do: "no background jobs"
+  defp empty_label(%{kind: :job_output}), do: "no output yet"
   defp empty_label(%{kind: :mcp}), do: "no MCP servers declared"
   defp empty_label(%{kind: :mcp_tools}), do: "no tools cached yet: refresh the server"
 end

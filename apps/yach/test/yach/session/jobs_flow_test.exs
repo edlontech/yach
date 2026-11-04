@@ -222,6 +222,35 @@ defmodule Yach.Session.JobsFlowTest do
   end
 
   @tag :tmp_dir
+  test "a user kill clears the segment and tells the model with its next turn", %{
+    tmp_dir: cwd
+  } do
+    stub_model(fn
+      %{role: :user, content: "go"} -> [bash("bg", "echo started; sleep 30")]
+      _ -> []
+    end)
+
+    id = start_session(cwd)
+    assert :ok = Session.prompt(id, "go")
+    assert_receive %Yach.Event{type: :turn_started}
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}
+    assert [%{id: "j1", status: :running}] = Session.jobs(id)
+
+    assert Session.kill_job(id, "j1") == :ok
+    assert [%{id: "j1", status: :killed}] = Session.jobs(id)
+    assert Session.kill_job(id, "j1") == {:error, :finished}
+    assert Session.kill_job(id, "j9") == {:error, :unknown}
+    refute Map.has_key?(Session.segments(id), {"core", "jobs"})
+    refute_receive %Yach.Event{type: :turn_started}, 300
+
+    assert :ok = Session.prompt(id, "next")
+    assert_receive {:request, %{role: :user, content: "next"}, messages}
+
+    assert %{role: :user, content: "[job j1 finished: killed]" <> _} =
+             Enum.find(messages, &match?(%{"job" => %{"id" => "j1"}}, &1.metadata))
+  end
+
+  @tag :tmp_dir
   test "stamps the start row of a job that finished before its call result", %{tmp_dir: cwd} do
     stub_model(fn
       %{role: :user, content: "go"} -> [bash("bg", "true")]

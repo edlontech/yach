@@ -122,9 +122,8 @@ defmodule YachTui.AppTest do
   test "runtime commands run through the session and render their output" do
     {_id, pid} = start_app()
 
-    submit(pid, "/tools")
-    assert_screen(pid, "read:")
-    assert_screen(pid, "bash:")
+    submit(pid, "/plugins")
+    assert_screen(pid, "no plugins declared")
 
     submit(pid, "/nope")
     assert_screen(pid, "unknown command /nope")
@@ -137,11 +136,11 @@ defmodule YachTui.AppTest do
   test "the command menu lists runtime commands and Enter runs the selected one" do
     {_id, pid} = start_app()
 
-    for char <- String.graphemes("/to"), do: press(pid, char)
-    assert_screen(pid, "/tools  list the registered tools")
+    for char <- String.graphemes("/plu"), do: press(pid, char)
+    assert_screen(pid, "/plugins  list plugins, restart one, or reload configuration")
 
     press(pid, "enter")
-    assert_screen(pid, "bash:")
+    assert_screen(pid, "no plugins declared")
   end
 
   test "streamed deltas are measured while runtime messages stay queued" do

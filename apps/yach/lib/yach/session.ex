@@ -61,6 +61,18 @@ defmodule Yach.Session do
   @spec dequeue(String.t(), String.t()) :: :ok | {:error, SessionNotFound.t()}
   def dequeue(id, prompt_id), do: call(id, {:dequeue, prompt_id})
 
+  @doc "Lists the session's background jobs, oldest first, with their output."
+  @spec jobs(String.t()) :: [Yach.Session.Jobs.job()] | {:error, SessionNotFound.t()}
+  def jobs(id), do: call(id, :jobs)
+
+  @doc """
+  Kills a running background job. The model is told with its next turn, as
+  a `[job <id> finished: killed]` notice.
+  """
+  @spec kill_job(String.t(), String.t()) ::
+          :ok | {:error, :unknown | :finished | SessionNotFound.t()}
+  def kill_job(id, job_id), do: call(id, {:kill_job, job_id})
+
   @doc "Lists queued prompts, oldest first."
   @spec queue(String.t()) ::
           [%{prompt_id: String.t(), text: String.t()}] | {:error, SessionNotFound.t()}

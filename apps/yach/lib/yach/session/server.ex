@@ -776,6 +776,20 @@ defmodule Yach.Session.Server do
     {:keep_state, save_pending(%{data | queue: queue}), [{:reply, from, :ok}]}
   end
 
+  defp handle_common(_state, {:call, from}, :jobs, data),
+    do: {:keep_state, data, [{:reply, from, Yach.Session.Jobs.list(data.session.id)}]}
+
+  # The model learns of a user kill with its next turn, rather than being woken.
+  defp handle_common(_state, {:call, from}, {:kill_job, id}, data) do
+    with :ok <- Yach.Session.Jobs.kill(data.session.id, id),
+         {:ok, job} <- Yach.Session.Jobs.output(data.session.id, id) do
+      {data, actions} = hold_job_notice(data, job)
+      {:keep_state, data, [{:reply, from, :ok} | actions]}
+    else
+      error -> {:keep_state, data, [{:reply, from, error}]}
+    end
+  end
+
   defp handle_common(_state, {:call, from}, :queue, data) do
     queue = for {id, text} <- :queue.to_list(data.queue), do: %{prompt_id: id, text: text}
     {:keep_state, data, [{:reply, from, queue}]}
@@ -1099,17 +1113,7 @@ defmodule Yach.Session.Server do
   end
 
   defp handle_common(state, :info, {:job, :finished, job}, data) do
-    {data, actions} = interrupt_children(data, job.id, [])
-    {nested_calls, nested_audit} = Map.pop(data.nested_audit, job.id, [])
-
-    data = %{
-      data
-      | notices: [job_notice(job, nested_calls) | data.notices],
-        jobs: Map.delete(data.jobs, job.id),
-        nested_audit: nested_audit
-    }
-
-    data = data |> save_pending() |> apply_jobs_segment()
+    {data, actions} = hold_job_notice(data, job)
 
     # A message instead of a next_event, so finishes already in the mailbox
     # join the same turn.
@@ -1931,6 +1935,20 @@ defmodule Yach.Session.Server do
       align: :left,
       priority: @cache_priority
     })
+  end
+
+  defp hold_job_notice(data, job) do
+    {data, actions} = interrupt_children(data, job.id, [])
+    {nested_calls, nested_audit} = Map.pop(data.nested_audit, job.id, [])
+
+    data = %{
+      data
+      | notices: [job_notice(job, nested_calls) | data.notices],
+        jobs: Map.delete(data.jobs, job.id),
+        nested_audit: nested_audit
+    }
+
+    {data |> save_pending() |> apply_jobs_segment(), actions}
   end
 
   defp job_notice(job, nested_calls) do

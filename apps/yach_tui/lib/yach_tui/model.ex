@@ -90,7 +90,7 @@ defmodule YachTui.Model do
   @request_keys [:request_id, :kind, :prompt, :source]
   @select_keys @request_keys ++ [:options, :multi]
   # Pickers that keep their cursor and filter when reopened over themselves.
-  @reopenable [:skills, :mcp, :agents, :settings]
+  @reopenable [:skills, :mcp, :agents, :jobs, :settings]
 
   @type focus :: :input | :transcript | :queue | :picker | :usage_view
   @typedoc "A plain widget line, or a core `agents` line with its `#rrggbb` color."
@@ -111,11 +111,14 @@ defmodule YachTui.Model do
              | :login
              | :logout
              | :agents
+             | :jobs
+             | {:job_output, String.t()}
              | :settings}
           | {:set_setting, String.t(), String.t()}
           | {:cycle_setting, String.t()}
           | {:reset_setting, String.t()}
           | {:stop_agent, String.t()}
+          | {:kill_job, String.t()}
           | {:usage_report, Yach.Usage.period()}
           | {:mcp_server, String.t(), boolean()}
           | {:mcp_tool, String.t(), String.t(), boolean()}
@@ -500,6 +503,13 @@ defmodule YachTui.Model do
     {notice(m, "switched to #{short(id)}" <> still_running), [:attach]}
   end
 
+  defp result(m, {:kill_job, id}, {:error, :unknown}), do: {notice(m, "no job #{id}"), []}
+
+  defp result(m, {:kill_job, id}, {:error, :finished}),
+    do: {notice(m, "job #{id} already finished"), []}
+
+  defp result(m, {:kill_job, _id}, {:error, error}), do: {notice(m, message(error)), []}
+
   defp result(m, {:stop_agent, handle}, {:error, :unknown}),
     do: {notice(m, "no agent #{handle} in this team"), []}
 
@@ -779,6 +789,19 @@ defmodule YachTui.Model do
     end
   end
 
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :jobs} = picker} = m, %Key{
+         code: "x",
+         modifiers: ["ctrl"]
+       }) do
+    case Picker.selected_value(picker) do
+      %{status: :running, id: id} -> {m, [{:kill_job, id}, {:open_picker, :jobs}]}
+      _finished_or_none -> {m, []}
+    end
+  end
+
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :job_output}} = m, %Key{code: "esc"}),
+       do: {m, [{:open_picker, :jobs}]}
+
   defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :skills} = picker} = m, %Key{
          code: " ",
          modifiers: []
@@ -875,6 +898,8 @@ defmodule YachTui.Model do
     do: {m, [{:open_picker, {:mcp_tools, server.id}}]}
 
   defp picker_enter(:tools, _spec, closed, _m), do: {closed, []}
+  defp picker_enter(:jobs, job, _closed, m), do: {m, [{:open_picker, {:job_output, job.id}}]}
+  defp picker_enter(:job_output, _line, _closed, m), do: {m, [{:open_picker, :jobs}]}
 
   defp picker_enter(:login, %{id: :chatgpt}, closed, _m), do: {closed, [{:login, :start}]}
   defp picker_enter(:login, provider, closed, _m), do: {ask_api_key(closed, provider), []}
@@ -1018,6 +1043,7 @@ defmodule YachTui.Model do
   defp submit(m, _text, {:command, :usage}), do: {m, [{:usage_report, :week}]}
   defp submit(m, _text, {:command, :thinking}), do: {toggle_reasoning(m), []}
   defp submit(m, _text, {:command, :agents}), do: {m, [{:open_picker, :agents}]}
+  defp submit(m, _text, {:command, :jobs}), do: {m, [{:open_picker, :jobs}]}
   defp submit(m, _text, {:command, {:login, ""}}), do: {m, [{:open_picker, :login}]}
   defp submit(m, _text, {:command, {:login, url}}), do: {m, [{:login, {:complete, url}}]}
   defp submit(m, _text, {:command, :logout}), do: {m, [{:open_picker, :logout}]}
@@ -1104,8 +1130,9 @@ defmodule YachTui.Model do
   models (from `Yach.Models.available/0`), skills (from `Yach.Skills.catalog/2`),
   the session's tools (from `Yach.Plugins.entries/1`), MCP servers (from `Yach.MCP.Catalog.servers/1`), the tools of one server
   (from `Yach.MCP.Catalog.tools/2`), auth providers for `/login` and
-  `/logout`, or the team (from `Yach.Team.roster/1`). Reopening the server,
-  skill or team list over itself keeps the cursor and filter.
+  `/logout`, the team (from `Yach.Team.roster/1`), or background jobs and
+  the output of one (both from `Yach.Session.jobs/1`). Reopening the server,
+  skill, team or job list over itself keeps the cursor and filter.
   """
   @spec open_picker(
           t(),
@@ -1118,7 +1145,9 @@ defmodule YachTui.Model do
           | {:mcp_tools, String.t()}
           | :login
           | :logout
-          | :agents,
+          | :agents
+          | :jobs
+          | {:job_output, String.t()},
           [term()]
         ) :: t()
   def open_picker(model, :sessions, items),
@@ -1146,12 +1175,20 @@ defmodule YachTui.Model do
   def open_picker(model, {:mcp_tools, server}, items),
     do: %{model | picker: Picker.mcp_tools(server, items), focus: :picker}
 
+  def open_picker(model, {:job_output, id}, jobs) do
+    case Enum.find(jobs, &(&1.id == id)) do
+      nil -> notice(open_picker(model, :jobs, jobs), "job #{id} is no longer kept")
+      job -> %{model | picker: Picker.job_output(job), focus: :picker}
+    end
+  end
+
   def open_picker(model, kind, items) when kind in [:login, :logout],
     do: %{model | picker: Picker.providers(kind, items), focus: :picker}
 
   defp build_picker(:skills, items, _old), do: Picker.skills(items)
   defp build_picker(:mcp, items, _old), do: Picker.mcp(items)
   defp build_picker(:agents, items, _old), do: Picker.agents(items)
+  defp build_picker(:jobs, items, _old), do: Picker.jobs(items)
   defp build_picker(:settings, items, old), do: Picker.settings(items, old && old.tab)
 
   @doc """
