@@ -1,0 +1,264 @@
+defmodule Yach.Panel do
+  @moduledoc """
+  Pure rules behind the `panel` tool. No IO.
+
+  A **structure** is the reusable shape of a panel: `"name"`, `"title"`,
+  `"instruction"` and typed `"fields"`. A **panel** is a structure activated
+  in a session: it keeps a snapshot of the structure, the current `"values"`
+  by field name and who wrote them last. Both are JSON-shaped maps with string
+  keys, so they are stored exactly as they are kept in memory.
+
+  Field types: `text` (string up to 200 chars), `number` (integer or float,
+  with an optional `unit`), `status` (`ok`, `warn`, `fail` or `pending`),
+  `progress` (`%{"current" => n, "total" => m}` with `0 <= n <= m`) and
+  `list` (up to 20 strings of up to 200 chars).
+  """
+
+  @type field :: %{String.t() => term()}
+  @type structure :: %{String.t() => term()}
+  @type t :: %{String.t() => term()}
+
+  @name ~r/^[a-z][a-z0-9_-]{0,31}$/
+  @types ~w(text number status progress list)
+  @statuses ~w(ok warn fail pending)
+  @max_fields 12
+  @max_text 200
+  @max_items 20
+
+  @doc """
+  Validates a `define` request and returns the structure to store, with every
+  field carrying `"label"` (defaulting to its name) and `"unit"` (`nil` unless
+  given on a `number`). Errors name the offending part.
+  """
+  @spec structure(map()) :: {:ok, structure()} | {:error, String.t()}
+  def structure(args) when is_map(args) do
+    with {:ok, name} <- name(args["name"], "name"),
+         {:ok, title} <- bounded(args["title"], "title", 60, required: true),
+         {:ok, instruction} <- bounded(args["instruction"] || "", "instruction", 500),
+         {:ok, fields} <- fields(args["fields"]) do
+      {:ok, %{"name" => name, "title" => title, "instruction" => instruction, "fields" => fields}}
+    end
+  end
+
+  def structure(_args), do: {:error, "definition must be an object"}
+
+  @doc "A panel for `structure` with no values set."
+  @spec activate(structure()) :: t()
+  def activate(structure),
+    do: %{
+      "name" => structure["name"],
+      "structure" => structure,
+      "values" => %{},
+      "updated_by" => nil
+    }
+
+  @doc "A panel from its stored `session_panels` row."
+  @spec from_row(%{structure: map(), values: map(), updated_by: String.t() | nil}) :: t()
+  def from_row(row),
+    do: %{
+      "name" => row.structure["name"],
+      "structure" => row.structure,
+      "values" => row.values,
+      "updated_by" => row.updated_by
+    }
+
+  @doc """
+  Applies a partial update by `by`: named fields are replaced, `nil` clears a
+  field, the rest are kept. One bad key fails the whole call and leaves the
+  panel unchanged.
+  """
+  @spec set(t(), map(), String.t()) :: {:ok, t()} | {:error, String.t()}
+  def set(%{"structure" => structure, "values" => values} = panel, changes, by)
+      when is_map(changes) do
+    changes
+    |> Enum.reduce_while({:ok, values}, fn {name, value}, {:ok, acc} ->
+      case put_value(structure, acc, name, value) do
+        {:ok, acc} -> {:cont, {:ok, acc}}
+        {:error, _reason} = error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, values} -> {:ok, %{panel | "values" => values, "updated_by" => by}}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  def set(_panel, _changes, _by), do: {:error, "values must be an object"}
+
+  defp put_value(structure, values, name, value) do
+    case Enum.find(structure["fields"], &(&1["name"] == name)) do
+      nil ->
+        names = Enum.map_join(structure["fields"], ", ", & &1["name"])
+        {:error, ~s(no field "#{name}" in #{structure["name"]}; fields: #{names})}
+
+      _field when is_nil(value) ->
+        {:ok, Map.delete(values, name)}
+
+      field ->
+        case cast(field["type"], value) do
+          {:ok, value} -> {:ok, Map.put(values, name, value)}
+          :error -> {:error, ~s(field "#{name}" expects #{expects(field)}, got #{inspect(value)})}
+        end
+    end
+  end
+
+  @doc """
+  What a client draws as the panel's strip line: the title, every field in
+  structure order with its label, type, value (`nil` when unset) and, for
+  numbers, unit, and the last writer.
+  """
+  @spec widget_line(t()) :: %{
+          title: String.t(),
+          fields: [%{label: String.t(), type: String.t(), value: term()}],
+          updated_by: String.t() | nil
+        }
+  def widget_line(%{"structure" => structure, "values" => values} = panel) do
+    fields =
+      for field <- structure["fields"] do
+        entry = %{label: field["label"], type: field["type"], value: values[field["name"]]}
+        if field["type"] == "number", do: Map.put(entry, :unit, field["unit"]), else: entry
+      end
+
+    %{title: structure["title"], fields: fields, updated_by: panel["updated_by"]}
+  end
+
+  @doc """
+  The `# Panels` system prompt section for the active `panels`: their titles,
+  instructions and fields, never their values, so the prompt stays cacheable
+  across updates. `""` when there are none.
+  """
+  @spec prompt([t()]) :: String.t()
+  def prompt([]), do: ""
+
+  def prompt(panels) do
+    entries =
+      Enum.map_join(panels, "\n", fn %{"structure" => s} ->
+        fields = Enum.map_join(s["fields"], ", ", &"#{&1["name"]} (#{&1["type"]}#{unit(&1)})")
+        ~s(- #{s["name"]} "#{s["title"]}": #{s["instruction"]}\n  fields: #{fields})
+      end)
+
+    """
+    # Panels
+
+    Panels are status boards the user watches above the input, shared by the whole \
+    team. Keep the active ones current with the `panel` tool (`set`) as you work. \
+    Values are not listed here: read them with `panel list` after a resume or before \
+    relying on a board a teammate maintains. Define and activate a new panel when a \
+    task deserves a board.
+
+    <active_panels>
+    #{entries}
+    </active_panels>
+    """
+  end
+
+  @doc ~S|The panel as the tool reports it: `name "Title": field=value, ...` with `-` for unset fields.|
+  @spec describe(t()) :: String.t()
+  def describe(%{"structure" => structure, "values" => values}) do
+    fields =
+      Enum.map_join(structure["fields"], ", ", fn field ->
+        "#{field["name"]}=#{format(field, values[field["name"]])}"
+      end)
+
+    ~s(#{structure["name"]} "#{structure["title"]}": #{fields})
+  end
+
+  defp format(_field, nil), do: "-"
+  defp format(%{"type" => "list"}, []), do: "(empty)"
+  defp format(%{"type" => "list"}, items), do: "(#{length(items)} items)"
+  defp format(%{"type" => "progress"}, %{"current" => c, "total" => t}), do: "#{c}/#{t}"
+  defp format(%{"type" => "number"} = field, n), do: "#{n}#{field["unit"]}"
+  defp format(_field, value), do: to_string(value)
+
+  defp unit(%{"unit" => unit}) when is_binary(unit), do: ", " <> unit
+  defp unit(_field), do: ""
+
+  defp cast("text", value) when is_binary(value) do
+    if String.length(value) <= @max_text, do: {:ok, value}, else: :error
+  end
+
+  defp cast("number", value) when is_number(value), do: {:ok, value}
+  defp cast("status", value) when value in @statuses, do: {:ok, value}
+
+  defp cast("progress", %{"current" => current, "total" => total})
+       when is_integer(current) and is_integer(total) and current >= 0 and current <= total,
+       do: {:ok, %{"current" => current, "total" => total}}
+
+  defp cast("list", items) when is_list(items) and length(items) <= @max_items do
+    if Enum.all?(items, &(is_binary(&1) and String.length(&1) <= @max_text)),
+      do: {:ok, items},
+      else: :error
+  end
+
+  defp cast(_type, _value), do: :error
+
+  defp expects(%{"type" => "text"}), do: "a string of up to #{@max_text} characters"
+  defp expects(%{"type" => "number"}), do: "a number"
+  defp expects(%{"type" => "status"}), do: "one of #{Enum.join(@statuses, ", ")}"
+
+  defp expects(%{"type" => "progress"}),
+    do: ~s(an object {"current": n, "total": m} with 0 <= n <= m)
+
+  defp expects(%{"type" => "list"}),
+    do: "a list of up to #{@max_items} strings of up to #{@max_text} characters"
+
+  defp name(value, what) when is_binary(value) do
+    if Regex.match?(@name, value),
+      do: {:ok, value},
+      else: {:error, "#{what} must match #{inspect(@name.source)}, got #{inspect(value)}"}
+  end
+
+  defp name(value, what), do: {:error, "#{what} must be a string, got #{inspect(value)}"}
+
+  defp bounded(value, what, max, opts \\ [])
+
+  defp bounded(value, what, max, opts) when is_binary(value) do
+    cond do
+      opts[:required] && value == "" -> {:error, "#{what} must not be empty"}
+      String.length(value) > max -> {:error, "#{what} must be at most #{max} characters"}
+      true -> {:ok, value}
+    end
+  end
+
+  defp bounded(nil, what, _max, _opts), do: {:error, "#{what} is required"}
+  defp bounded(_value, what, _max, _opts), do: {:error, "#{what} must be a string"}
+
+  defp fields(fields) when is_list(fields) and fields != [] and length(fields) <= @max_fields do
+    Enum.reduce_while(fields, {:ok, []}, fn field, {:ok, acc} ->
+      case add_field(acc, field) do
+        {:ok, acc} -> {:cont, {:ok, acc}}
+        {:error, _reason} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp fields(_fields), do: {:error, "fields must be a list of 1 to #{@max_fields} fields"}
+
+  defp add_field(acc, field) do
+    with {:ok, %{"name" => name} = field} <- field(field) do
+      if Enum.any?(acc, &(&1["name"] == name)),
+        do: {:error, ~s(duplicate field "#{name}")},
+        else: {:ok, acc ++ [field]}
+    end
+  end
+
+  defp field(%{"type" => type} = field) when type in @types do
+    with {:ok, name} <- name(field["name"], "field name"),
+         {:ok, label} <-
+           bounded(field["label"] || name, ~s(label of "#{name}"), 30, required: true),
+         {:ok, unit} <- unit(field["unit"], type, name) do
+      {:ok, %{"name" => name, "label" => label, "type" => type, "unit" => unit}}
+    end
+  end
+
+  defp field(%{"type" => type} = field) do
+    {:error,
+     "type of field #{inspect(field["name"])} must be one of #{Enum.join(@types, ", ")}, got #{inspect(type)}"}
+  end
+
+  defp field(_field), do: {:error, "every field needs a name and a type"}
+
+  defp unit(nil, _type, _name), do: {:ok, nil}
+  defp unit(unit, "number", name), do: bounded(unit, ~s(unit of "#{name}"), 8)
+  defp unit(_unit, _type, name), do: {:error, ~s(field "#{name}" has a unit but is not a number)}
+end
