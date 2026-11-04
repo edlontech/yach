@@ -24,6 +24,7 @@ defmodule YachTui.View do
   alias Yach.Tools.Jobs
   alias YachTui.Completion
   alias YachTui.Model
+  alias YachTui.PanelView
   alias YachTui.Picker
   alias YachTui.Question
   alias YachTui.StatusLine
@@ -225,17 +226,21 @@ defmodule YachTui.View do
 
   defp widget_rows(model, area) do
     lines =
-      for {source, key, line} <- Model.widget_lines(model), do: widget_line(source, key, line)
+      for {source, key, line} <- Model.widget_lines(model),
+          do: widget_line(source, key, line, area.width)
 
     [{%Paragraph{text: lines, block: %Block{padding: {0, 0, 0, 1}}}, area}]
   end
 
-  defp widget_line("core", "todo", text), do: TodoView.line(text)
+  defp widget_line("core", "todo", text, _width), do: TodoView.line(text)
 
-  defp widget_line("core", "agents", %{handle: handle, color: color, text: text}),
+  defp widget_line("core", "agents", %{handle: handle, color: color, text: text}, _width),
     do: Line.new([Span.new(" #{handle} ", style: chip(color)), Span.new(" " <> text)])
 
-  defp widget_line(_source, _key, text), do: Line.new([Span.new(text)])
+  defp widget_line("core", "panel:" <> _name, %{title: _} = panel, width),
+    do: PanelView.line(panel, width)
+
+  defp widget_line(_source, _key, text, _width), do: Line.new([Span.new(text)])
 
   # The agent's `#rrggbb` color as the name's background, with black or white
   # text, whichever reads better on it.

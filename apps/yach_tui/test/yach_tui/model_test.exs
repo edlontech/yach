@@ -37,6 +37,25 @@ defmodule YachTui.ModelTest do
       assert m.widgets == %{}
     end
 
+    test "widget rows grow by one per panel beyond the todo cap", %{m: m} do
+      todo = for i <- 1..7, do: "line #{i}"
+      panel = %{title: "Board", updated_by: nil, fields: []}
+
+      {m, _} =
+        Model.effect_result(m, :attach, attach_result(widgets: %{{"core", "todo"} => todo}))
+
+      assert Model.rows(m).widgets == 5 + 1
+
+      widgets = %{
+        {"core", "todo"} => todo,
+        {"core", "panel:a"} => [panel],
+        {"core", "panel:b"} => [panel]
+      }
+
+      {m, _} = Model.effect_result(m, :attach, attach_result(widgets: widgets))
+      assert Model.rows(m).widgets == 5 + 2 + 1
+    end
+
     test "attaching to a busy session starts the clock, an idle one stops it", %{m: m} do
       {m, effects} = Model.effect_result(m, :attach, attach_result(status: :generating))
       assert effects == [{:timer, :start}]

@@ -100,9 +100,14 @@ defmodule YachTui.Model do
   @reopenable [:skills, :mcp, :agents, :jobs, :settings]
 
   @type focus :: :input | :transcript | :queue | :picker | :usage_view
-  @typedoc "A plain widget line, or a core `agents` line with its `#rrggbb` color."
+  @typedoc """
+  A plain widget line, a core `agents` line with its `#rrggbb` color, or a
+  core `panel:<name>` line with the panel's title, typed fields and last writer.
+  """
   @type widget_line ::
-          String.t() | %{handle: String.t(), color: String.t() | nil, text: String.t()}
+          String.t()
+          | %{handle: String.t(), color: String.t() | nil, text: String.t()}
+          | %{title: String.t(), fields: [map()], updated_by: String.t() | nil}
   @type effect ::
           :attach
           | {:prompt, String.t()}
@@ -1283,8 +1288,8 @@ defmodule YachTui.Model do
 
   defp question_rows(_model, _budget), do: 0
 
-  # Up to 5 widget lines, the agents padding, and a blank row separating them
-  # from the input.
+  # Up to 5 widget lines plus one per panel, the agents padding, and a blank
+  # row separating them from the input.
   defp widget_rows(model) do
     case widget_lines(model) do
       [] ->
@@ -1292,7 +1297,8 @@ defmodule YachTui.Model do
 
       lines ->
         padding = if Map.has_key?(model.widgets, {"core", "agents"}), do: 2, else: 0
-        min(length(lines), 5 + padding) + 1
+        panels = Enum.count(model.widgets, &match?({{"core", "panel:" <> _}, _}, &1))
+        min(length(lines), 5 + panels + padding) + 1
     end
   end
 

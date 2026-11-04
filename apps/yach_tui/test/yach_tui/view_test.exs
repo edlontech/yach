@@ -210,6 +210,29 @@ defmodule YachTui.ViewTest do
     assert Enum.at(rows, task + 2) =~ "\u250C"
   end
 
+  test "draws a panel widget as one strip line cut to the width", %{m: m} do
+    panel = %{
+      title: "Test board",
+      updated_by: nil,
+      fields: [
+        %{label: "suite", type: "status", value: "ok"},
+        %{label: "note", type: "text", value: String.duplicate("long ", 40)}
+      ]
+    }
+
+    m = %{m | widgets: %{{"core", "panel:test-board"} => [panel]}}
+    widgets = View.render(m, %Frame{width: 60, height: 30})
+
+    {%Paragraph{text: [line]}, rect} =
+      Enum.find(widgets, &match?({%Paragraph{block: %{padding: {0, 0, 0, 1}}}, _}, &1))
+
+    assert rect.height == 2
+    text = Enum.map_join(line.spans, & &1.content)
+    assert String.starts_with?(text, "Test board  suite ok · note long")
+    assert String.length(text) <= 60
+    assert String.ends_with?(text, "…")
+  end
+
   test "pads the agents widget and paints each name in its agent's color", %{m: m} do
     lines = [
       %{handle: "scout-1", color: "#ff8800", text: "idle $0.0100"},
