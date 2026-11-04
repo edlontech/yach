@@ -8,6 +8,10 @@ defmodule YachTui.Transcript.Entry do
   its result in `tail` as the line count and up to the last 200 lines, newest
   first, so rendering never splits the whole result again.
 
+  A user entry keeps the pictures attached to its prompt in `images` as decoded
+  `ExRatatui.Widgets.Image` widgets with the rows each takes at the current
+  width; `height` includes them.
+
   `height` memoizes the measured row count (0 for hidden reasoning); `dirty?`
   marks text that changed without being re-measured yet.
   """
@@ -19,6 +23,7 @@ defmodule YachTui.Transcript.Entry do
             tool_call: nil,
             result: nil,
             tail: nil,
+            images: [],
             status: nil,
             started_at: nil,
             duration_ms: nil,
@@ -36,6 +41,7 @@ defmodule YachTui.Transcript.Entry do
           tool_call: Sycophant.ToolCall.t() | nil,
           result: String.t() | :model | :user | nil,
           tail: {pos_integer(), [String.t()]} | nil,
+          images: [{ExRatatui.Widgets.Image.t(), non_neg_integer()}],
           status: status(),
           started_at: integer() | nil,
           duration_ms: non_neg_integer() | nil,

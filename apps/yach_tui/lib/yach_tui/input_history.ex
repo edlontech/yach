@@ -39,6 +39,10 @@ defmodule YachTui.InputHistory do
        when meta == %{} and is_binary(text),
        do: text
 
+  defp typed_prompt(%{message: %{role: :user, metadata: meta, content: [%{text: text} | _]}})
+       when meta == %{} and is_binary(text),
+       do: text
+
   defp typed_prompt(_row), do: nil
 
   @doc "Records submitted `text` and stops browsing. Empty text is not recorded."

@@ -43,6 +43,38 @@ defmodule Yach.Session.TurnTest do
   end
 
   @tag :tmp_dir
+  test "an image file named in the prompt reaches the model and the history as a picture", %{
+    tmp_dir: cwd
+  } do
+    png = <<137, 80, 78, 71, 13, 10, 26, 10>>
+    File.write!(Path.join(cwd, "shot.png"), png)
+    owner = self()
+
+    Mimic.expect(Sycophant, :generate_text, fn model, messages, _opts ->
+      send(owner, {:request, List.last(messages)})
+      response(model, messages, "looks fine")
+    end)
+
+    id = start_session(cwd: cwd)
+    assert :ok = Session.prompt(id, "check shot.png please")
+    assert_receive %Yach.Event{type: :turn_finished}, 1_000
+
+    data = Base.encode64(png)
+
+    assert_receive {:request,
+                    %{
+                      role: :user,
+                      content: [
+                        %Sycophant.Message.Content.Text{text: "check shot.png please"},
+                        %Sycophant.Message.Content.Image{data: ^data, media_type: "image/png"}
+                      ]
+                    }}
+
+    assert [%{message: %{content: [_text, %Sycophant.Message.Content.Image{data: ^data}]}} | _] =
+             Session.history(id)
+  end
+
+  @tag :tmp_dir
   test "executes read through the registry and feeds its result into the next model request", %{
     tmp_dir: cwd
   } do

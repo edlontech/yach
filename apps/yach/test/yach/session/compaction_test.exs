@@ -81,6 +81,15 @@ defmodule Yach.Session.CompactionTest do
     assert Compaction.estimate(%Row{message: Message.assistant(nil)}) == 0
   end
 
+  test "estimates count text parts by bytes and images at a flat rate" do
+    parts = [
+      %Sycophant.Message.Content.Text{text: "abcd"},
+      %Sycophant.Message.Content.Image{data: Base.encode64(:binary.copy(<<0>>, 100_000))}
+    ]
+
+    assert Compaction.estimate(%Row{message: Message.user(parts)}) == 1 + 1_600
+  end
+
   test "context accounting adds provider caches and estimates only after the latest usage" do
     usage = %{
       "input_tokens" => 100,

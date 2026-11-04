@@ -71,7 +71,12 @@ defmodule Yach.Session.Compaction do
       "\n<tasks>\n" <> tasks <> "\n</tasks>"
   end
 
-  @doc "Estimates tokens from content bytes and JSON-encoded tool arguments."
+  @image_tokens 1_600
+
+  @doc """
+  Estimates tokens from content bytes and JSON-encoded tool arguments. Each
+  image part counts #{@image_tokens} tokens, the most providers charge for one.
+  """
   @spec estimate(Message.t()) :: non_neg_integer()
   def estimate(%{message: message}) do
     argument_bytes =
@@ -79,7 +84,17 @@ defmodule Yach.Session.Compaction do
         size + byte_size(JSON.encode!(call.arguments))
       end)
 
-    div(byte_size(message.content || "") + argument_bytes, 4)
+    case message.content do
+      parts when is_list(parts) ->
+        Enum.reduce(parts, div(argument_bytes, 4), fn
+          %Sycophant.Message.Content.Image{}, tokens -> tokens + @image_tokens
+          %{text: text}, tokens when is_binary(text) -> tokens + div(byte_size(text), 4)
+          _part, tokens -> tokens
+        end)
+
+      content ->
+        div(byte_size(content || "") + argument_bytes, 4)
+    end
   end
 
   @doc "Finds the latest usage after the latest marker and adds subsequent estimates."

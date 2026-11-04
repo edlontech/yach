@@ -96,19 +96,27 @@ defmodule Yach.Prompt do
   @doc """
   The user message for `text`. Armed `skills` (with bodies) are prepended as
   `<skill>` blocks and recorded in the metadata as `"skills"` and `"prompt"`.
+  With `images` (see `Yach.Prompt.Images`) the content is a text part followed
+  by the image parts; otherwise it stays a plain string.
   """
-  @spec user(String.t(), [Skill.t()]) :: Sycophant.Message.t()
-  def user(text, []), do: Sycophant.Message.user(text)
+  @spec user(String.t(), [Skill.t()], [Sycophant.Message.Content.Image.t()]) ::
+          Sycophant.Message.t()
+  def user(text, skills, images \\ [])
 
-  def user(text, skills) do
+  def user(text, [], images), do: Sycophant.Message.user(content(text, images))
+
+  def user(text, skills, images) do
     blocks =
       Enum.map_join(skills, fn skill ->
         "<skill name=\"#{skill.name}\" path=\"#{skill.path}\">\n#{String.trim_trailing(skill.body)}\n</skill>\n"
       end)
 
-    message = Sycophant.Message.user(blocks <> "\n" <> text)
+    message = Sycophant.Message.user(content(blocks <> "\n" <> text, images))
     %{message | metadata: %{"skills" => Enum.map(skills, & &1.name), "prompt" => text}}
   end
+
+  defp content(text, []), do: text
+  defp content(text, images), do: [%Sycophant.Message.Content.Text{text: text} | images]
 
   defp default(cwd) do
     """

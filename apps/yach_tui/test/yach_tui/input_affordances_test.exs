@@ -99,6 +99,7 @@ defmodule YachTui.InputAffordancesTest do
 
     history = [
       user.("u1", "fix the bug", %{}),
+      user.("u0", [%Sycophant.Message.Content.Text{text: "see shot.png"}], %{}),
       user.("u2", "[job j1 finished: ok]\nout", %{"job" => %{"id" => "j1"}}),
       user.("u3", "<skill name=\"x\">body</skill>\nuse x", %{
         "skills" => ["x"],
@@ -117,6 +118,8 @@ defmodule YachTui.InputAffordancesTest do
 
     model = press(model, "up")
     assert value(model) == "use x"
+    model = press(model, "up")
+    assert value(model) == "see shot.png"
     model = press(model, "up")
     assert value(model) == "fix the bug"
     assert value(press(model, "up")) == "fix the bug"

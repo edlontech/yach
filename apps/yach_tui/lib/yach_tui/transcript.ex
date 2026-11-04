@@ -19,12 +19,18 @@ defmodule YachTui.Transcript do
   an expanded one adds the call arguments and up to 200 result lines.
   With `reasoning?`
   off, reasoning entries measure to height 0 and selection skips them.
+
+  Images attached to a prompt render below its text, one list item each, as
+  wide as the transcript and at most #{20} rows, through the image protocol the
+  terminal supports (halfblocks otherwise). An image that fails to decode is
+  listed in the text instead.
   """
 
   alias ExRatatui.Style
   alias ExRatatui.Widgets.Block
   alias ExRatatui.Widgets.Markdown
   alias ExRatatui.Widgets.Paragraph
+  alias Sycophant.Message.Content.Image
   alias Sycophant.Message.Content.Text
   alias Sycophant.Message.Content.Thinking
   alias Yach.Session.Compaction
@@ -52,6 +58,7 @@ defmodule YachTui.Transcript do
   @gap 1
   @boxed [:user, :assistant, :reasoning, :tool, :skill]
   @result_lines 200
+  @image_rows 20
   @dim %Style{modifiers: [:dim]}
 
   # Truecolor backgrounds tuned for dark terminal themes.
@@ -296,9 +303,14 @@ defmodule YachTui.Transcript do
   @spec remeasure(t()) :: t()
   def remeasure(t), do: scroll_into_view(%{t | entries: Enum.map(t.entries, &measure(&1, t))})
 
-  @doc "Widgets with their heights, ready for a `WidgetList`."
+  @doc "Widgets with their heights, ready for a `WidgetList`; an entry's images follow its text."
   @spec items(t()) :: [{ExRatatui.widget(), non_neg_integer()}]
-  def items(t), do: Enum.map(t.entries, &{widget_for(&1, t.width), &1.height})
+  def items(t), do: Enum.flat_map(t.entries, &entry_items(&1, t.width))
+
+  defp entry_items(entry, width) do
+    image_rows = entry.images |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+    [{widget_for(entry, width), entry.height - image_rows} | entry.images]
+  end
 
   @doc """
   The transcript as a `WidgetList` scrolled to `scroll`, with a blank spacer
@@ -307,12 +319,12 @@ defmodule YachTui.Transcript do
   @spec widget_list(t(), Style.t()) :: ExRatatui.Widgets.WidgetList.t()
   def widget_list(t, highlight_style) do
     groups =
-      t.entries
-      |> Enum.zip(items(t))
-      |> Enum.map(fn {entry, item} ->
+      Enum.map(t.entries, fn entry ->
+        items = entry_items(entry, t.width)
+
         if span(entry) > entry.height,
-          do: [item, {%Paragraph{text: ""}, @gap}],
-          else: [item]
+          do: items ++ [{%Paragraph{text: ""}, @gap}],
+          else: items
       end)
 
     selected =
@@ -376,14 +388,32 @@ defmodule YachTui.Transcript do
       label = "context compacted (#{reason}#{token_label})"
       new(:compaction, message.content, row_id: id, result: label)
     else
-      new(:user, user_text(message), row_id: id)
+      {images, broken} =
+        message.content |> user_images() |> Enum.split_with(&match?({_widget, _rows}, &1))
+
+      new(:user, Enum.join([user_text(message) | broken], "\n"), row_id: id, images: images)
     end
   end
 
   defp user_text(%{metadata: %{"skills" => [_ | _] = names, "prompt" => prompt}}),
     do: "[skill: #{Enum.join(names, ", ")}] #{prompt}"
 
+  defp user_text(%{content: parts}) when is_list(parts), do: assistant_text(parts)
   defp user_text(message), do: message.content || ""
+
+  # Decoded widgets (rows are set by measure) or a placeholder line per image.
+  defp user_images(parts) when is_list(parts) do
+    for %Image{data: data, media_type: media} <- parts do
+      with {:ok, bytes} <- Base.decode64(data || ""),
+           {:ok, widget} <- ExRatatui.Image.new(bytes, background: @user.bg) do
+        {widget, 0}
+      else
+        _ -> "[image #{media}, #{div(byte_size(data || "") * 3, 4 * 1024)} kB]"
+      end
+    end
+  end
+
+  defp user_images(_text), do: []
 
   defp assistant_text(nil), do: ""
   defp assistant_text(text) when is_binary(text), do: text
@@ -477,10 +507,19 @@ defmodule YachTui.Transcript do
           Measure.height(widget, width)
       end
 
-    %{entry | height: height, dirty?: false}
+    images = Enum.map(entry.images, fn {widget, _rows} -> {widget, image_rows(widget, width)} end)
+    image_rows = images |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+    %{entry | height: height + image_rows, images: images, dirty?: false}
   end
 
   defp measure(entry, _t), do: %{entry | dirty?: false}
+
+  # Rows a picture needs at the transcript width, with cells about twice as tall as wide.
+  defp image_rows(widget, width) do
+    {px_width, px_height} = ExRatatui.Image.dimensions(widget)
+    rows = if px_width > 0, do: ceil(px_height * width / (2 * px_width)), else: 1
+    rows |> max(1) |> min(@image_rows)
+  end
 
   defp follow(%__MODULE__{follow?: false} = t), do: t
 

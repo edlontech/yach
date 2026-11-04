@@ -140,5 +140,21 @@ defmodule Yach.PromptTest do
 
       assert message.metadata == %{"skills" => ["elixir"], "prompt" => "hi"}
     end
+
+    test "with images the content is the text part followed by the images" do
+      image = %Sycophant.Message.Content.Image{data: "AA==", media_type: "image/png"}
+      loaded = %{@skill | body: "# Elixir\n"}
+
+      assert %Sycophant.Message{
+               content: [%Sycophant.Message.Content.Text{text: "see shot.png"}, ^image]
+             } = Prompt.user("see shot.png", [], [image])
+
+      assert %Sycophant.Message{
+               content: [%Sycophant.Message.Content.Text{text: text}, ^image],
+               metadata: %{"skills" => ["elixir"], "prompt" => "see shot.png"}
+             } = Prompt.user("see shot.png", [loaded], [image])
+
+      assert String.ends_with?(text, "\nsee shot.png")
+    end
   end
 end

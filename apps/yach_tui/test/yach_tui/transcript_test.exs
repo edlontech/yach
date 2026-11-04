@@ -530,6 +530,33 @@ defmodule YachTui.TranscriptTest do
     assert [%{height: 3}] = Transcript.resize(t, 20, 10).entries
   end
 
+  test "a user row with images shows its text, then one image item per picture" do
+    png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+
+    parts = [
+      %Text{text: "look at shot.png"},
+      %Sycophant.Message.Content.Image{data: png, media_type: "image/png"},
+      %Sycophant.Message.Content.Image{data: Base.encode64("nope"), media_type: "image/gif"}
+    ]
+
+    t = Transcript.from_history([row("u1", Message.user(parts))], 80, 20, true)
+
+    assert [%{kind: :user, text: "look at shot.png\n[image image/gif, 0 kB]"} = user] = t.entries
+    # A 1x1 image at 80 columns wants 40 rows, capped at 20; the text box
+    # takes a rule, a padding row, two lines and a padding row.
+    assert user.height == 5 + 20
+
+    assert [{%ExRatatui.Widgets.Paragraph{}, 5}, {%ExRatatui.Widgets.Image{}, 20}] =
+             Transcript.items(t)
+
+    list = Transcript.widget_list(%{t | selected: 0}, %ExRatatui.Style{})
+    assert Enum.map(list.items, &elem(&1, 1)) == [5, 20, 1]
+
+    assert [{_text, _}, {%ExRatatui.Widgets.Image{}, 5}] =
+             t |> Transcript.resize(10, 20) |> Transcript.items()
+  end
+
   test "boxed entries get a gap row after them, notices do not" do
     t =
       [row("u1", Message.user("hi")), row("u2", Message.user("again"))]

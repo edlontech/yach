@@ -42,7 +42,8 @@ defmodule YachTui.App do
         show_thinking: Yach.Settings.get("tui.show_thinking")
       )
 
-    {:ok, run(model, effects)}
+    # Detects Kitty / Sixel / iTerm2 support so attached images draw as pixels.
+    {:ok, run(model, effects), probe_image_protocol: true}
   end
 
   @impl true

@@ -145,7 +145,7 @@ defmodule YachTui.AppTest do
 
   test "streamed deltas are measured while runtime messages stay queued" do
     id = start_session()
-    {:ok, model} = YachTui.App.mount(session_id: id, test_mode: {100, 30})
+    {:ok, model, _opts} = YachTui.App.mount(session_id: id, test_mode: {100, 30})
 
     # The local runtime always keeps its next :poll queued behind the message it handles.
     send(self(), :poll)

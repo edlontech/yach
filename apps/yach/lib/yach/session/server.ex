@@ -497,7 +497,8 @@ defmodule Yach.Session.Server do
     broadcast(data, :turn_started, %{turn_id: turn_id})
     # Held notices go first, so the prompt stays the last user message, and
     # after :turn_started, so the team counts their hops in this turn.
-    data = data |> flush_notices() |> persist(Yach.Prompt.user(text, armed), false)
+    images = Yach.Prompt.Images.attached(text, data.session.cwd)
+    data = data |> flush_notices() |> persist(Yach.Prompt.user(text, armed, images), false)
 
     for skill <- armed,
         do: broadcast(data, :skill_loaded, %{name: skill.name, path: skill.path, source: :user})
