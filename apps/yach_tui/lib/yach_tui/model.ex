@@ -34,6 +34,11 @@ defmodule YachTui.Model do
   `left_running` until the attach that follows, which writes a transcript
   line warning that their questions will fail; the switch is never blocked.
 
+  In the input, Up on the first row and Down on the last row browse earlier
+  submissions (`YachTui.InputHistory`), seeded on attach from the viewed
+  session's persisted prompts; elsewhere they move the cursor, and
+  the command menu takes them while it is open.
+
   `dialogs` is left out of `inspect/1` because an API key dialog holds the
   typed secret.
   """
@@ -46,6 +51,7 @@ defmodule YachTui.Model do
   alias Yach.Permissions.Mode
   alias YachTui.Commands
   alias YachTui.Completion
+  alias YachTui.InputHistory
   alias YachTui.Picker
   alias YachTui.Transcript
   alias YachTui.Usage
@@ -70,6 +76,7 @@ defmodule YachTui.Model do
             queue: [],
             queue_selected: 0,
             textarea: nil,
+            input_history: %InputHistory{},
             focus: :input,
             picker: nil,
             usage_view: nil,
@@ -187,6 +194,7 @@ defmodule YachTui.Model do
           queue: [%{prompt_id: String.t(), text: String.t()}],
           queue_selected: non_neg_integer(),
           textarea: reference(),
+          input_history: InputHistory.t(),
           focus: focus(),
           picker: Picker.t() | nil,
           usage_view: UsageView.t() | nil,
@@ -579,6 +587,7 @@ defmodule YachTui.Model do
         status: status,
         queue: queue,
         usage: Usage.from_history(history, info.model),
+        input_history: InputHistory.from_history(history),
         transcript:
           history
           |> Transcript.from_history(transcript_width(m), m.transcript.viewport, status == :idle)
@@ -674,10 +683,27 @@ defmodule YachTui.Model do
     {%{m | completion: nil}, []}
   end
 
+  defp key(%__MODULE__{focus: :input} = m, %Key{code: "up", modifiers: []}) do
+    {row, _col} = ExRatatui.textarea_cursor(m.textarea)
+
+    if row == 0,
+      do: recall(m, InputHistory.older(m.input_history, input(m))),
+      else: forward(m, "up", [])
+  end
+
+  defp key(%__MODULE__{focus: :input} = m, %Key{code: "down", modifiers: []}) do
+    {row, _col} = ExRatatui.textarea_cursor(m.textarea)
+
+    if row == ExRatatui.textarea_line_count(m.textarea) - 1,
+      do: recall(m, InputHistory.newer(m.input_history)),
+      else: forward(m, "down", [])
+  end
+
   defp key(%__MODULE__{focus: :input} = m, %Key{code: "enter", modifiers: []}) do
     text = submitted(m)
     ExRatatui.textarea_set_value(m.textarea, "")
-    submit(%{m | completion: nil}, text, Commands.parse(text))
+    m = %{m | completion: nil, input_history: InputHistory.push(m.input_history, text)}
+    submit(m, text, Commands.parse(text))
   end
 
   defp key(%__MODULE__{focus: :input} = m, %Key{code: "enter"}), do: forward(m, "enter", [])
@@ -1086,6 +1112,14 @@ defmodule YachTui.Model do
   end
 
   defp ask_trust(m, _ask?, _cwd), do: m
+
+  defp recall(m, :none), do: {m, []}
+
+  defp recall(m, {:ok, history, text}) do
+    ExRatatui.textarea_set_value(m.textarea, "")
+    ExRatatui.textarea_insert_str(m.textarea, text)
+    {%{m | input_history: history, completion: nil}, []}
+  end
 
   defp forward(m, code, modifiers) do
     ExRatatui.textarea_handle_key(m.textarea, code, modifiers)
