@@ -5,6 +5,7 @@ defmodule Yach.Session.Server do
   alias Sycophant.Serializable.Decoder
   alias Yach.Event
   alias Yach.MCP.Proxy
+  alias Yach.Panel
   alias Yach.Permissions.Mode
   alias Yach.Plugin.Payload
   alias Yach.Session.Compaction
@@ -49,6 +50,7 @@ defmodule Yach.Session.Server do
       vcs_task: nil,
       todo: Yach.Todo.new(),
       todo_saved: Yach.Todo.new(),
+      panels: [],
       listeners: [],
       prepared: %{},
       permissions: %{},
@@ -94,6 +96,7 @@ defmodule Yach.Session.Server do
     history = History.load(session.head_message_id)
     orphans = History.orphaned_tool_calls(history)
     todo = Todo.from_history(history)
+    panels = if session.parent_session_id, do: [], else: restore_panels(session.id)
     {notices, queue} = restore_pending(session.pending)
 
     data =
@@ -105,7 +108,8 @@ defmodule Yach.Session.Server do
           tasks: Registry.whereis({:tasks, session.id}),
           todo: todo,
           todo_saved: todo,
-          widgets: todo_widget(%{}, todo),
+          panels: panels,
+          widgets: Enum.reduce(panels, todo_widget(%{}, todo), &panel_widget(&2, &1)),
           notices: notices,
           queue: queue,
           started_at: System.monotonic_time(),
@@ -728,6 +732,25 @@ defmodule Yach.Session.Server do
 
   defp handle_common(_state, {:call, from}, :widgets, data) do
     {:keep_state, data, [{:reply, from, data.widgets}]}
+  end
+
+  defp handle_common(_state, {:call, from}, :panels, data) do
+    {:keep_state, data, [{:reply, from, data.panels}]}
+  end
+
+  defp handle_common(_state, {:call, from}, {:activate_panel, name}, data) do
+    {data, reply} = panel_action(data, %{"action" => "activate", "name" => name}, "operator")
+    {:keep_state, data, [{:reply, from, reply}]}
+  end
+
+  defp handle_common(_state, {:call, from}, {:deactivate_panel, name}, data) do
+    {data, reply} = panel_action(data, %{"action" => "deactivate", "name" => name}, "operator")
+    {:keep_state, data, [{:reply, from, reply}]}
+  end
+
+  defp handle_common(_state, {:call, from}, {:panel, args, by}, data) do
+    {data, reply} = panel_action(data, args, by)
+    {:keep_state, data, [{:reply, from, reply}]}
   end
 
   defp handle_common(_state, {:call, from}, :vcs, data) do
@@ -1799,6 +1822,129 @@ defmodule Yach.Session.Server do
       lines -> Map.put(widgets, {"core", "todo"}, lines)
     end
   end
+
+  # Panels belong to the root session, which teammates reach as their
+  # `ui_server`; a teammate's own server only sees them when the root is down.
+  defp panel_action(%{session: %{parent_session_id: parent}} = data, _args, _by)
+       when not is_nil(parent),
+       do: {data, {:error, "panels unavailable: root session not running"}}
+
+  defp panel_action(data, %{"action" => "define"} = args, _by) do
+    scope = if args["scope"] == "global", do: :global, else: :project
+
+    with {:ok, structure} <- Panel.structure(args),
+         :ok <- Yach.Panels.define(data.session.cwd, scope, structure) do
+      note =
+        if find_panel(data, structure["name"]) == :error,
+          do: "",
+          else: "; active panels keep their current shape until re-activated"
+
+      {data, {:ok, "defined #{structure["name"]} (#{scope})#{note}"}}
+    else
+      error -> {data, error}
+    end
+  end
+
+  defp panel_action(data, %{"action" => "activate", "name" => name}, _by) do
+    with :error <- find_panel(data, name),
+         {:ok, structure} <- Yach.Panels.fetch(data.session.cwd, name) do
+      panel = Panel.activate(structure)
+      {put_panel(data, panel), {:ok, Panel.describe(panel)}}
+    else
+      {:ok, panel} -> {data, {:ok, Panel.describe(panel)}}
+      :error -> {data, {:error, ~s(no structure "#{name}"; define it or check /panels)}}
+    end
+  end
+
+  defp panel_action(data, %{"action" => "deactivate", "name" => name}, _by) do
+    case find_panel(data, name) do
+      {:ok, _panel} ->
+        Store.delete_session_panel(data.session.id, name)
+        data = put_widget(data, "core", "panel:" <> name, nil)
+        panels = Enum.reject(data.panels, &(&1["name"] == name))
+        # Renumber so a later activation never ties with a stored position.
+        for {panel, position} <- Enum.with_index(panels, 1),
+            do: persist_panel(data.session.id, panel, position)
+
+        {%{data | panels: panels}, {:ok, "deactivated #{name}"}}
+
+      :error ->
+        {data, {:error, ~s(panel "#{name}" is not active)}}
+    end
+  end
+
+  defp panel_action(data, %{"action" => "set", "name" => name} = args, by) do
+    with {:ok, panel} <- find_panel(data, name),
+         {:ok, panel} <- Panel.set(panel, args["values"] || %{}, by) do
+      {put_panel(data, panel), {:ok, Panel.describe(panel)}}
+    else
+      :error -> {data, {:error, ~s(panel "#{name}" is not active; activate it first)}}
+      {:error, _reason} = error -> {data, error}
+    end
+  end
+
+  defp panel_action(data, %{"action" => "list"}, _by) do
+    active =
+      case data.panels do
+        [] -> "no active panels"
+        panels -> Enum.map_join(panels, "\n", &Panel.describe/1)
+      end
+
+    available =
+      case Yach.Panels.list(data.session.cwd) do
+        [] -> "none"
+        entries -> Enum.map_join(entries, ", ", &"#{&1.structure["name"]} (#{&1.scope})")
+      end
+
+    {data, {:ok, active <> "\navailable: " <> available}}
+  end
+
+  defp panel_action(data, %{"action" => action}, _by)
+       when action in ["activate", "deactivate", "set"],
+       do: {data, {:error, "missing name"}}
+
+  defp panel_action(data, _args, _by), do: {data, {:error, "unknown action"}}
+
+  defp find_panel(data, name) do
+    case Enum.find(data.panels, &(&1["name"] == name)) do
+      nil -> :error
+      panel -> {:ok, panel}
+    end
+  end
+
+  # Replaces the panel in place or appends it, writes its row and pushes its
+  # widget line.
+  defp put_panel(data, %{"name" => name} = panel) do
+    {panels, position} =
+      case Enum.find_index(data.panels, &(&1["name"] == name)) do
+        nil -> {data.panels ++ [panel], length(data.panels) + 1}
+        index -> {List.replace_at(data.panels, index, panel), index + 1}
+      end
+
+    persist_panel(data.session.id, panel, position)
+    data = put_widget(data, "core", "panel:" <> name, [Panel.widget_line(panel)])
+    %{data | panels: panels}
+  end
+
+  defp persist_panel(session_id, panel, position) do
+    {:ok, _row} =
+      Store.upsert_session_panel(%{
+        session_id: session_id,
+        name: panel["name"],
+        position: position,
+        structure: panel["structure"],
+        values: panel["values"],
+        updated_by: panel["updated_by"]
+      })
+
+    :ok
+  end
+
+  defp panel_widget(widgets, panel),
+    do: Map.put(widgets, {"core", "panel:" <> panel["name"]}, [Panel.widget_line(panel)])
+
+  defp restore_panels(session_id),
+    do: session_id |> Store.list_session_panels() |> Enum.map(&Panel.from_row/1)
 
   # Polling costs one process spawn per repository, so it only runs while a
   # client is attached and never overlaps a previous poll.

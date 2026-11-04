@@ -163,8 +163,22 @@ defmodule Yach.Session do
 
   @doc "The widgets shown above the status line, by source and key."
   @spec widgets(String.t()) ::
-          %{{String.t(), String.t()} => [String.t()]} | {:error, SessionNotFound.t()}
+          %{{String.t(), String.t()} => [String.t() | map()]} | {:error, SessionNotFound.t()}
   def widgets(id), do: call(id, :widgets)
+
+  @doc "The panels active in root session `id`, in strip order; `[]` for a teammate."
+  @spec panels(String.t()) :: [Yach.Panel.t()] | {:error, SessionNotFound.t()}
+  def panels(id), do: call(id, :panels)
+
+  @doc "Activates the structure called `name` in root session `id` on the operator's behalf."
+  @spec activate_panel(String.t(), String.t()) ::
+          {:ok, String.t()} | {:error, String.t() | SessionNotFound.t()}
+  def activate_panel(id, name), do: call(id, {:activate_panel, name})
+
+  @doc "Deactivates panel `name` in root session `id`."
+  @spec deactivate_panel(String.t(), String.t()) ::
+          {:ok, String.t()} | {:error, String.t() | SessionNotFound.t()}
+  def deactivate_panel(id, name), do: call(id, {:deactivate_panel, name})
 
   @doc """
   The last Git or Jujutsu snapshot read for the session's working copy, or
