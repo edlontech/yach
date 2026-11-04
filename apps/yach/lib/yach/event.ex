@@ -45,7 +45,8 @@ defmodule Yach.Event do
   and `multi: boolean()`; `:ui_request_closed` has
   `%{request_id: reference()}` once a request is answered, timed out or
   cancelled. `:ui_widget` has `%{source: String.t(), key: String.t(),
-  lines: [String.t()] | nil}`; `nil` removes the widget. `:ui_segment` has
+  lines: [String.t() | map()] | nil}`; `nil` removes the widget, and the core
+  `agents` and `panel:<name>` widgets send maps (see `YachTui.Model.widget_line`). `:ui_segment` has
   `%{source: String.t(), key: String.t(), segment: Yach.UI.segment() | nil}`;
   `nil` removes the status-line segment.
 

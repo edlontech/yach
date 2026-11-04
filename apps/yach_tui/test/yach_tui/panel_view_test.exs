@@ -48,6 +48,10 @@ defmodule YachTui.PanelViewTest do
     assert text(PanelView.line(one, 80)) == "Test board  p ▱▱▱▱ 0/0"
   end
 
+  test "a zero-width area yields only the ellipsis" do
+    assert text(PanelView.line(@panel, 0)) == "…"
+  end
+
   test "a long panel line is cut to the width with an ellipsis" do
     line = PanelView.line(@panel, 30)
     assert String.length(text(line)) <= 30

@@ -64,7 +64,7 @@ defmodule YachTui.PanelView do
   defp fit(spans, width) do
     if Enum.sum(Enum.map(spans, &String.length(&1.content))) <= width,
       do: spans,
-      else: cut(spans, width - 1, [])
+      else: cut(spans, max(width - 1, 0), [])
   end
 
   defp cut([], _left, acc), do: Enum.reverse([Span.new("…", style: @dim) | acc])

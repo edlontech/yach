@@ -134,7 +134,8 @@ defmodule Yach.Panel do
     entries =
       Enum.map_join(panels, "\n", fn %{"structure" => s} ->
         fields = Enum.map_join(s["fields"], ", ", &"#{&1["name"]} (#{&1["type"]}#{unit(&1)})")
-        ~s(- #{s["name"]} "#{s["title"]}": #{s["instruction"]}\n  fields: #{fields})
+
+        ~s(- #{s["name"]} "#{escape(s["title"])}": #{escape(s["instruction"])}\n  fields: #{fields})
       end)
 
     """
@@ -170,7 +171,16 @@ defmodule Yach.Panel do
   defp format(%{"type" => "number"} = field, n), do: "#{n}#{field["unit"]}"
   defp format(_field, value), do: to_string(value)
 
-  defp unit(%{"unit" => unit}) when is_binary(unit), do: ", " <> unit
+  # Agent-written text must not close the `<active_panels>` block or add lines.
+  defp escape(text) do
+    text
+    |> String.replace("&", "&amp;")
+    |> String.replace("<", "&lt;")
+    |> String.replace(">", "&gt;")
+    |> String.replace(~r/\s*\n\s*/, " ")
+  end
+
+  defp unit(%{"unit" => unit}) when is_binary(unit), do: ", " <> escape(unit)
   defp unit(_field), do: ""
 
   defp cast("text", value) when is_binary(value) do
