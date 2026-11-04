@@ -1,0 +1,59 @@
+defmodule Yach.PanelsTest do
+  use Yach.DataCase
+
+  alias Yach.Panel
+  alias Yach.Panels
+  alias Yach.ProjectTrust
+
+  @moduletag :tmp_dir
+
+  defp structure(name, title) do
+    {:ok, structure} =
+      Panel.structure(%{
+        "name" => name,
+        "title" => title,
+        "fields" => [%{"name" => "x", "type" => "text"}]
+      })
+
+    structure
+  end
+
+  test "define into global is listed everywhere, define into project needs trust and is listed only there",
+       %{tmp_dir: cwd} do
+    other = Path.join(cwd, "other")
+    File.mkdir_p!(other)
+
+    assert :ok = Panels.define(cwd, :global, structure("board", "Board"))
+
+    assert {:error, "project not trusted; use scope global"} =
+             Panels.define(cwd, :project, structure("mine", "Mine"))
+
+    assert [%{structure: %{"name" => "board"}, scope: :global}] = Panels.list(cwd)
+
+    :ok = ProjectTrust.grant(cwd)
+    assert :ok = Panels.define(cwd, :project, structure("mine", "Mine"))
+
+    assert [
+             %{structure: %{"name" => "board"}, scope: :global},
+             %{structure: %{"name" => "mine"}, scope: :project}
+           ] =
+             Panels.list(cwd)
+
+    :ok = ProjectTrust.grant(other)
+    assert [%{structure: %{"name" => "board"}}] = Panels.list(other)
+  end
+
+  test "a project structure shadows a global one with the same name in list and fetch",
+       %{tmp_dir: cwd} do
+    :ok = ProjectTrust.grant(cwd)
+    :ok = Panels.define(cwd, :global, structure("board", "Global board"))
+    :ok = Panels.define(cwd, :project, structure("board", "Project board"))
+
+    assert [%{structure: %{"title" => "Project board"}, scope: :project}] = Panels.list(cwd)
+    assert {:ok, %{"title" => "Project board"}} = Panels.fetch(cwd, "board")
+  end
+
+  test "fetch of an unknown name is :error", %{tmp_dir: cwd} do
+    assert :error = Panels.fetch(cwd, "nope")
+  end
+end
