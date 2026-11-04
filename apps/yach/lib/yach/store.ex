@@ -5,8 +5,10 @@ defmodule Yach.Store do
   alias Yach.Repo
   alias Yach.Store.McpCatalog
   alias Yach.Store.Message
+  alias Yach.Store.PanelStructure
   alias Yach.Store.PluginInstall
   alias Yach.Store.Session
+  alias Yach.Store.SessionPanel
   alias Yach.Store.TrustedProject
 
   @doc "Inserts a session row."
@@ -130,6 +132,52 @@ defmodule Yach.Store do
         where: i.scope_key in ^scope_keys,
         order_by: [i.scope_key, i.plugin_id]
     )
+  end
+
+  @doc "Inserts or replaces one panel structure in one scope."
+  @spec upsert_panel_structure(map()) :: {:ok, PanelStructure.t()} | {:error, Ecto.Changeset.t()}
+  def upsert_panel_structure(attrs) do
+    %PanelStructure{}
+    |> PanelStructure.changeset(attrs)
+    |> Repo.insert(
+      on_conflict: {:replace_all_except, [:scope_key, :name]},
+      conflict_target: [:scope_key, :name]
+    )
+  end
+
+  @doc "Lists the panel structures of `scope_keys`."
+  @spec list_panel_structures([String.t()]) :: [PanelStructure.t()]
+  def list_panel_structures(scope_keys) do
+    Repo.all(
+      from s in PanelStructure, where: s.scope_key in ^scope_keys, order_by: [s.scope_key, s.name]
+    )
+  end
+
+  @doc "The panels active in root session `session_id`, in strip order."
+  @spec list_session_panels(String.t()) :: [SessionPanel.t()]
+  def list_session_panels(session_id) do
+    Repo.all(from p in SessionPanel, where: p.session_id == ^session_id, order_by: p.position)
+  end
+
+  @doc "Inserts or replaces one active panel of a root session."
+  @spec upsert_session_panel(map()) :: {:ok, SessionPanel.t()} | {:error, Ecto.Changeset.t()}
+  def upsert_session_panel(attrs) do
+    %SessionPanel{}
+    |> SessionPanel.changeset(attrs)
+    |> Repo.insert(
+      on_conflict: {:replace_all_except, [:session_id, :name]},
+      conflict_target: [:session_id, :name]
+    )
+  end
+
+  @doc "Removes panel `name` from root session `session_id`, if present."
+  @spec delete_session_panel(String.t(), String.t()) :: :ok
+  def delete_session_panel(session_id, name) do
+    Repo.delete_all(
+      from p in SessionPanel, where: p.session_id == ^session_id and p.name == ^name
+    )
+
+    :ok
   end
 
   @doc "Inserts or replaces the cached catalog of one MCP server in one scope."
