@@ -1,6 +1,7 @@
 defmodule YachTui.Picker do
   @moduledoc """
-  A modal list of `{label, value}` items: sessions for `/resume`, persisted
+  A modal list of `{label, value}` items: sessions for `/resume` and, only
+  those of the current project, `/sessions` (`project_sessions`), persisted
   messages for `/fork`, models for `/models`, skills for `/skills` (showing
   and toggling their enabled state), the session's tools for `/tools`, MCP
   server status for `/mcp` and, one level down, the tools of one server
@@ -40,6 +41,7 @@ defmodule YachTui.Picker do
           panel: Yach.Panel.t() | nil,
           kind:
             :sessions
+            | :project_sessions
             | :messages
             | :models
             | :skills
@@ -78,17 +80,33 @@ defmodule YachTui.Picker do
     "meta" => :light_cyan
   }
   @fallback_colors [:cyan, :magenta, :light_green, :light_yellow, :light_blue, :light_red]
+  @prompt_preview 120
 
-  @doc "Builds a session picker from `Yach.Sessions.list/0`, keeping its order."
-  @spec sessions([map()]) :: t()
-  def sessions(sessions) do
+  @doc """
+  Builds a session picker of `kind` from `Yach.Sessions.list/1`, keeping its
+  order. Each row shows the short id, model and last update, then the first
+  prompt on one line, cut to #{@prompt_preview} characters, so typing filters
+  by it too.
+  """
+  @spec sessions([map()], :sessions | :project_sessions) :: t()
+  def sessions(sessions, kind \\ :sessions) do
     items =
       for s <- sessions do
         updated = Calendar.strftime(s.updated_at, "%Y-%m-%d %H:%M")
-        {"#{String.slice(s.id, 0, 8)}  #{s.model}  #{updated}", s.id}
+        label = "#{String.slice(s.id, 0, 8)}  #{s.model}  #{updated}"
+        {label <> prompt_preview(s[:first_prompt]), s.id}
       end
 
-    %__MODULE__{items: items, all: items, kind: :sessions}
+    %__MODULE__{items: items, all: items, kind: kind}
+  end
+
+  defp prompt_preview(nil), do: ""
+
+  defp prompt_preview(prompt) do
+    case prompt |> String.replace(~r/\s+/u, " ") |> String.trim() do
+      "" -> ""
+      line -> "  " <> String.slice(line, 0, @prompt_preview)
+    end
   end
 
   @doc """

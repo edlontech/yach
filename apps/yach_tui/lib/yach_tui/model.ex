@@ -115,6 +115,7 @@ defmodule YachTui.Model do
           | {:dequeue, String.t()}
           | {:open_picker,
              :sessions
+             | {:project_sessions, Path.t()}
              | :models
              | :skills
              | :tools
@@ -955,7 +956,10 @@ defmodule YachTui.Model do
   defp key(m, _key), do: {m, []}
 
   defp picker_enter(_kind, nil, closed, _m), do: {closed, []}
-  defp picker_enter(:sessions, id, closed, _m), do: {closed, [{:resume, id}]}
+
+  defp picker_enter(kind, id, closed, _m) when kind in [:sessions, :project_sessions],
+    do: {closed, [{:resume, id}]}
+
   defp picker_enter(:messages, row_id, closed, _m), do: {closed, [{:fork, row_id}]}
   defp picker_enter(:models, spec, closed, _m), do: {closed, [{:set_model, spec}]}
 
@@ -1117,6 +1121,10 @@ defmodule YachTui.Model do
        ]}
 
   defp submit(m, _text, {:command, :resume}), do: {m, [{:open_picker, :sessions}]}
+
+  defp submit(m, _text, {:command, :sessions}),
+    do: {m, [{:open_picker, {:project_sessions, m.cwd}}]}
+
   defp submit(m, _text, {:command, :models}), do: {m, [{:open_picker, :models}]}
   defp submit(m, _text, {:command, :skills}), do: {m, [{:open_picker, :skills}]}
   defp submit(m, _text, {:command, :usage}), do: {m, [{:usage_report, :week}]}
@@ -1214,7 +1222,8 @@ defmodule YachTui.Model do
   defp submitted(m), do: m |> input() |> String.trim()
 
   @doc """
-  Opens a picker over sessions (from `Yach.Sessions.list/0`), fork candidates,
+  Opens a picker over sessions (from `Yach.Sessions.list/1`, all of them or
+  only those started in one directory), fork candidates,
   models (from `Yach.Models.available/0`), skills (from `Yach.Skills.catalog/2`),
   the session's tools (from `Yach.Plugins.entries/1`), MCP servers (from `Yach.MCP.Catalog.servers/1`), the tools of one server
   (from `Yach.MCP.Catalog.tools/2`), auth providers for `/login` and
@@ -1225,6 +1234,7 @@ defmodule YachTui.Model do
   @spec open_picker(
           t(),
           :sessions
+          | {:project_sessions, Path.t()}
           | :messages
           | :models
           | :skills
@@ -1243,6 +1253,9 @@ defmodule YachTui.Model do
         ) :: t()
   def open_picker(model, :sessions, items),
     do: %{model | picker: Picker.sessions(items), focus: :picker}
+
+  def open_picker(model, {:project_sessions, _cwd}, items),
+    do: %{model | picker: Picker.sessions(items, :project_sessions), focus: :picker}
 
   def open_picker(model, :messages, items),
     do: %{model | picker: Picker.messages(items), focus: :picker}

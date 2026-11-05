@@ -5,10 +5,49 @@ defmodule Yach.Session.History do
   alias Yach.Repo
   alias Yach.Store.Message
 
+  # Rows read from the start of a chain to find its first typed prompt.
+  @first_prompt_window 20
+
+  @doc "Loads the chain ending at message `head_id`, oldest first."
   @spec load(String.t() | nil) :: [Message.t()]
   def load(nil), do: []
+  def load(head_id), do: head_id |> chain() |> Repo.all()
 
-  def load(head_id) do
+  @doc """
+  The first prompt the user typed in the chain ending at `head_id`, or nil.
+  Only the oldest rows of the chain are read.
+  """
+  @spec first_prompt(String.t() | nil) :: String.t() | nil
+  def first_prompt(nil), do: nil
+
+  def first_prompt(head_id) do
+    head_id
+    |> chain()
+    |> limit(@first_prompt_window)
+    |> Repo.all()
+    |> Enum.find_value(&typed_prompt/1)
+  end
+
+  @doc """
+  The text the user typed for a message row, or nil when the row is not a
+  typed prompt: job, agent and team notices and compaction markers carry
+  metadata of their own and are left out. A prompt sent with armed skills
+  gives its text without the skill blocks.
+  """
+  @spec typed_prompt(Message.t()) :: String.t() | nil
+  def typed_prompt(%{message: %{role: :user, metadata: %{"prompt" => text}}}), do: text
+
+  def typed_prompt(%{message: %{role: :user, metadata: meta, content: text}})
+      when meta == %{} and is_binary(text),
+      do: text
+
+  def typed_prompt(%{message: %{role: :user, metadata: meta, content: [%{text: text} | _]}})
+      when meta == %{} and is_binary(text),
+      do: text
+
+  def typed_prompt(_row), do: nil
+
+  defp chain(head_id) do
     chain =
       from m in Message,
         where: m.id == ^head_id,
@@ -23,7 +62,6 @@ defmodule Yach.Session.History do
     from(m in Message, join: c in "chain", on: m.id == c.id, order_by: [desc: c.depth])
     |> recursive_ctes(true)
     |> with_cte("chain", as: ^union_all(chain, ^recursion))
-    |> Repo.all()
   end
 
   @spec orphaned_tool_calls([Message.t()]) :: [Sycophant.ToolCall.t()]

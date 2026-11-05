@@ -10,6 +10,7 @@ defmodule YachTui.Commands do
 
   @commands [
     {"/new", :new, "start a fresh session"},
+    {"/sessions", :sessions, "pick a saved session of this project to resume"},
     {"/resume", :resume, "pick a session to resume"},
     {"/fork", :fork, "fork from an earlier message"},
     {"/models", :models, "switch the model"},
@@ -28,6 +29,7 @@ defmodule YachTui.Commands do
 
   @type local ::
           :new
+          | :sessions
           | :resume
           | :fork
           | :models

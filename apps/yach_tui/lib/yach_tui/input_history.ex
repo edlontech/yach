@@ -12,6 +12,8 @@ defmodule YachTui.InputHistory do
   kept until the next attach.
   """
 
+  alias Yach.Session.History
+
   defstruct entries: [], index: nil, draft: ""
 
   @type t :: %__MODULE__{
@@ -22,28 +24,14 @@ defmodule YachTui.InputHistory do
 
   @doc """
   Builds the history from persisted message rows, keeping only prompts the
-  user typed: job, agent and team notices and compaction markers carry
-  metadata of their own and are left out. A prompt sent with armed skills is
-  recorded without its skill blocks.
+  user typed (see `Yach.Session.History.typed_prompt/1`).
   """
   @spec from_history([Yach.Store.Message.t()]) :: t()
   def from_history(rows) do
-    for row <- rows, text = typed_prompt(row), reduce: %__MODULE__{} do
+    for row <- rows, text = History.typed_prompt(row), reduce: %__MODULE__{} do
       history -> push(history, text)
     end
   end
-
-  defp typed_prompt(%{message: %{role: :user, metadata: %{"prompt" => text}}}), do: text
-
-  defp typed_prompt(%{message: %{role: :user, metadata: meta, content: text}})
-       when meta == %{} and is_binary(text),
-       do: text
-
-  defp typed_prompt(%{message: %{role: :user, metadata: meta, content: [%{text: text} | _]}})
-       when meta == %{} and is_binary(text),
-       do: text
-
-  defp typed_prompt(_row), do: nil
 
   @doc "Records submitted `text` and stops browsing. Empty text is not recorded."
   @spec push(t(), String.t()) :: t()

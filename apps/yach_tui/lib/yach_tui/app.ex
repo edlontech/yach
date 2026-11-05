@@ -147,6 +147,10 @@ defmodule YachTui.App do
   defp execute(:cancel, model), do: Session.cancel(model.session_id)
   defp execute({:dequeue, prompt_id}, model), do: Session.dequeue(model.session_id, prompt_id)
   defp execute({:open_picker, :sessions}, _model), do: Sessions.list()
+
+  defp execute({:open_picker, {:project_sessions, cwd}}, _model),
+    do: Sessions.list(cwd: cwd)
+
   defp execute({:open_picker, :models}, _model), do: Yach.Models.available()
   defp execute({:open_picker, :agents}, model), do: Yach.Team.roster(model.root_id)
   defp execute({:stop_agent, handle}, model), do: Yach.Team.stop(model.root_id, handle)

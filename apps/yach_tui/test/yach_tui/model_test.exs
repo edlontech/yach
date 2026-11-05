@@ -456,6 +456,19 @@ defmodule YachTui.ModelTest do
       assert emptied.focus == :input
     end
 
+    test "/sessions lists the sessions of the current directory and resumes one", %{m: m} do
+      assert {:noreply, _, [{:open_picker, {:project_sessions, "/tmp"}}]} =
+               submit(m, "/sessions")
+
+      {picked, []} =
+        Model.effect_result(m, {:open_picker, {:project_sessions, "/tmp"}}, [session("s9")])
+
+      assert {picked.focus, picked.picker.kind} == {:picker, :project_sessions}
+
+      assert {:noreply, %{picker: nil, focus: :input}, [{:resume, "s9"}]} =
+               Model.handle_key(picked, key("enter"))
+    end
+
     test "picker selection emits resume or fork and closes", %{m: m} do
       picker = Model.open_picker(m, :sessions, [session("s9")])
 

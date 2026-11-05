@@ -185,21 +185,31 @@ defmodule Yach.Sessions do
     end
   end
 
-  @doc "Lists the persisted root sessions, most recently updated first."
-  @spec list() :: [map()]
-  def list do
+  @doc """
+  Lists the persisted root sessions, most recently updated first, each with
+  the `first_prompt` the user typed in it (nil before the first one).
+
+  `cwd: path` keeps only the sessions started in that directory.
+  """
+  @spec list(keyword()) :: [map()]
+  def list(opts \\ []) do
+    cwd = opts[:cwd]
+
     Store.list_sessions()
-    |> Enum.reject(& &1.parent_session_id)
+    |> Enum.filter(&(is_nil(&1.parent_session_id) and (is_nil(cwd) or &1.cwd == cwd)))
     |> Enum.map(fn session ->
-      Map.take(session, [
+      session
+      |> Map.take([
         :id,
         :root_session_id,
         :team_id,
         :model,
         :permission_mode,
         :reasoning_effort,
+        :cwd,
         :updated_at
       ])
+      |> Map.put(:first_prompt, History.first_prompt(session.head_message_id))
     end)
   end
 

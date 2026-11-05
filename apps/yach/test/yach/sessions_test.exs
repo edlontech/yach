@@ -151,6 +151,34 @@ defmodule Yach.SessionsTest do
     assert_receive {:started, %{session_id: ^id, recovered: true, repaired_orphans: 1}}
   end
 
+  test "list keeps only the sessions of one directory when given cwd", %{track: track} do
+    {:ok, here} = Sessions.start(model: "fake:m", cwd: "/tmp/project-a")
+    track.(here)
+    {:ok, there} = Sessions.start(model: "fake:m", cwd: "/tmp/project-b")
+    track.(there)
+
+    assert [%{id: ^here, cwd: "/tmp/project-a"}] = Sessions.list(cwd: "/tmp/project-a")
+    assert Sessions.list(cwd: "/tmp/elsewhere") == []
+    assert Enum.map(Sessions.list(), & &1.id) == [there, here]
+  end
+
+  test "list gives each session the first prompt the user typed", %{track: track} do
+    {:ok, id} = Sessions.start(model: "fake:m")
+    track.(id)
+    assert [%{id: ^id, first_prompt: nil}] = Sessions.list()
+
+    notice = %{Sycophant.Message.user("job finished") | metadata: %{"job" => %{"id" => "j1"}}}
+    {:ok, row} = Store.insert_message(%{session_id: id, message: notice})
+    user = Sycophant.Message.user("fix the flaky test")
+    {:ok, row} = Store.insert_message(%{session_id: id, parent_id: row.id, message: user})
+    assistant = Sycophant.Message.assistant("done")
+    {:ok, row} = Store.insert_message(%{session_id: id, parent_id: row.id, message: assistant})
+    later = Sycophant.Message.user("now the docs")
+    {:ok, _} = Store.insert_message(%{session_id: id, parent_id: row.id, message: later})
+
+    assert [%{id: ^id, first_prompt: "fix the flaky test"}] = Sessions.list()
+  end
+
   test "set_model persists, broadcasts and survives a resume", %{track: track} do
     {:ok, id} = Sessions.start(model: "fake:m")
     track.(id)

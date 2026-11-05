@@ -6,6 +6,7 @@ defmodule Mix.Tasks.Yach do
       mix yach
       mix yach --model anthropic:claude-haiku-4-5-20251001
       mix yach --resume SESSION_ID
+      mix yach --continue
       mix yach --model openai:gpt-4o-mini --cwd ../other-project
 
   Options:
@@ -14,6 +15,8 @@ defmodule Mix.Tasks.Yach do
       setting, then the model of the most recently used session, then the
       first model in `Yach.Models.available/0`. Change it later with `/models`.
     * `--resume` - id of a saved session to resume, with its own model.
+    * `--continue` - resumes the most recently used session started in
+      `--cwd` (default: the current directory). Fails when there is none.
     * `--mode` - permission mode: ask, auto or yolo. New sessions default to
       the `defaults.mode` setting, then the mode of the most recently used
       session, then ask;

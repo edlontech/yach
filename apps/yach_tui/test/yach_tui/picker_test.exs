@@ -9,6 +9,25 @@ defmodule YachTui.PickerTest do
 
   defp labels(picker), do: Enum.map(picker.items, &Picker.plain(elem(&1, 0)))
 
+  test "session labels end with the first prompt on one line, cut to 120 characters" do
+    base = %{model: "openai:m", updated_at: ~U[2026-10-06 18:05:00Z]}
+
+    sessions = [
+      Map.merge(base, %{id: "aaaaaaaa11", first_prompt: "fix the\n  flaky\ttest "}),
+      Map.merge(base, %{id: "bbbbbbbb22", first_prompt: String.duplicate("x", 200)}),
+      Map.merge(base, %{id: "cccccccc33", first_prompt: nil})
+    ]
+
+    assert labels(Picker.sessions(sessions, :project_sessions)) == [
+             "aaaaaaaa  openai:m  2026-10-06 18:05  fix the flaky test",
+             "bbbbbbbb  openai:m  2026-10-06 18:05  " <> String.duplicate("x", 120),
+             "cccccccc  openai:m  2026-10-06 18:05"
+           ]
+
+    assert sessions |> Picker.sessions() |> Picker.filter("flaky") |> labels() ==
+             ["aaaaaaaa  openai:m  2026-10-06 18:05  fix the flaky test"]
+  end
+
   test "sessions are labelled by short id, model and update time in input order" do
     sessions = [
       %{

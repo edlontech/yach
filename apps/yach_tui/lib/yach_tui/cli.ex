@@ -16,7 +16,13 @@ defmodule YachTui.CLI do
   def main(argv) do
     {opts, _rest} =
       OptionParser.parse!(argv,
-        strict: [model: :string, resume: :string, cwd: :string, mode: :string]
+        strict: [
+          model: :string,
+          resume: :string,
+          continue: :boolean,
+          cwd: :string,
+          mode: :string
+        ]
       )
 
     {:ok, _apps} = Application.ensure_all_started(:yach_tui)
@@ -47,8 +53,9 @@ defmodule YachTui.CLI do
   end
 
   @doc """
-  Starts a session from `--model`, `--cwd` and `--mode`, or resumes the
-  session given by `--resume`.
+  Starts a session from `--model`, `--cwd` and `--mode`, resumes the
+  session given by `--resume`, or with `--continue` resumes the most recently
+  updated session started in `--cwd` (default: the current directory).
 
   A new session takes `--model` and `--mode` when given; `Yach.Sessions.start/1`
   resolves the rest from the `defaults.*` settings, then the most recently used
@@ -57,16 +64,27 @@ defmodule YachTui.CLI do
   @spec open_session(keyword()) :: {:ok, String.t()} | {:error, term()}
   def open_session(opts) do
     with {:ok, mode} <- parse_mode(opts[:mode]) do
-      case opts[:resume] do
-        nil -> Yach.Sessions.start(new_session(opts, mode))
-        id -> resume_session(id, mode)
+      case {opts[:resume], opts[:continue]} do
+        {nil, true} -> continue_session(cwd(opts), mode)
+        {nil, _} -> Yach.Sessions.start(new_session(opts, mode))
+        {_id, true} -> {:error, "use either --resume or --continue"}
+        {id, _} -> resume_session(id, mode)
       end
+    end
+  end
+
+  defp cwd(opts), do: Path.expand(opts[:cwd] || File.cwd!())
+
+  defp continue_session(cwd, mode) do
+    case Yach.Sessions.list(cwd: cwd) do
+      [%{id: id} | _] -> resume_session(id, mode)
+      [] -> {:error, "no saved session in #{cwd}"}
     end
   end
 
   # Options left out are resolved by `Yach.Sessions.start/1`.
   defp new_session(opts, mode) do
-    [cwd: Path.expand(opts[:cwd] || File.cwd!())] ++
+    [cwd: cwd(opts)] ++
       if(opts[:model], do: [model: opts[:model]], else: []) ++
       if mode, do: [mode: mode], else: []
   end
@@ -87,6 +105,7 @@ defmodule YachTui.CLI do
   end
 
   defp message(error) when is_exception(error), do: Exception.message(error)
+  defp message(error) when is_binary(error), do: error
   defp message(error), do: inspect(error)
 
   defp fail(message) do

@@ -313,16 +313,16 @@ defmodule YachTui.View do
         do: %{block | border_type: :rounded, border_style: %Style{fg: :cyan}},
         else: block
 
-    width =
-      cond do
-        picker.kind == :settings -> 95
-        picker.kind in [:mcp, :mcp_tools, :tools, :jobs, :job_output, :panels, :panel] -> 85
-        picker.kind in [:models, :skills] -> 70
-        true -> 60
-      end
-
-    [{%Popup{content: content, block: block, percent_width: width}, area}]
+    [{%Popup{content: content, block: block, percent_width: picker_width(picker.kind)}, area}]
   end
+
+  @wide_pickers [:mcp, :mcp_tools, :tools, :jobs, :job_output, :panels, :panel] ++
+                  [:sessions, :project_sessions]
+
+  defp picker_width(:settings), do: 95
+  defp picker_width(kind) when kind in @wide_pickers, do: 85
+  defp picker_width(kind) when kind in [:models, :skills], do: 70
+  defp picker_width(_kind), do: 60
 
   defp hint(%{kind: :mcp}),
     do: "[enter] tools [space] on/off [^r] reconnect [^f] refresh [^l] auth"
@@ -377,6 +377,7 @@ defmodule YachTui.View do
   defp tab_name(tab), do: tab |> String.replace("_", " ") |> String.capitalize()
 
   defp title(%{kind: :sessions}), do: "resume session"
+  defp title(%{kind: :project_sessions}), do: "project sessions"
   defp title(%{kind: :messages}), do: "fork from message"
   defp title(%{kind: :models}), do: "select model"
   defp title(%{kind: :settings}), do: "settings"
@@ -402,6 +403,7 @@ defmodule YachTui.View do
 
   defp empty_label(%{query: query}) when query != "", do: "no matches"
   defp empty_label(%{kind: :sessions}), do: "no sessions"
+  defp empty_label(%{kind: :project_sessions}), do: "no saved sessions in this project"
   defp empty_label(%{kind: :messages}), do: "no messages"
   defp empty_label(%{kind: :models}), do: "no models: run /login to add a provider"
   defp empty_label(%{kind: :login}), do: "no providers"
