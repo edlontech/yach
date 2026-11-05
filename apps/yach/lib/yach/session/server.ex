@@ -484,26 +484,11 @@ defmodule Yach.Session.Server do
 
   defp start_turn(data, text) do
     turn_id = Ecto.UUID.generate()
-    armed = data.skills
-
-    data = %{
-      data
-      | turn_id: turn_id,
-        turn_started_at: System.monotonic_time(),
-        skills: [],
-        steps: 0
-    }
-
+    data = %{data | turn_id: turn_id, turn_started_at: System.monotonic_time(), steps: 0}
     broadcast(data, :turn_started, %{turn_id: turn_id})
     # Held notices go first, so the prompt stays the last user message, and
     # after :turn_started, so the team counts their hops in this turn.
-    images = Yach.Prompt.Images.attached(text, data.session.cwd)
-    data = data |> flush_notices() |> persist(Yach.Prompt.user(text, armed, images), false)
-
-    for skill <- armed,
-        do: broadcast(data, :skill_loaded, %{name: skill.name, path: skill.path, source: :user})
-
-    broadcast(data, :message, %{message: List.last(data.history)})
+    data = data |> flush_notices() |> persist_prompt(text)
 
     :telemetry.execute(
       [:yach, :turn, :start],
@@ -538,6 +523,35 @@ defmodule Yach.Session.Server do
     %{data | notices: rest} |> persist(oldest) |> flush_notices()
   end
 
+  # Prompts queued during the turn steer it: they join the history before
+  # the next model request instead of waiting for the turn to end.
+  defp flush_queue(data) do
+    case :queue.out(data.queue) do
+      {{:value, {id, text}}, rest} ->
+        broadcast(data, :prompt_dequeued, %{prompt_id: id, reason: :started})
+        %{data | queue: rest} |> persist_prompt(text) |> flush_queue()
+
+      {:empty, _} ->
+        data
+    end
+  end
+
+  # Everything that must reach the model before its next request: held
+  # notices first, so the latest prompt stays the last user message.
+  defp flush_pending(data), do: data |> flush_notices() |> flush_queue()
+
+  defp persist_prompt(data, text) do
+    armed = data.skills
+    images = Yach.Prompt.Images.attached(text, data.session.cwd)
+    data = persist(%{data | skills: []}, Yach.Prompt.user(text, armed, images), false)
+
+    for skill <- armed,
+        do: broadcast(data, :skill_loaded, %{name: skill.name, path: skill.path, source: :user})
+
+    broadcast(data, :message, %{message: List.last(data.history)})
+    data
+  end
+
   # Held notices (newest first) and queued prompts, saved so a restart
   # delivers them instead of losing them.
   defp pending(data) do
@@ -560,7 +574,7 @@ defmodule Yach.Session.Server do
   end
 
   defp next_request(data, actions \\ []) do
-    data = flush_notices(data)
+    data = flush_pending(data)
 
     with true <- Compaction.due?(data.history, data.session.model),
          {:ok, data} <- start_compaction(data, :auto, :request, nil) do
@@ -571,7 +585,7 @@ defmodule Yach.Session.Server do
   end
 
   defp resume(data, :request),
-    do: {:next_state, :generating, data |> flush_notices() |> request_model()}
+    do: {:next_state, :generating, data |> flush_pending() |> request_model()}
 
   defp resume(data, :idle),
     do: {:next_state, :idle, data, [{:next_event, :internal, :drain_queue}]}

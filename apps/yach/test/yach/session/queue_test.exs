@@ -23,7 +23,7 @@ defmodule Yach.Session.QueueTest do
     :ok
   end
 
-  test "queues prompts during a turn and starts them in order" do
+  test "queues prompts during a turn and delivers them in order in the next turn" do
     id = start_session()
     worker = block(id)
 
@@ -49,9 +49,52 @@ defmodule Yach.Session.QueueTest do
                    },
                    1_000
 
-    assert_turns_finished(3)
+    assert_turns_finished(2)
+    refute_receive %Yach.Event{type: :turn_finished}, 300
 
     assert user_messages(id) == ["wait", "one", "two"]
+    assert Session.queue(id) == []
+  end
+
+  @tag :tmp_dir
+  test "a prompt sent while a tool runs joins the turn before its next model request", %{
+    tmp_dir: cwd
+  } do
+    owner = self()
+
+    call = %Sycophant.ToolCall{
+      id: "blocked",
+      name: "bash",
+      arguments: %{"command" => "while [ ! -f release ]; do sleep 0.02; done"}
+    }
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
+      send(owner, {:request, messages})
+      calls = if List.last(messages).content == "go", do: [call], else: []
+      response(model, messages, "ok", calls)
+    end)
+
+    id = start_session(cwd: cwd)
+    assert :ok = Session.prompt(id, "go")
+    assert_receive %Yach.Event{type: :turn_started, data: %{turn_id: turn}}
+    assert_receive {:request, _}
+    assert_receive %Yach.Event{type: :tool_call_started}
+    assert {:queued, steer} = Session.prompt(id, "steer")
+    File.write!(Path.join(cwd, "release"), "go")
+
+    assert_receive %Yach.Event{
+      type: :prompt_dequeued,
+      data: %{prompt_id: ^steer, reason: :started}
+    }
+
+    assert_receive {:request, messages}
+
+    assert [%{role: :tool_result, tool_call_id: "blocked"}, %{role: :user, content: "steer"}] =
+             Enum.take(messages, -2)
+
+    assert_receive %Yach.Event{type: :turn_finished, data: %{turn_id: ^turn}}, 1_000
+    refute_receive %Yach.Event{type: :turn_started}, 300
+    assert user_messages(id) == ["go", "steer"]
     assert Session.queue(id) == []
   end
 
@@ -138,23 +181,23 @@ defmodule Yach.Session.QueueTest do
     for %{message: %{role: :user, content: text}} <- Session.history(id), do: text
   end
 
-  defp start_session do
-    {:ok, id} = Sessions.start(model: "fake:m")
+  defp start_session(opts \\ []) do
+    {:ok, id} = Sessions.start([model: "fake:m"] ++ opts)
     on_exit(fn -> Sessions.stop(id) end)
     Session.subscribe(id)
     on_exit(fn -> Session.unsubscribe(id) end)
     id
   end
 
-  defp response(model, messages, text) do
-    assistant = %Sycophant.Message{role: :assistant, content: text}
+  defp response(model, messages, text, calls \\ []) do
+    assistant = %Sycophant.Message{role: :assistant, content: text, tool_calls: calls}
 
     {:ok,
      %Sycophant.Response{
        model: model,
        text: text,
-       tool_calls: [],
-       finish_reason: :stop,
+       tool_calls: calls,
+       finish_reason: if(calls == [], do: :stop, else: :tool_use),
        usage: %Sycophant.Usage{input_tokens: 1, output_tokens: 1},
        context: %Sycophant.Context{messages: messages ++ [assistant]}
      }}

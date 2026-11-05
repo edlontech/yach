@@ -268,7 +268,7 @@ defmodule Yach.Session.CompactionFlowTest do
     assert user_messages(id) == [@big, "two", "three"]
   end
 
-  test "a prompt sent while compacting starts after the turn" do
+  test "a prompt sent while compacting joins the turn after the compaction" do
     owner = self()
 
     stub_model(fn
@@ -282,13 +282,12 @@ defmodule Yach.Session.CompactionFlowTest do
 
     id = start_session()
     prime(id)
+    assert_receive {:request, :turn, _primed}
     assert :ok = Session.prompt(id, "two")
     assert_receive {:blocked, worker}, 1_000
     assert {:queued, queued} = Session.prompt(id, "three")
     assert_receive %Yach.Event{type: :prompt_queued, data: %{prompt_id: ^queued}}
     send(worker, :go)
-
-    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
 
     assert_receive %Yach.Event{
                      type: :prompt_dequeued,
@@ -296,7 +295,10 @@ defmodule Yach.Session.CompactionFlowTest do
                    },
                    1_000
 
+    assert_receive {:request, :turn, messages}
+    assert %{role: :user, content: "three"} = List.last(messages)
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+    refute_receive %Yach.Event{type: :turn_finished}, 300
     assert user_messages(id) == [@big, "two", "three"]
     assert Enum.count(Session.history(id), &Compaction.marker?/1) == 1
   end

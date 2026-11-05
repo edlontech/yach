@@ -34,7 +34,7 @@ A new session takes its model, permission mode and reasoning effort from the `de
 
 - **Prompt:** type and press Enter. Shift-Enter or Alt-Enter inserts a newline; pasting multi-line text works. Up and Down recall the session's earlier prompts (also after `/resume`) and the commands you sent since attaching, like a shell; Down past the newest one gives back what you were typing. In multi-line text they move the cursor until it reaches the first or last line. Try `add a @doc to Yach.Session.status/1` and watch the `read` and `edit` calls appear, then check `git diff`.
 - **Images:** name an image file in the prompt (or drag it into the terminal, which pastes its path) and it goes to the model as a picture: `what is wrong in ./shot.png`. PNG, JPEG, GIF and WebP up to 5 MB, absolute, `~` or relative to the session's cwd. The transcript shows it under the prompt, as pixels in terminals with Kitty, Sixel or iTerm2 graphics and as half blocks elsewhere.
-- **Follow-ups:** prompts sent while a turn runs are queued above the input and start in order when it finishes.
+- **Steering:** prompts sent while a turn runs are queued above the input and join the turn as soon as the running tool calls finish, before the next model request, so the model reads them mid-task. If the turn ends first, the next queued prompt starts a new turn and the rest join it.
 - **Focus:** Tab moves from the input to the transcript (Up/Down/PageUp/PageDown select, Enter expands a tool call or reasoning block), then to the queue when it is not empty (Delete or Backspace removes the selected prompt), then back to the input. Esc returns to the input.
 - **Mouse:** the wheel scrolls the transcript and dragging the scrollbar on the right edge jumps through the history. While mouse reporting is on, hold Shift (Option in iTerm2) to select text with the terminal's own selection.
 - **Permission mode:** Shift-Tab or `/permissions-mode` cycles ask (dim), auto (yellow) and yolo (red) in the status line; `/permissions-mode auto` sets one directly. Start with `--mode`, or set `defaults.mode` in `/settings` for fresh sessions. A new session otherwise reuses the mode of the last one; `/new` and `/fork` inherit it.
@@ -56,7 +56,7 @@ To check recovery, start the TUI under a node name with `elixir --sname yach -S 
 Process.exit(Yach.Session.Registry.whereis({:server, id}), :kill)
 ```
 
-The TUI shows `session recovered` and the next prompt works without restarting. Queued prompts and background job or agent results that were waiting for the turn to end are saved as they arrive, so the restarted session delivers them and runs the queue. The same applies when a stopped session is resumed. `Yach.Sessions.list/0` returns the most recently updated session first, so this targets the session you are using.
+The TUI shows `session recovered` and the next prompt works without restarting. Queued prompts and background job or agent results that were waiting for the next model request are saved as they arrive, so the restarted session delivers them and runs the queue. The same applies when a stopped session is resumed. `Yach.Sessions.list/0` returns the most recently updated session first, so this targets the session you are using.
 
 ## Settings
 
