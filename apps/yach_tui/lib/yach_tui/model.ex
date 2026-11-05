@@ -1239,7 +1239,7 @@ defmodule YachTui.Model do
           | :panels
           | {:panel, String.t()}
           | :settings,
-          [term()]
+          [term()] | {[term()], [term()]}
         ) :: t()
   def open_picker(model, :sessions, items),
     do: %{model | picker: Picker.sessions(items), focus: :picker}

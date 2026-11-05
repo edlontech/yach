@@ -8,6 +8,7 @@ defmodule Yach.Session.Server do
   alias Yach.Panel
   alias Yach.Permissions.Mode
   alias Yach.Plugin.Payload
+  alias Yach.Prompt.Images
   alias Yach.Session.Compaction
   alias Yach.Session.History
   alias Yach.Session.Keepalive
@@ -571,7 +572,7 @@ defmodule Yach.Session.Server do
 
   defp persist_prompt(data, text) do
     armed = data.skills
-    images = Yach.Prompt.Images.attached(text, data.session.cwd)
+    images = Images.attached(text, data.session.cwd)
     data = persist(%{data | skills: []}, Yach.Prompt.user(text, armed, images), false)
 
     for skill <- armed,
