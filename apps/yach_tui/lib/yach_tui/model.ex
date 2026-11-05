@@ -338,7 +338,12 @@ defmodule YachTui.Model do
   end
 
   defp event(m, :error, %{error: error}),
-    do: {transcript(m, &Transcript.notice(&1, message(error))), []}
+    do: {transcript(m, &Transcript.error(&1, message(error))), []}
+
+  defp event(m, :model_retry, %{error: error, attempt: attempt, max: max, delay: delay}) do
+    text = "#{message(error)} · retrying #{attempt}/#{max} in #{ceil(delay / 1000)}s"
+    {transcript(m, &(&1 |> Transcript.drop_open() |> Transcript.error(text))), []}
+  end
 
   defp event(m, :status_changed, %{status: status}) do
     if status != :idle and status != m.status do

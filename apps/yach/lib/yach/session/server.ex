@@ -36,6 +36,7 @@ defmodule Yach.Session.Server do
       :started_at,
       :compaction,
       overflow_retried?: false,
+      retries: 0,
       steps: 0,
       tool_timeout: 300_000,
       command_timeout: 60_000,
@@ -218,6 +219,7 @@ defmodule Yach.Session.Server do
       | turn_id: nil,
         turn_started_at: nil,
         overflow_retried?: false,
+        retries: 0,
         request_ref: nil,
         request_pid: nil,
         pending: Map.filter(data.pending, fn {_, {call, _}} -> job_nested?(data, call.id) end),
@@ -318,7 +320,7 @@ defmodule Yach.Session.Server do
         %{request_ref: ref} = data
       ) do
     Process.demonitor(ref, [:flush])
-    data = persist(%{data | request_ref: nil, request_pid: nil}, assistant)
+    data = persist(%{data | request_ref: nil, request_pid: nil, retries: 0}, assistant)
     {data, cache_actions} = touch_cache(data)
 
     {state, data, actions} =
@@ -351,18 +353,30 @@ defmodule Yach.Session.Server do
            start_compaction(%{data | overflow_retried?: true}, :overflow, :request, nil) do
       {:next_state, :compacting, data}
     else
-      _ ->
-        broadcast(data, :error, %{error: error})
-
-        {:next_state, :idle, data, [{:next_event, :internal, {:turn_finished, :error}}]}
+      _ -> retry_or_fail(data, error)
     end
   end
+
+  # The retried request repeats the failed step, so it does not count again.
+  def generating({:timeout, :model_retry}, :retry, data),
+    do: {:keep_state, request_model(%{data | steps: data.steps - 1})}
 
   def generating(:info, {:DOWN, ref, :process, _pid, _reason}, %{request_ref: ref} = data) do
     generating(:info, {ref, {:error, request_failed()}}, data)
   end
 
   def generating({:call, from}, {:prompt, text}, data), do: enqueue(from, text, data)
+
+  def generating({:call, from}, :cancel, %{request_ref: nil} = data) do
+    cancel_descendants(data)
+
+    {:next_state, :idle, data,
+     [
+       {:reply, from, :ok},
+       {{:timeout, :model_retry}, :cancel},
+       {:next_event, :internal, {:turn_finished, :cancelled}}
+     ]}
+  end
 
   def generating({:call, from}, :cancel, data) do
     cancel_descendants(data)
@@ -375,6 +389,21 @@ defmodule Yach.Session.Server do
   end
 
   def generating(event, content, data), do: handle_common(:generating, event, content, data)
+
+  defp retry_or_fail(data, error) do
+    attempt = data.retries + 1
+    max = Yach.Settings.get("model.retries")
+
+    case attempt <= max && Yach.Provider.retry_delay(error, attempt) do
+      delay when is_integer(delay) ->
+        broadcast(data, :model_retry, %{error: error, attempt: attempt, max: max, delay: delay})
+        {:keep_state, %{data | retries: attempt}, [{{:timeout, :model_retry}, delay, :retry}]}
+
+      _ ->
+        broadcast(data, :error, %{error: error})
+        {:next_state, :idle, data, [{:next_event, :internal, {:turn_finished, :error}}]}
+    end
+  end
 
   @doc "Handles events while history compaction runs."
   @spec compacting(event(), term(), Data.t()) :: state_result()

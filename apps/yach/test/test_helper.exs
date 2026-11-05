@@ -30,6 +30,9 @@ Mimic.copy(Anubis.Client.Supervisor)
 home = Application.fetch_env!(:yach, :plugins_home)
 File.mkdir_p!(Path.join(home, ".yach"))
 File.write!(Path.join(home, ".yach/plugins.exs"), "%{plugins: [], safety: false}")
+# Provider errors end a turn at once unless a test opts into retries.
+File.write!(Path.join(home, ".yach/settings.exs"), "[model: [retries: 0]]")
+{:ok, []} = Yach.Settings.load()
 
 ExUnit.start(exclude: [:integration], assert_receive_timeout: 1_000, capture_log: true)
 Ecto.Adapters.SQL.Sandbox.mode(Yach.Repo, :manual)

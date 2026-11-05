@@ -41,6 +41,8 @@ defmodule Yach.Settings do
     {"tools.codemode", :boolean, false, "offer the codemode script tool"},
     {"jobs.timeout", :duration, :timer.minutes(30),
      "deadline of a background job; applies to sessions started afterwards"},
+    {"model.retries", :non_neg_integer, 3,
+     "retries of a model request after a transient provider error; 0 disables"},
     {"compaction.threshold", :fraction, 0.8,
      "compact when context reaches this share of the window"},
     {"compaction.tail_tokens", :non_neg_integer, 20_000,

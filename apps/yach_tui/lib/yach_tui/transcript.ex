@@ -67,6 +67,8 @@ defmodule YachTui.Transcript do
   @reasoning %Style{fg: {:rgb, 160, 150, 175}, bg: {:rgb, 40, 32, 48}, modifiers: [:italic]}
   @tool_bg {:rgb, 30, 38, 34}
   @skill %Style{fg: {:rgb, 222, 196, 132}, bg: {:rgb, 44, 38, 26}}
+  @error %Style{fg: :white, bg: {:rgb, 150, 30, 30}}
+  @error_block %Block{padding: {1, 1, 0, 0}}
   @padded %Block{padding: {1, 1, 1, 1}}
   @turn_rule %Block{
     borders: [:top],
@@ -208,6 +210,23 @@ defmodule YachTui.Transcript do
   @doc "Appends a system notice."
   @spec notice(t(), String.t()) :: t()
   def notice(t, text), do: append(t, new(:notice, text))
+
+  @doc "Appends an error notice, shown on a red background."
+  @spec error(t(), String.t()) :: t()
+  def error(t, text), do: append(t, new(:notice, text, status: :error))
+
+  @doc "Drops the open streamed entries, whose text a failed request discarded."
+  @spec drop_open(t()) :: t()
+  def drop_open(t) do
+    entries =
+      t.entries
+      |> Enum.reverse()
+      |> Enum.drop_while(&(&1.kind in [:assistant, :reasoning] and &1.row_id == nil))
+      |> Enum.reverse()
+
+    selected = if t.selected && t.selected < length(entries), do: t.selected
+    follow(%{t | entries: entries, selected: selected})
+  end
 
   @doc "Appends a skill-loaded entry; `source` is who loaded it."
   @spec skill_loaded(t(), String.t(), :model | :user) :: t()
@@ -579,6 +598,9 @@ defmodule YachTui.Transcript do
       block: @padded
     }
   end
+
+  defp widget_for(%Entry{kind: :notice, status: :error, text: text}, _width),
+    do: %Paragraph{text: text, style: @error, block: @error_block, wrap: true}
 
   defp widget_for(%Entry{kind: :notice, text: text}, _width),
     do: %Paragraph{text: text, style: @dim, wrap: true}

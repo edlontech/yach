@@ -60,7 +60,7 @@ The TUI shows `session recovered` and the next prompt works without restarting. 
 
 ## Settings
 
-`/settings` opens the settings grouped into tabs by key prefix (Defaults, Tools, Jobs, Compaction, Prompt cache, Team and TUI); ←/→ or Tab switches tabs, and typing searches every tab by key or description. Values are coloured by type, changed ones are marked with a yellow dot and shown next to their default, and each tab shows how many of its settings you changed. Enter flips an on/off setting or cycles a choice, and for anything else it closes the list and puts `/settings <key> <current value>` in the input to edit. Delete resets the selected setting. `/settings <key> <value>` sets one directly, and `/settings <key> default` resets it.
+`/settings` opens the settings grouped into tabs by key prefix (Defaults, Tools, Jobs, Model, Compaction, Prompt cache, Team and TUI); ←/→ or Tab switches tabs, and typing searches every tab by key or description. Values are coloured by type, changed ones are marked with a yellow dot and shown next to their default, and each tab shows how many of its settings you changed. Enter flips an on/off setting or cycles a choice, and for anything else it closes the list and puts `/settings <key> <current value>` in the input to edit. Delete resets the selected setting. `/settings <key> <value>` sets one directly, and `/settings <key> default` resets it.
 
 | Key | Default | What it does |
 |---|---|---|
@@ -70,6 +70,7 @@ The TUI shows `session recovered` and the next prompt works without restarting. 
 | `tools.output_max_lines`, `tools.output_max_bytes` | 2000, 50000 | tool output kept, from the tail |
 | `tools.codemode` | off | the [codemode](#codemode) tool |
 | `jobs.timeout` | 30m | deadline of a [background job](#background-jobs) |
+| `model.retries` | 3 | retries of a model request after a rate limit, server error, timeout or connection failure, waiting 2s, 4s, 8s (or the provider's `retry-after`); each retry shows the error in red, and 0 fails the turn at once |
 | `compaction.threshold` | 0.8 | compact when context reaches this share of the window |
 | `compaction.tail_tokens` | 20000 | recent tokens compaction keeps verbatim |
 | `prompt_cache.*` | | see [Prompt cache](#prompt-cache) |

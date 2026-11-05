@@ -2,7 +2,11 @@ defmodule Yach.Provider do
   @moduledoc "Sycophant request boundary for streamed session turns."
 
   alias Sycophant.Error.Provider.AuthenticationFailed
+  alias Sycophant.Error.Provider.RateLimited
+  alias Sycophant.Error.Provider.ServerError
   alias Sycophant.Error.Provider.SubscriptionError
+  alias Sycophant.Error.Provider.Timeout
+  alias Sycophant.Error.Unknown.Unknown
   alias Yach.Error.Provider.ChatGPT
   alias Yach.Error.Provider.RequestFailed
 
@@ -52,6 +56,27 @@ defmodule Yach.Provider do
 
     result
   end
+
+  @max_retry_delay :timer.seconds(60)
+
+  @doc """
+  The wait in milliseconds before retry `attempt` (1-based) of a request that
+  failed with `error`, or nil when the error is not transient.
+
+  Rate limits, server errors, timeouts and connection failures are transient.
+  A rate limit's `retry_after` is honored; the rest back off exponentially
+  from 2s. Waits are capped at 60s.
+  """
+  @spec retry_delay(term(), pos_integer()) :: non_neg_integer() | nil
+  def retry_delay(%RequestFailed{cause: %RateLimited{retry_after: seconds}}, _attempt)
+      when is_number(seconds),
+      do: min(round(seconds * 1000), @max_retry_delay)
+
+  def retry_delay(%RequestFailed{cause: %struct{}}, attempt)
+      when struct in [RateLimited, ServerError, Timeout, Unknown],
+      do: min(:timer.seconds(2 ** attempt), @max_retry_delay)
+
+  def retry_delay(_error, _attempt), do: nil
 
   defp dispatch("chatgpt:" <> slug, system_prompt, history, stream, opts, extra) do
     with {:ok, token} <- Yach.Auth.ChatGPT.access_token(),

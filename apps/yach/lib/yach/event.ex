@@ -17,6 +17,11 @@ defmodule Yach.Event do
   `arguments` are the effective arguments it runs with, and it precedes the
   call's `:tool_call_finished`.
   `:error` has `%{error: Exception.t()}`.
+  `:model_retry` has `%{error: Exception.t(), attempt: pos_integer(), max:
+  pos_integer(), delay: non_neg_integer()}` when a model request failed with a
+  transient error and is retried after `delay` milliseconds; up to
+  `model.retries` attempts run before the failure ends the turn with `:error`.
+  Text streamed by the failed attempt is discarded.
 
   `:status_changed` has `%{status: :idle | :generating | :compacting | :running_tools}` and is
   broadcast on every state entry, so it trails the events emitted by the
@@ -76,6 +81,7 @@ defmodule Yach.Event do
           | :tool_call_finished
           | :turn_finished
           | :error
+          | :model_retry
           | :status_changed
           | :session_started
           | :prompt_queued

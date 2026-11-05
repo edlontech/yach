@@ -137,6 +137,19 @@ defmodule YachTui.ModelTest do
       refute List.last(m.transcript.entries).dirty?
     end
 
+    test "a retry drops the partial reply and shows the error with the attempt", %{m: m} do
+      {m, []} = event(m, :status_changed, %{status: :generating})
+      {m, []} = event(m, :text_delta, %{text: "partial"})
+      error = %RuntimeError{message: "overloaded"}
+      data = %{error: error, attempt: 1, max: 3, delay: 2_000}
+      {m, []} = event(m, :model_retry, data)
+
+      assert %{kind: :notice, status: :error, text: "overloaded \u00b7 retrying 1/3 in 2s"} =
+               List.last(m.transcript.entries)
+
+      refute Enum.any?(m.transcript.entries, &(&1.kind == :assistant))
+    end
+
     test "cancelled and failed turns, and errors, add notices", %{m: m} do
       {m, []} = event(m, :turn_finished, %{turn_id: "t", outcome: :cancelled})
       {m, []} = event(m, :error, %{error: %RuntimeError{message: "provider down"}})

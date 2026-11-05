@@ -343,6 +343,29 @@ defmodule YachTui.TranscriptTest do
       t = Transcript.notice(Transcript.from_history([], 40, 10, true), "cancelled")
       assert [%{kind: :notice, text: "cancelled"}] = t.entries
     end
+
+    test "an error notice renders on a red background" do
+      t =
+        Transcript.from_history([], 40, 10, true)
+        |> Transcript.notice("note")
+        |> Transcript.error("provider down")
+
+      [note, error] = Enum.map(Transcript.items(t), &elem(&1, 0))
+      assert note.style.bg == nil
+      assert error.text == "provider down"
+      assert error.style.bg == {:rgb, 150, 30, 30}
+    end
+
+    test "drop_open removes only the unpersisted streamed entries" do
+      t =
+        Transcript.from_history([], 40, 10, true)
+        |> Transcript.notice("kept")
+        |> Transcript.append_delta(:reasoning, "hmm")
+        |> Transcript.append_delta(:assistant, "partial")
+        |> Transcript.drop_open()
+
+      assert [%{kind: :notice, text: "kept"}] = t.entries
+    end
   end
 
   describe "navigation" do

@@ -233,4 +233,62 @@ defmodule Yach.ProviderTest do
       refute Keyword.has_key?(opts, :max_tokens)
     end
   end
+
+  describe "retry_delay/2" do
+    alias Sycophant.Error.Provider
+    alias Yach.Error.Provider.RequestFailed
+
+    test "transient errors back off exponentially up to a cap" do
+      error = %RequestFailed{cause: %Provider.ServerError{status: 503}}
+      assert Enum.map(1..3, &Yach.Provider.retry_delay(error, &1)) == [2_000, 4_000, 8_000]
+      assert Yach.Provider.retry_delay(error, 10) == 60_000
+    end
+
+    test "a rate limit honors retry_after" do
+      error = %RequestFailed{cause: %Provider.RateLimited{retry_after: 1.5}}
+      assert Yach.Provider.retry_delay(error, 1) == 1_500
+    end
+
+    test "permanent errors are not retried" do
+      for cause <- [%Provider.BadRequest{status: 400}, %Provider.AuthenticationFailed{}] do
+        assert Yach.Provider.retry_delay(%RequestFailed{cause: cause}, 1) == nil
+      end
+    end
+  end
+
+  describe "request error messages" do
+    alias Sycophant.Error.Provider
+    alias Yach.Error.Provider.RequestFailed
+
+    test "an HTTP error reads as the provider's message, not the escaped body" do
+      anthropic = ~s({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}})
+      cause = %Provider.ServerError{status: 529, body: inspect(anthropic)}
+
+      assert Exception.message(%RequestFailed{cause: cause}) ==
+               "Provider returned server error (HTTP 529): Overloaded"
+
+      gemini = ~s([{"error":{"code":400,"message":"Bad model"}}])
+      cause = %Provider.BadRequest{status: 400, body: inspect(gemini)}
+
+      assert Exception.message(%RequestFailed{cause: cause}) ==
+               "Provider rejected the request (HTTP 400): Bad model"
+    end
+
+    test "a body that is not a JSON error is kept, and an empty one dropped" do
+      cause = %Provider.ServerError{status: 502, body: inspect("Bad Gateway")}
+
+      assert Exception.message(%RequestFailed{cause: cause}) ==
+               "Provider returned server error (HTTP 502): Bad Gateway"
+
+      cause = %Provider.ServerError{status: 500, body: inspect("")}
+
+      assert Exception.message(%RequestFailed{cause: cause}) ==
+               "Provider returned server error (HTTP 500)."
+
+      cause = %Provider.ServerError{body: "overloaded mid-stream"}
+
+      assert Exception.message(%RequestFailed{cause: cause}) ==
+               "Provider returned server error: overloaded mid-stream"
+    end
+  end
 end
