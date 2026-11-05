@@ -1,6 +1,7 @@
 defmodule YachTui.TranscriptTest do
   use ExUnit.Case, async: true
 
+  alias ExRatatui.Widgets.CodeBlock
   alias ExRatatui.Widgets.Markdown
   alias Sycophant.Message
   alias Sycophant.Message.Content.RedactedThinking
@@ -498,18 +499,39 @@ defmodule YachTui.TranscriptTest do
     assert widget.text == "\u25b8 thinking: step three"
   end
 
-  test "expanded reasoning renders as markdown" do
+  test "expanded reasoning renders as markdown, with fenced code as a highlighted block" do
     t =
       Transcript.from_history([], 60, 10, true)
       |> Transcript.append_delta(:reasoning, "**plan**\n\n```elixir\nx = 1\n```")
       |> Transcript.measure_dirty()
 
     assert [%{kind: :reasoning, expanded?: true, height: height}] = t.entries
-    assert [{widget, ^height}] = Transcript.items(t)
-    assert %Markdown{content: content} = widget
+    assert [{%Markdown{content: content}, prose_rows}, {code, code_rows}] = Transcript.items(t)
     assert content =~ "\u25be thinking"
-    assert content =~ "```elixir\nx = 1\n```"
-    assert height > 4
+    assert content =~ "**plan**"
+    refute content =~ "```"
+    assert %CodeBlock{content: "x = 1", language: "elixir"} = code
+    assert code.block.title =~ "elixir"
+    assert code.style.modifiers == []
+    assert height == prose_rows + code_rows
+    assert code_rows == 3
+  end
+
+  test "assistant fenced code renders as a highlighted block between markdown prose" do
+    t =
+      Transcript.from_history([], 60, 10, true)
+      |> Transcript.append_delta(:assistant, "run:\n\n```\nmix test\n```\n\ndone")
+      |> Transcript.measure_dirty()
+
+    assert [%{kind: :assistant, height: height}] = t.entries
+
+    assert [{%Markdown{content: "run:\n"}, 3}, {%CodeBlock{language: nil} = code, 3}, {outro, 3}] =
+             Transcript.items(t)
+
+    assert code.content == "mix test"
+    assert code.block.title == nil
+    assert %Markdown{content: "\ndone"} = outro
+    assert height == 9
   end
 
   test "a prepared call is labelled with the tool that actually runs" do

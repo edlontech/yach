@@ -12,8 +12,9 @@ defmodule YachTui.Transcript.Entry do
   `ExRatatui.Widgets.Image` widgets with the rows each takes at the current
   width; `height` includes them.
 
-  `height` memoizes the measured row count (0 for hidden reasoning); `dirty?`
-  marks text that changed without being re-measured yet.
+  `height` memoizes the measured row count (0 for hidden reasoning), and `rows`
+  the rows of each widget the entry's text renders as; `dirty?` marks text
+  that changed without being re-measured yet.
   """
 
   defstruct id: nil,
@@ -29,6 +30,7 @@ defmodule YachTui.Transcript.Entry do
             duration_ms: nil,
             expanded?: false,
             height: 1,
+            rows: [1],
             dirty?: false
 
   @type kind :: :user | :assistant | :reasoning | :tool | :compaction | :skill | :notice
@@ -47,6 +49,7 @@ defmodule YachTui.Transcript.Entry do
           duration_ms: non_neg_integer() | nil,
           expanded?: boolean(),
           height: non_neg_integer(),
+          rows: [non_neg_integer()],
           dirty?: boolean()
         }
 end

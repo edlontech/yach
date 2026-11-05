@@ -14,7 +14,9 @@ defmodule YachTui.Transcript do
   User, assistant, reasoning, tool and skill entries each get their own background,
   one padding row above and below, and a blank gap row after them; a user
   entry opens with a rule that separates turns. An entry's `height` excludes
-  the gap, while scrolling counts it. Assistant text and expanded reasoning render as markdown.
+  the gap, while scrolling counts it. Assistant text and expanded reasoning render as markdown,
+  except fenced code blocks: each renders as its own syntax-highlighted block on the code
+  theme's background, labelled with its language, with the fence lines hidden.
   A collapsed tool entry keeps its header plus the tail of its result, while
   an expanded one adds the call arguments and up to 200 result lines.
   With `reasoning?`
@@ -28,6 +30,7 @@ defmodule YachTui.Transcript do
 
   alias ExRatatui.Style
   alias ExRatatui.Widgets.Block
+  alias ExRatatui.Widgets.CodeBlock
   alias ExRatatui.Widgets.Markdown
   alias ExRatatui.Widgets.Paragraph
   alias Sycophant.Message.Content.Image
@@ -36,6 +39,7 @@ defmodule YachTui.Transcript do
   alias Yach.Session.Compaction
   alias YachTui.Measure
   alias YachTui.Transcript.Entry
+  alias YachTui.Transcript.Fences
 
   defstruct entries: [],
             selected: nil,
@@ -66,6 +70,9 @@ defmodule YachTui.Transcript do
   @assistant %Style{bg: {:rgb, 28, 30, 34}}
   @reasoning %Style{fg: {:rgb, 160, 150, 175}, bg: {:rgb, 40, 32, 48}, modifiers: [:italic]}
   @tool_bg {:rgb, 30, 38, 34}
+  # The background of CodeBlock's default base16-ocean.dark theme.
+  @code %Style{bg: {:rgb, 43, 48, 59}}
+  @code_label %Style{fg: {:rgb, 101, 115, 126}}
   @skill %Style{fg: {:rgb, 222, 196, 132}, bg: {:rgb, 44, 38, 26}}
   @error %Style{fg: :white, bg: {:rgb, 150, 30, 30}}
   @error_block %Block{padding: {1, 1, 0, 0}}
@@ -326,10 +333,8 @@ defmodule YachTui.Transcript do
   @spec items(t()) :: [{ExRatatui.widget(), non_neg_integer()}]
   def items(t), do: Enum.flat_map(t.entries, &entry_items(&1, t.width))
 
-  defp entry_items(entry, width) do
-    image_rows = entry.images |> Enum.map(&elem(&1, 1)) |> Enum.sum()
-    [{widget_for(entry, width), entry.height - image_rows} | entry.images]
-  end
+  defp entry_items(entry, width),
+    do: Enum.zip(widgets_for(entry, width), entry.rows) ++ entry.images
 
   @doc """
   The transcript as a `WidgetList` scrolled to `scroll`, with a blank spacer
@@ -513,25 +518,22 @@ defmodule YachTui.Transcript do
   defp tool_entry(call), do: new(:tool, "", id: call.id, tool_call: call, status: :pending)
 
   defp measure(%Entry{kind: :reasoning} = entry, %__MODULE__{reasoning?: false}),
-    do: %{entry | height: 0, dirty?: false}
+    do: %{entry | height: 0, rows: [], dirty?: false}
 
   defp measure(entry, %__MODULE__{width: width}) when width > 0 do
-    # Measure trims trailing blank rows, so measure without the bottom padding and add it back.
-    height =
-      case widget_for(entry, width) do
-        %{block: %Block{padding: {l, r, t, 1}} = block} = widget ->
-          Measure.height(%{widget | block: %{block | padding: {l, r, t, 0}}}, width) + 1
-
-        widget ->
-          Measure.height(widget, width)
-      end
-
+    rows = entry |> widgets_for(width) |> Enum.map(&widget_height(&1, width))
     images = Enum.map(entry.images, fn {widget, _rows} -> {widget, image_rows(widget, width)} end)
     image_rows = images |> Enum.map(&elem(&1, 1)) |> Enum.sum()
-    %{entry | height: height + image_rows, images: images, dirty?: false}
+    %{entry | height: Enum.sum(rows) + image_rows, rows: rows, images: images, dirty?: false}
   end
 
   defp measure(entry, _t), do: %{entry | dirty?: false}
+
+  # Measure trims trailing blank rows, so measure without the bottom padding and add it back.
+  defp widget_height(%{block: %Block{padding: {l, r, t, b}} = block} = widget, width) when b > 0,
+    do: Measure.height(%{widget | block: %{block | padding: {l, r, t, 0}}}, width) + b
+
+  defp widget_height(widget, width), do: Measure.height(widget, width)
 
   # Rows a picture needs at the transcript width, with cells about twice as tall as wide.
   defp image_rows(widget, width) do
@@ -552,11 +554,40 @@ defmodule YachTui.Transcript do
   defp span(%Entry{kind: kind, height: height}) when kind in @boxed, do: height + @gap
   defp span(%Entry{height: height}), do: height
 
+  defp widgets_for(%Entry{kind: :assistant, text: text}, _width),
+    do: markdown_widgets(text, @assistant)
+
+  defp widgets_for(%Entry{kind: :reasoning, expanded?: true, text: text}, _width),
+    do: markdown_widgets("\u25be thinking\n\n" <> text, @reasoning)
+
+  defp widgets_for(entry, width), do: [widget_for(entry, width)]
+
+  defp markdown_widgets(text, style) do
+    text
+    |> Fences.split()
+    |> Enum.map(fn
+      {:prose, prose} ->
+        %Markdown{content: prose, style: style, block: @padded}
+
+      {:code, language, code} ->
+        %CodeBlock{
+          content: code,
+          language: language,
+          style: @code,
+          block: code_block(language),
+          wrap: true
+        }
+    end)
+  end
+
+  # The language label takes the top row; block titles ignore padding, so it is indented by hand.
+  defp code_block(nil), do: %Block{padding: {2, 2, 1, 1}}
+
+  defp code_block(language),
+    do: %Block{title: "  " <> language, title_style: @code_label, padding: {2, 2, 0, 1}}
+
   defp widget_for(%Entry{kind: :user, text: text}, _width),
     do: %Paragraph{text: "> " <> text, style: @user, block: @turn_rule, wrap: true}
-
-  defp widget_for(%Entry{kind: :assistant, text: text}, _width),
-    do: %Markdown{content: text, style: @assistant, block: @padded}
 
   defp widget_for(%Entry{kind: :reasoning, expanded?: false, text: text}, width),
     do: %Paragraph{
@@ -564,9 +595,6 @@ defmodule YachTui.Transcript do
       style: @reasoning,
       block: @padded
     }
-
-  defp widget_for(%Entry{kind: :reasoning, text: text}, _width),
-    do: %Markdown{content: "▾ thinking\n\n" <> text, style: @reasoning, block: @padded}
 
   defp widget_for(%Entry{kind: :compaction, expanded?: false, result: label}, width),
     do: %Paragraph{text: truncate("▸ " <> label, width), style: @dim}
