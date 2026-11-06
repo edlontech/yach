@@ -65,6 +65,31 @@ defmodule Yach.Session.AutoReviewTest do
     assert row.message.metadata["permission"]["by"] == "user"
   end
 
+  test "always allow after a reviewer denial saves and reuses the rule", ctx do
+    path = Path.join([Application.fetch_env!(:yach, :plugins_home), ".yach", "permissions.cedar"])
+    on_exit(fn -> File.rm(path) end)
+    Mimic.stub(Reviewer, :review, fn _, _, _ -> {:ok, verdict(:deny)} end)
+
+    calls =
+      for id <- ["first", "second"],
+          do: %Sycophant.ToolCall{
+            id: id,
+            name: "bash",
+            arguments: %{"command" => "mix test"}
+          }
+
+    id = start(ctx, 2, calls)
+    {:ok, _} = Session.attach_client(id)
+    :ok = Session.prompt(id, "run")
+    assert_receive %Yach.Event{type: :ui_request, data: request}, 2_000
+    assert Enum.any?(request.options, &(&1.label == "Always allow"))
+    :ok = Session.ui_reply(id, request.request_id, {:ok, ["Always allow"]})
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 2_000
+    assert File.read!(path) =~ "mix test"
+    assert Enum.map(results(id), & &1.message.metadata["permission"]["by"]) == ["user", "rule"]
+    refute_received %Yach.Event{type: :ui_request}
+  end
+
   test "repeated reviewer denials keep asking the user instead of stopping the turn", ctx do
     Mimic.stub(Reviewer, :review, fn _, _, _ -> {:ok, verdict(:deny)} end)
     id = start(ctx, 4)

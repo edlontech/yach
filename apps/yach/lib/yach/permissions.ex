@@ -149,8 +149,11 @@ defmodule Yach.Permissions do
     {:ok, text} = rule
 
     case Rule.append(text) do
-      :ok -> :ok
-      {:error, error} -> Yach.UI.notify(context, "could not save rule: " <> message(error))
+      :ok ->
+        :ok
+
+      {:error, error} ->
+        Yach.UI.notify(context, "could not save rule; allowed once: " <> message(error))
     end
 
     :ok

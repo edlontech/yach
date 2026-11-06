@@ -255,7 +255,7 @@ forbid (principal, action == Yach::Action::"call", resource == Yach::Tool::"bash
 when { context has agent && context.agent == "researcher" };
 ```
 
-**Always allow** appends a validated exact-match rule to the global file, scoped to the current project: an exact shell command, resolved write path, or MCP tool name. Compound commands and protected writes offer no persistent approval. If saving fails, the call is allowed once and a notice reports the failure. Generated rules never use shell prefixes.
+**Always allow** appends a validated exact-match rule to the global file, scoped to the current project: an exact shell command, resolved write path, or MCP tool name. Use the up/down keys to select it and Enter to confirm; the text underneath describes the option. In auto mode, it appears when the reviewer asks a human, but reviewer approvals do not save rules. Compound commands and protected writes offer no persistent approval. If saving fails, the call is allowed once and a notice reports the failure. Generated rules never use shell prefixes.
 
 ### Protected files and reviewer
 

@@ -153,6 +153,10 @@ defmodule YachTui.ViewTest do
     assert screen =~ "question here"
   end
 
+  test "select panel explains how to choose an option", %{m: m} do
+    assert m |> select(@db_options) |> draw() =~ "[up/down] choose"
+  end
+
   test "a multi select marks checked rows and names the toggle key", %{m: m} do
     screen = m |> select(@db_options, multi: true, checked: [1]) |> draw()
     assert screen =~ "> [ ] Postgres"

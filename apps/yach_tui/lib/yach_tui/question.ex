@@ -58,8 +58,8 @@ defmodule YachTui.Question do
     }
   end
 
-  defp hint(%{multi: true}), do: "[enter] submit  [space] toggle  [esc] cancel"
-  defp hint(_request), do: "[enter] submit  [esc] cancel"
+  defp hint(%{multi: true}), do: "[up/down] choose  [space] toggle  [enter] submit  [esc] cancel"
+  defp hint(_request), do: "[up/down] choose  [enter] submit  [esc] cancel"
 
   # The prompt, a blank row, one block of rows per option and the free-text row.
   defp content(request, width) do
@@ -108,7 +108,11 @@ defmodule YachTui.Question do
 
     description =
       for line <- wrap(option.description || "", text_width), line != "" do
-        Line.new([Span.new(" " <> pad(String.length(head)) <> line, style: @dim)])
+        Line.new([
+          Span.new(" " <> pad(String.length(head)) <> line,
+            style: if(selected?, do: @bold, else: @dim)
+          )
+        ])
       end
 
     label ++ description
