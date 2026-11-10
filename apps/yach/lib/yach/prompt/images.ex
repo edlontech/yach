@@ -27,23 +27,55 @@ defmodule Yach.Prompt.Images do
     @token
     |> Regex.scan(text)
     |> Enum.map(fn [token] -> token |> unquote_token() |> String.trim_trailing(".,;:!?") end)
-    |> Enum.map(&{Path.expand(&1, cwd), @media[String.downcase(Path.extname(&1))]})
-    |> Enum.reject(fn {_path, media} -> is_nil(media) end)
-    |> Enum.uniq_by(fn {path, _media} -> path end)
-    |> Enum.flat_map(fn {path, media} -> read(path, media) end)
+    |> Enum.map(&Path.expand(&1, cwd))
+    |> Enum.filter(&media_type/1)
+    |> Enum.uniq()
+    |> Enum.flat_map(fn path ->
+      case read(path) do
+        {:ok, image} -> [image]
+        {:error, _reason} -> []
+      end
+    end)
   end
+
+  @doc "The media type for a supported image extension (any case), or nil."
+  @spec media_type(Path.t()) :: String.t() | nil
+  def media_type(path), do: @media[String.downcase(Path.extname(path))]
+
+  @doc """
+  Reads the image file at `path` as an image part. Fails for an unsupported
+  extension, a missing or non-regular file, or one over the size limit.
+  """
+  @spec read(Path.t()) :: {:ok, Image.t()} | {:error, String.t()}
+  def read(path) do
+    with media when is_binary(media) <- media_type(path) || {:error, "not an image: #{path}"},
+         {:ok, %File.Stat{type: :regular, size: size}} <- stat(path),
+         :ok <- check_size(size, path),
+         {:ok, bytes} <- File.read(path) do
+      {:ok, %Image{data: Base.encode64(bytes), media_type: media}}
+    else
+      {:error, reason} when is_binary(reason) -> {:error, reason}
+      {:error, reason} -> {:error, "#{reason}: #{path}"}
+      {:ok, %File.Stat{}} -> {:error, "not a regular file: #{path}"}
+    end
+  end
+
+  defp stat(path) do
+    case File.stat(path) do
+      {:error, :enoent} -> {:error, "no such file: #{path}"}
+      other -> other
+    end
+  end
+
+  defp check_size(size, _path) when size <= @max_bytes, do: :ok
+
+  defp check_size(size, path),
+    do:
+      {:error,
+       "image too large (#{div(size, 1024)} kB, max #{div(@max_bytes, 1024)} kB): #{path}"}
 
   defp unquote_token(<<q, rest::binary>>) when q in [?", ?'],
     do: String.trim_trailing(rest, <<q>>)
 
   defp unquote_token(token), do: String.replace(token, "\\ ", " ")
-
-  defp read(path, media) do
-    with {:ok, %File.Stat{type: :regular, size: size}} when size <= @max_bytes <- File.stat(path),
-         {:ok, bytes} <- File.read(path) do
-      [%Image{data: Base.encode64(bytes), media_type: media}]
-    else
-      _ -> []
-    end
-  end
 end

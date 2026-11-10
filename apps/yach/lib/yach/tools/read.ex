@@ -5,8 +5,13 @@ defmodule Yach.Tools.Read do
   Output is capped by `Yach.Tool.Output.limits/0` per call. When a file is cut,
   a trailing note tells the model which lines it saw and the offset to
   continue from, so it never needs to re-read what it already has.
+
+  An image file (see `Yach.Prompt.Images`) returns a one-line summary; the
+  session server then sends the picture itself to the model in a user
+  message after the turn's tool results, since tool results are text only.
   """
   @behaviour Yach.Tool
+  alias Yach.Prompt.Images
   alias Yach.Tool.Output
 
   @impl true
@@ -17,7 +22,8 @@ defmodule Yach.Tools.Read do
       name: "read",
       description:
         "Read a text file (or list a directory). Returns at most #{max_lines} lines / #{Output.size()} per call; " <>
-          "a trailing note gives the next offset when the file was cut. Use offset/limit for large files",
+          "a trailing note gives the next offset when the file was cut. Use offset/limit for large files. " <>
+          "PNG, JPEG, GIF and WebP images up to 5 MB are shown to you as pictures",
       parameters: %{
         "type" => "object",
         "properties" => %{
@@ -49,6 +55,9 @@ defmodule Yach.Tools.Read do
       File.dir?(full) ->
         list_dir(full)
 
+      Images.media_type(full) ->
+        read_image(full)
+
       true ->
         with {:ok, content} <- read(full),
              do: select_lines(content, offset, min(limit, max_lines), max_bytes)
@@ -67,6 +76,13 @@ defmodule Yach.Tools.Read do
 
       {:error, reason} ->
         {:error, "#{reason}: #{path}"}
+    end
+  end
+
+  defp read_image(path) do
+    with {:ok, image} <- Images.read(path) do
+      kb = div(byte_size(image.data) * 3, 4 * 1024)
+      {:ok, "[image #{image.media_type}, #{kb} kB: #{path}; shown after the tool results]"}
     end
   end
 

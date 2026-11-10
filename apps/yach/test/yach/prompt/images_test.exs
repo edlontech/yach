@@ -31,4 +31,13 @@ defmodule Yach.Prompt.ImagesTest do
     assert Images.attached("notes.txt gone.png big.png pics.png", cwd) == []
     assert Images.attached("", cwd) == []
   end
+
+  test "read explains why a file cannot be attached", %{tmp_dir: cwd} do
+    File.write!(Path.join(cwd, "notes.txt"), "text")
+    File.mkdir_p!(Path.join(cwd, "pics.png"))
+
+    assert {:error, "not an image: " <> _} = Images.read(Path.join(cwd, "notes.txt"))
+    assert {:error, "not a regular file: " <> _} = Images.read(Path.join(cwd, "pics.png"))
+    assert {:error, "no such file: " <> _} = Images.read(Path.join(cwd, "gone.png"))
+  end
 end

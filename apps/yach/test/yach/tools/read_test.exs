@@ -46,6 +46,15 @@ defmodule Yach.Tools.ReadTest do
     assert {:error, "binary file: " <> _} = Read.call(%{"path" => "bin"}, ctx)
   end
 
+  test "summarizes image files instead of refusing them as binaries", %{tmp_dir: cwd, ctx: ctx} do
+    File.write!(Path.join(cwd, "shot.PNG"), <<137, 80, 78, 71, 0, 0>>)
+    File.write!(Path.join(cwd, "big.png"), :binary.copy(<<0>>, 5 * 1024 * 1024 + 1))
+
+    assert {:ok, "[image image/png, 0 kB: " <> _} = Read.call(%{"path" => "shot.PNG"}, ctx)
+    assert {:error, "image too large " <> _} = Read.call(%{"path" => "big.png"}, ctx)
+    assert {:error, "no such file: " <> _} = Read.call(%{"path" => "gone.png"}, ctx)
+  end
+
   test "exposes a manual tool with string-keyed schema" do
     spec = Read.spec()
     assert spec.function == nil

@@ -63,6 +63,7 @@ defmodule Yach.Session.Server do
       keepalive: nil,
       keepalive_until: nil,
       notices: [],
+      images: [],
       stamps: %{},
       queue: :queue.new()
     ]
@@ -225,6 +226,7 @@ defmodule Yach.Session.Server do
         request_pid: nil,
         pending: Map.filter(data.pending, fn {_, {call, _}} -> job_nested?(data, call.id) end),
         prepared: Map.filter(data.prepared, fn {id, _} -> job_nested?(data, id) end),
+        images: [],
         stamps: %{}
     }
 
@@ -566,9 +568,17 @@ defmodule Yach.Session.Server do
     end
   end
 
-  # Everything that must reach the model before its next request: held
-  # notices first, so the latest prompt stays the last user message.
-  defp flush_pending(data), do: data |> flush_notices() |> flush_queue()
+  # Everything that must reach the model before its next request: images read
+  # by tools first, right after the tool results, then held notices, so the
+  # latest prompt stays the last user message.
+  defp flush_pending(data), do: data |> flush_images() |> flush_notices() |> flush_queue()
+
+  defp flush_images(%{images: []} = data), do: data
+
+  defp flush_images(data) do
+    {oldest, rest} = List.pop_at(data.images, -1)
+    %{data | images: rest} |> persist(oldest) |> flush_images()
+  end
 
   defp persist_prompt(data, text) do
     armed = data.skills
@@ -1630,10 +1640,10 @@ defmodule Yach.Session.Server do
 
       tool_finished(data, call, result)
       broadcast(data, :message, %{message: List.last(data.history)})
-      effective = audit_metadata["effective_arguments"] || call.arguments
-      maybe_skill_loaded(data, %{call | arguments: effective}, result)
+      effective = %{call | arguments: audit_metadata["effective_arguments"] || call.arguments}
+      maybe_skill_loaded(data, effective, result)
 
-      continue_turn(data, actions)
+      data |> hold_image(effective, result) |> continue_turn(actions)
     end
   end
 
@@ -1729,6 +1739,27 @@ defmodule Yach.Session.Server do
   end
 
   defp maybe_skill_loaded(_data, _call, _result), do: :ok
+
+  # A tool result is text only, so an image the read tool opened is held as a
+  # user message and sent once every result of the turn is in. A turn that
+  # ends first (cancelled, out of budget) drops it.
+  defp hold_image(data, %{name: "read", arguments: %{"path" => path}} = call, {:ok, _})
+       when is_binary(path) do
+    path = Path.expand(path, data.session.cwd)
+
+    case Images.read(path) do
+      {:ok, image} ->
+        text = %Sycophant.Message.Content.Text{text: "[image from read: #{path}]"}
+        meta = %{"read_image" => %{"path" => path, "tool_call_id" => call.id}}
+        message = %{Sycophant.Message.user([text, image]) | metadata: meta}
+        %{data | images: [message | data.images]}
+
+      {:error, _reason} ->
+        data
+    end
+  end
+
+  defp hold_image(data, _call, _result), do: data
 
   defp normalize(_call, {:ok, _} = result), do: result
   defp normalize(_call, {:error, error}) when is_exception(error), do: {:error, error}

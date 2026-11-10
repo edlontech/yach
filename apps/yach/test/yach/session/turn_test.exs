@@ -119,6 +119,47 @@ defmodule Yach.Session.TurnTest do
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
   end
 
+  @tag :tmp_dir
+  test "an image opened by read reaches the model after all of the turn's tool results", %{
+    tmp_dir: cwd
+  } do
+    png = <<137, 80, 78, 71, 13, 10, 26, 10>>
+    File.write!(Path.join(cwd, "shot.png"), png)
+    File.write!(Path.join(cwd, "a.txt"), "text\n")
+    image_call = %Sycophant.ToolCall{id: "img", name: "read", arguments: %{"path" => "shot.png"}}
+    text_call = %Sycophant.ToolCall{id: "txt", name: "read", arguments: %{"path" => "a.txt"}}
+    owner = self()
+
+    Mimic.expect(Sycophant, :generate_text, 2, fn model, messages, _opts ->
+      if Enum.all?(messages, &(&1.role != :tool_result)) do
+        response(model, messages, nil, [image_call, text_call])
+      else
+        send(owner, {:followup, messages})
+        response(model, messages, "a logo")
+      end
+    end)
+
+    id = start_session(cwd: cwd)
+    assert :ok = Session.prompt(id, "what is in the screenshot?")
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+
+    data = Base.encode64(png)
+    assert_receive {:followup, messages}
+
+    assert [:user, :assistant, :tool_result, :tool_result, :user] =
+             messages |> Enum.map(& &1.role) |> Enum.drop_while(&(&1 == :system))
+
+    assert %{
+             content: [
+               %Sycophant.Message.Content.Text{text: "[image from read: " <> _},
+               %Sycophant.Message.Content.Image{data: ^data, media_type: "image/png"}
+             ],
+             metadata: %{"read_image" => %{"tool_call_id" => "img"}}
+           } = List.last(messages)
+
+    assert [_, _, _, _, %{message: %{metadata: %{"read_image" => _}}}, _] = Session.history(id)
+  end
+
   test "an unknown tool becomes an error result and the turn completes" do
     call = %Sycophant.ToolCall{id: "missing-call", name: "nope", arguments: %{}}
 
