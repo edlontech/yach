@@ -1,7 +1,8 @@
 defmodule Yach.MCP.Supervisor do
   @moduledoc """
-  The MCP subtree: the Finch pool streamable HTTP clients use (Anubis does not
-  start one), the registry naming owners and clients, one dynamic supervisor
+  The MCP subtree: the Finch pool streamable HTTP clients and OAuth discovery
+  use (Anubis does not start one), the Quiver pool for OAuth token and
+  registration requests (`Yach.MCP.OAuth.HTTP`), the registry naming owners and clients, one dynamic supervisor
   for Anubis client trees, one for `Yach.MCP.Server` owners, and the catalog.
   `one_for_all` so no owner outlives the registry, client supervisor or
   catalog it depends on. A restarted catalog starts empty: MCP tools fail
@@ -16,6 +17,7 @@ defmodule Yach.MCP.Supervisor do
   def init(_opts) do
     children = [
       {Finch, name: Anubis.Finch},
+      {Quiver.Supervisor, name: Yach.MCP.Quiver},
       {Registry, keys: :unique, name: Yach.MCP.Registry},
       {DynamicSupervisor, name: Yach.MCP.ClientSupervisor, strategy: :one_for_one},
       {DynamicSupervisor, name: Yach.MCP.ServerSupervisor, strategy: :one_for_one},

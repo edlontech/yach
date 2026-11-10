@@ -4,20 +4,20 @@ defmodule Yach.MCP.OAuth.Flow do
   registration (RFC 7591), the authorization URL with PKCE S256 and the
   resource indicator (RFC 8707), the code exchange and refresh.
 
-  Discovery is `Anubis.Client.Authorization.discover/2`; the token endpoint is
-  driven through `Assent.Strategy.OAuth2`. Every request goes through the
-  `Anubis.Finch` pool with a 10 s limit, so a refresh always finishes inside
-  the caller's lease. Error messages never carry tokens, secrets or response
-  bodies.
+  Discovery is `Anubis.Client.Authorization.discover/2` over the `Anubis.Finch`
+  pool; the token endpoint is driven through `Assent.Strategy.OAuth2`, and it
+  and client registration go through `Yach.MCP.OAuth.HTTP`. Error messages
+  never carry tokens, secrets or response bodies.
   """
 
   alias Anubis.Client.Authorization
   alias Anubis.Client.Authorization.Metadata
   alias Anubis.MCP.Error
+  alias Assent.HTTPAdapter.HTTPResponse
   alias Assent.Strategy.OAuth2
+  alias Yach.MCP.OAuth.HTTP
 
   @no_oauth "server does not advertise OAuth; configure an authorization header instead"
-  @http [receive_timeout: 10_000, request_timeout: 10_000]
   @auth_methods %{
     "client_secret_post" => :client_secret_post,
     "client_secret_basic" => :client_secret_basic
@@ -79,8 +79,8 @@ defmodule Yach.MCP.OAuth.Flow do
 
     headers = [{"content-type", "application/json"}, {"accept", "application/json"}]
 
-    with {:ok, %Finch.Response{status: status, body: body}} when status in [200, 201] <-
-           Finch.request(Finch.build(:post, endpoint, headers, body), Anubis.Finch, @http),
+    with {:ok, %HTTPResponse{status: status, body: body}} when status in [200, 201] <-
+           HTTP.request(:post, endpoint, body, headers),
          {:ok, %{"client_id" => id} = client} when is_binary(id) and id != "" <-
            JSON.decode(body) do
       secret = if is_binary(client["client_secret"]), do: client["client_secret"]
@@ -91,7 +91,7 @@ defmodule Yach.MCP.OAuth.Flow do
 
       {:ok, %{client_id: id, client_secret: secret, auth_method: method}}
     else
-      {:ok, %Finch.Response{status: status}} ->
+      {:ok, %HTTPResponse{status: status}} ->
         {:error, "client registration returned HTTP #{status}"}
 
       {:error, %{__exception__: true} = error} ->
@@ -225,7 +225,7 @@ defmodule Yach.MCP.OAuth.Flow do
 
   defp token_record({:error, error}, _base), do: {:error, token_error(error)}
 
-  defp token_error(%{response: %Assent.HTTPAdapter.HTTPResponse{status: status, body: body}}) do
+  defp token_error(%{response: %HTTPResponse{status: status, body: body}}) do
     case body do
       %{"error" => code} when is_binary(code) -> "token endpoint returned HTTP #{status}: #{code}"
       _other -> "token endpoint returned HTTP #{status}"
@@ -248,9 +248,9 @@ defmodule Yach.MCP.OAuth.Flow do
       token_url: token_endpoint,
       client_id: client.client_id,
       client_secret: client.client_secret,
-      auth_method: client.auth_method,
+      client_authentication_method: client.auth_method,
       json_library: JSON,
-      http_adapter: {Assent.HTTPAdapter.Finch, supervisor: Anubis.Finch, request: @http}
+      http_adapter: HTTP
     ]
   end
 

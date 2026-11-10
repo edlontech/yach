@@ -33,11 +33,11 @@ defmodule Yach.MCP.OAuth.FlowTest do
   defp respond(status, body) do
     test = self()
 
-    stub(Finch, :request, fn request, Anubis.Finch, _opts ->
+    stub(Quiver, :request, fn request, [name: Yach.MCP.Quiver] ++ _opts ->
       send(test, {:http, request})
 
       {:ok,
-       %Finch.Response{
+       %Quiver.Response{
          status: status,
          headers: [{"content-type", "application/json"}],
          body: JSON.encode!(body)
@@ -53,10 +53,9 @@ defmodule Yach.MCP.OAuth.FlowTest do
                Flow.register(metadata(), "http://127.0.0.1:5000/auth/callback")
 
       assert_received {:http,
-                       %Finch.Request{
-                         method: "POST",
-                         host: "auth.example.com",
-                         path: "/register",
+                       %Quiver.Request{
+                         method: :post,
+                         url: %URI{host: "auth.example.com", path: "/register"},
                          body: body
                        }}
 
@@ -79,7 +78,7 @@ defmodule Yach.MCP.OAuth.FlowTest do
     end
 
     test "a server without a registration endpoint needs a pre-registered client" do
-      reject(&Finch.request/3)
+      reject(&Quiver.request/2)
 
       assert {:error, "server needs a pre-registered client; set oauth: [client_id: ...]"} =
                Flow.register(
@@ -124,7 +123,7 @@ defmodule Yach.MCP.OAuth.FlowTest do
 
     test "a denied or forged callback never reaches the token endpoint" do
       {:ok, _url, session} = Flow.authorize_url(metadata(), @client, @redirect, nil)
-      reject(&Finch.request/3)
+      reject(&Quiver.request/2)
 
       assert {:error, :cancelled} =
                Flow.exchange(metadata(), @client, session, %{"error" => "access_denied"})
@@ -156,7 +155,7 @@ defmodule Yach.MCP.OAuth.FlowTest do
                scope: "read"
              }
 
-      assert_received {:http, %Finch.Request{path: "/token", body: body}}
+      assert_received {:http, %Quiver.Request{url: %URI{path: "/token"}, body: body}}
 
       assert %{
                "grant_type" => "authorization_code",
@@ -191,7 +190,7 @@ defmodule Yach.MCP.OAuth.FlowTest do
                Flow.refresh(@stored)
 
       assert DateTime.diff(at, DateTime.utc_now()) in 3590..3600
-      assert_received {:http, %Finch.Request{body: body}}
+      assert_received {:http, %Quiver.Request{body: body}}
 
       assert %{"grant_type" => "refresh_token", "refresh_token" => "rt-1", "resource" => @mcp} =
                URI.decode_query(body)
