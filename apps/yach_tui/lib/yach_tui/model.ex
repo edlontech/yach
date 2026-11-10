@@ -102,7 +102,8 @@ defmodule YachTui.Model do
   @type focus :: :input | :transcript | :queue | :picker | :usage_view
   @typedoc """
   A plain widget line, a core `agents` line with its `#rrggbb` color, or a
-  core `panel:<name>` line with the panel's title, typed fields and last writer.
+  core `panel:<name>` entry with the panel's title, typed fields and last
+  writer (drawn as a block by `YachTui.PanelView`).
   """
   @type widget_line ::
           String.t()
@@ -1341,22 +1342,30 @@ defmodule YachTui.Model do
   def tick(model), do: %{model | elapsed: div(now() - model.turn_started_at, 1000)}
 
   @doc """
-  Rows taken by the queue, plugin widgets, the input box and the inline
-  question panel; shared with `YachTui.View`.
+  Rows taken by the queue, plugin widgets (of which `panels` go to the panel
+  blocks), the input box and the inline question panel; shared with
+  `YachTui.View`.
   """
   @spec rows(t()) :: %{
           queue: non_neg_integer(),
           widgets: non_neg_integer(),
+          panels: non_neg_integer(),
           input: pos_integer(),
           questions: non_neg_integer()
         }
   def rows(model) do
     input = min(ExRatatui.textarea_line_count(model.textarea) + 2, 8)
     queue = min(length(model.queue), 3)
-    widgets = widget_rows(model)
+    {widgets, panels} = widget_rows(model)
     budget = max(model.height - 1 - input - queue - widgets - 5, 3)
 
-    %{queue: queue, widgets: widgets, input: input, questions: question_rows(model, budget)}
+    %{
+      queue: queue,
+      widgets: widgets,
+      panels: panels,
+      input: input,
+      questions: question_rows(model, budget)
+    }
   end
 
   # The oldest dialog is the one on screen; only select requests (the ask tool)
@@ -1366,17 +1375,23 @@ defmodule YachTui.Model do
 
   defp question_rows(_model, _budget), do: 0
 
-  # Up to 5 widget lines plus one per panel, the agents padding, and a blank
-  # row separating them from the input.
+  # `{rows, panel rows}`: the panel blocks up to half the screen, up to 5
+  # widget lines plus the agents padding, and a blank row separating them
+  # from the input.
   defp widget_rows(model) do
-    case widget_lines(model) do
-      [] ->
-        0
+    padding = if Map.has_key?(model.widgets, {"core", "agents"}), do: 2, else: 0
+    lines = min(length(widget_lines(model)), 5 + padding)
 
-      lines ->
-        padding = if Map.has_key?(model.widgets, {"core", "agents"}), do: 2, else: 0
-        panels = Enum.count(model.widgets, &match?({{"core", "panel:" <> _}, _}, &1))
-        min(length(lines), 5 + panels + padding) + 1
+    panels =
+      model
+      |> panels()
+      |> Enum.map(&YachTui.PanelView.height/1)
+      |> Enum.sum()
+      |> min(div(model.height, 2))
+
+    case lines + panels do
+      0 -> {0, 0}
+      rows -> {rows + 1, panels}
     end
   end
 
@@ -1385,15 +1400,24 @@ defmodule YachTui.Model do
   def widgets(model), do: Enum.sort_by(model.widgets, &elem(&1, 0))
 
   @doc """
-  Every widget line as `{source, key, line}`, ordered by source then key. The
-  core `agents` widget gets a blank line above and below.
+  Every widget line but the panels as `{source, key, line}`, ordered by source
+  then key. The core `agents` widget gets a blank line above and below.
   """
   @spec widget_lines(t()) :: [{String.t(), String.t(), widget_line()}]
   def widget_lines(model) do
     for {{source, key}, lines} <- widgets(model),
+        not panel?(source, key),
         line <- pad(source, key, lines),
         do: {source, key, line}
   end
+
+  @doc "The core `panel:<name>` widgets, ordered by name."
+  @spec panels(t()) :: [map()]
+  def panels(model) do
+    for {{source, key}, [panel]} <- widgets(model), panel?(source, key), do: panel
+  end
+
+  defp panel?(source, key), do: source == "core" and String.starts_with?(key, "panel:")
 
   defp pad("core", "agents", lines), do: ["" | lines] ++ [""]
   defp pad(_source, _key, lines), do: lines

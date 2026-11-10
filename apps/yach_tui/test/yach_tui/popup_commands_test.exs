@@ -310,7 +310,8 @@ defmodule YachTui.PopupCommandsTest do
     assert_screen(pid, "Test board  test-board  project")
 
     press(pid, "enter")
-    assert_screen(pid, "Test board  suite - · failing -")
+    assert_screen(pid, "╭ Test board ")
+    assert_screen(pid, "│suite - · failing -")
     assert [%{"name" => "test-board"}] = Session.panels(id)
 
     {:ok, _} =

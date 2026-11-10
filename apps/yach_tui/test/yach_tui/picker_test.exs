@@ -115,6 +115,37 @@ defmodule YachTui.PickerTest do
     assert labels(detail) == ["suite: -"]
   end
 
+  test "panel detail lists gauge, sparkline, bar chart and table values" do
+    fields = [
+      %{"name" => "cov", "label" => "cov", "type" => "gauge"},
+      %{"name" => "lat", "label" => "lat", "type" => "sparkline"},
+      %{"name" => "fails", "label" => "fails", "type" => "bar_chart"},
+      %{"name" => "files", "label" => "files", "type" => "table", "columns" => ["file", "ok"]}
+    ]
+
+    panel = %{
+      "name" => "b",
+      "structure" => %{"name" => "b", "title" => "B", "fields" => fields},
+      "values" => %{
+        "cov" => 82,
+        "lat" => [1, 5],
+        "fails" => [%{"label" => "core", "value" => 2}],
+        "files" => [["a.exs", "yes"]]
+      },
+      "updated_by" => nil
+    }
+
+    assert labels(Picker.panel(panel)) == [
+             "cov: 82%",
+             "lat: 1 5",
+             "fails:",
+             "  core 2",
+             "files:",
+             "  file | ok",
+             "  a.exs | yes"
+           ]
+  end
+
   test "messages select the newest entry and movement clamps" do
     picker = Picker.messages([{"user  a", "1"}, {"assistant  b", "2"}, {"user  c", "3"}])
     assert picker.kind == :messages

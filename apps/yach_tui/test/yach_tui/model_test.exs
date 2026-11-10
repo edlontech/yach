@@ -37,7 +37,7 @@ defmodule YachTui.ModelTest do
       assert m.widgets == %{}
     end
 
-    test "widget rows grow by one per panel beyond the todo cap", %{m: m} do
+    test "widget rows grow by each panel's block height beyond the todo cap", %{m: m} do
       todo = for i <- 1..7, do: "line #{i}"
       panel = %{title: "Board", updated_by: nil, fields: []}
 
@@ -53,7 +53,23 @@ defmodule YachTui.ModelTest do
       }
 
       {m, _} = Model.effect_result(m, :attach, attach_result(widgets: widgets))
-      assert Model.rows(m).widgets == 5 + 2 + 1
+      assert %{widgets: 12, panels: 6} = Model.rows(m)
+      assert Model.panels(m) == [panel, panel]
+      refute Enum.any?(Model.widget_lines(m), &match?({"core", "panel:" <> _, _}, &1))
+
+      big = %{panel | fields: [%{label: "t", type: "table", columns: ["c"], value: [["x"]]}]}
+
+      {m, _} =
+        Model.effect_result(m, :attach, attach_result(widgets: %{{"core", "panel:a"} => [big]}))
+
+      assert %{panels: 4} = Model.rows(m)
+
+      tall = %{big | fields: [%{hd(big.fields) | value: List.duplicate(["x"], 10)}]}
+
+      {m, _} =
+        Model.effect_result(m, :attach, attach_result(widgets: %{{"core", "panel:a"} => [tall]}))
+
+      assert %{panels: 12} = Model.rows(m)
     end
 
     test "attaching to a busy session starts the clock, an idle one stops it", %{m: m} do

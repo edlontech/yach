@@ -214,27 +214,34 @@ defmodule YachTui.ViewTest do
     assert Enum.at(rows, task + 2) =~ "\u250C"
   end
 
-  test "draws a panel widget as one strip line cut to the width", %{m: m} do
+  test "draws a panel as a bordered block above the widget lines", %{m: m} do
     panel = %{
       title: "Test board",
-      updated_by: nil,
+      updated_by: "reviewer",
       fields: [
         %{label: "suite", type: "status", value: "ok"},
-        %{label: "note", type: "text", value: String.duplicate("long ", 40)}
+        %{label: "note", type: "text", value: String.duplicate("long ", 40)},
+        %{label: "cov", type: "gauge", value: 82}
       ]
     }
 
-    m = %{m | widgets: %{{"core", "panel:test-board"} => [panel]}}
-    widgets = View.render(m, %Frame{width: 60, height: 30})
+    m = %{
+      m
+      | widgets: %{
+          {"core", "panel:test-board"} => [panel],
+          {"core", "todo"} => ["tasks 0/1 done"]
+        }
+    }
 
-    {%Paragraph{text: [line]}, rect} =
-      Enum.find(widgets, &match?({%Paragraph{block: %{padding: {0, 0, 0, 1}}}, _}, &1))
+    rows = m |> draw(60) |> String.split("\n")
+    top = Enum.find_index(rows, &(&1 =~ "Test board"))
 
-    assert rect.height == 2
-    text = Enum.map_join(line.spans, & &1.content)
-    assert String.starts_with?(text, "Test board  suite ok · note long")
-    assert String.length(text) <= 60
-    assert String.ends_with?(text, "…")
+    assert Enum.at(rows, top) =~ ~r/^╭ Test board ─+ reviewer ╮$/u
+    assert Enum.at(rows, top + 1) =~ ~r/^│suite ok · note long.*…│$/u
+    assert Enum.at(rows, top + 2) =~ ~r/^│cov 82% ─+│$/u
+    assert Enum.at(rows, top + 3) =~ ~r/^╰─+╯$/u
+    assert Enum.at(rows, top + 4) =~ "tasks 0/1 done"
+    assert String.trim(Enum.at(rows, top + 5)) == ""
   end
 
   test "pads the agents widget and paints each name in its agent's color", %{m: m} do

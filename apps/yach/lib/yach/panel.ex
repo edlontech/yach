@@ -10,8 +10,12 @@ defmodule Yach.Panel do
 
   Field types: `text` (string up to 200 chars), `number` (integer or float,
   with an optional `unit`), `status` (`ok`, `warn`, `fail` or `pending`),
-  `progress` (`%{"current" => n, "total" => m}` with `0 <= n <= m`) and
-  `list` (up to 20 strings of up to 200 chars).
+  `progress` (`%{"current" => n, "total" => m}` with `0 <= n <= m`), `list`
+  (up to 20 strings of up to 200 chars), `gauge` (a percentage from 0 to
+  100), `sparkline` (up to 60 non-negative integers, oldest first),
+  `bar_chart` (up to 10 `%{"label" => s, "value" => n}` bars with a
+  non-negative integer value) and `table` (up to 10 rows of strings, one per
+  column; a table field declares 1 to 6 `columns`).
   """
 
   @type field :: %{String.t() => term()}
@@ -19,16 +23,22 @@ defmodule Yach.Panel do
   @type t :: %{String.t() => term()}
 
   @name ~r/^[a-z][a-z0-9_-]{0,31}$/
-  @types ~w(text number status progress list)
+  @types ~w(text number status progress list gauge sparkline bar_chart table)
   @statuses ~w(ok warn fail pending)
   @max_fields 12
   @max_text 200
   @max_items 20
+  @max_points 60
+  @max_rows 10
+  @max_columns 6
+  @max_label 20
+  @max_cell 60
 
   @doc """
   Validates a `define` request and returns the structure to store, with every
   field carrying `"label"` (defaulting to its name) and `"unit"` (`nil` unless
-  given on a `number`). Errors name the offending part.
+  given on a `number`), and table fields their `"columns"`. Errors name the
+  offending part.
   """
   @spec structure(map()) :: {:ok, structure()} | {:error, String.t()}
   def structure(args) when is_map(args) do
@@ -95,7 +105,7 @@ defmodule Yach.Panel do
         {:ok, Map.delete(values, name)}
 
       field ->
-        case cast(field["type"], value) do
+        case cast(field, value) do
           {:ok, value} -> {:ok, Map.put(values, name, value)}
           :error -> {:error, ~s(field "#{name}" expects #{expects(field)}, got #{inspect(value)})}
         end
@@ -103,9 +113,9 @@ defmodule Yach.Panel do
   end
 
   @doc """
-  What a client draws as the panel's strip line: the title, every field in
-  structure order with its label, type, value (`nil` when unset) and, for
-  numbers, unit, and the last writer.
+  What a client draws for the panel: the title, every field in structure
+  order with its label, type, value (`nil` when unset), the unit for numbers
+  and the columns for tables, and the last writer.
   """
   @spec widget_line(t()) :: %{
           title: String.t(),
@@ -116,7 +126,12 @@ defmodule Yach.Panel do
     fields =
       for field <- structure["fields"] do
         entry = %{label: field["label"], type: field["type"], value: values[field["name"]]}
-        if field["type"] == "number", do: Map.put(entry, :unit, field["unit"]), else: entry
+
+        case field["type"] do
+          "number" -> Map.put(entry, :unit, field["unit"])
+          "table" -> Map.put(entry, :columns, field["columns"])
+          _type -> entry
+        end
       end
 
     %{title: structure["title"], fields: fields, updated_by: panel["updated_by"]}
@@ -133,7 +148,12 @@ defmodule Yach.Panel do
   def prompt(panels) do
     entries =
       Enum.map_join(panels, "\n", fn %{"structure" => s} ->
-        fields = Enum.map_join(s["fields"], ", ", &"#{&1["name"]} (#{&1["type"]}#{unit(&1)})")
+        fields =
+          Enum.map_join(
+            s["fields"],
+            ", ",
+            &"#{&1["name"]} (#{&1["type"]}#{unit(&1)}#{columns(&1)})"
+          )
 
         ~s(- #{s["name"]} "#{escape(s["title"])}": #{escape(s["instruction"])}\n  fields: #{fields})
       end)
@@ -168,6 +188,14 @@ defmodule Yach.Panel do
   defp format(%{"type" => "list"}, []), do: "(empty)"
   defp format(%{"type" => "list"}, items), do: "(#{length(items)} items)"
   defp format(%{"type" => "progress"}, %{"current" => c, "total" => t}), do: "#{c}/#{t}"
+  defp format(%{"type" => "gauge"}, n), do: "#{n}%"
+  defp format(%{"type" => "sparkline"}, []), do: "(empty)"
+
+  defp format(%{"type" => "sparkline"}, points),
+    do: "(#{length(points)} points, last #{List.last(points)})"
+
+  defp format(%{"type" => "bar_chart"}, bars), do: "(#{length(bars)} bars)"
+  defp format(%{"type" => "table"}, rows), do: "(#{length(rows)} rows)"
   defp format(%{"type" => "number"} = field, n), do: "#{n}#{field["unit"]}"
   defp format(_field, value), do: to_string(value)
 
@@ -183,24 +211,74 @@ defmodule Yach.Panel do
   defp unit(%{"unit" => unit}) when is_binary(unit), do: ", " <> escape(unit)
   defp unit(_field), do: ""
 
-  defp cast("text", value) when is_binary(value) do
-    if String.length(value) <= @max_text, do: {:ok, value}, else: :error
-  end
+  defp columns(%{"columns" => columns}) when is_list(columns),
+    do: ": " <> Enum.map_join(columns, " | ", &escape/1)
 
-  defp cast("number", value) when is_number(value), do: {:ok, value}
-  defp cast("status", value) when value in @statuses, do: {:ok, value}
+  defp columns(_field), do: ""
 
-  defp cast("progress", %{"current" => current, "total" => total})
+  defp cast(%{"type" => "text"}, value) when is_binary(value), do: short(value, @max_text)
+  defp cast(%{"type" => "number"}, value) when is_number(value), do: {:ok, value}
+  defp cast(%{"type" => "status"}, value) when value in @statuses, do: {:ok, value}
+
+  defp cast(%{"type" => "progress"}, %{"current" => current, "total" => total})
        when is_integer(current) and is_integer(total) and current >= 0 and current <= total,
        do: {:ok, %{"current" => current, "total" => total}}
 
-  defp cast("list", items) when is_list(items) and length(items) <= @max_items do
-    if Enum.all?(items, &(is_binary(&1) and String.length(&1) <= @max_text)),
-      do: {:ok, items},
-      else: :error
+  defp cast(%{"type" => "list"}, items) when is_list(items) and length(items) <= @max_items,
+    do: all(items, &short(&1, @max_text))
+
+  defp cast(%{"type" => "gauge"}, value) when is_number(value) and value >= 0 and value <= 100,
+    do: {:ok, value}
+
+  defp cast(%{"type" => "sparkline"}, points)
+       when is_list(points) and length(points) <= @max_points,
+       do: all(points, &if(is_integer(&1) and &1 >= 0, do: {:ok, &1}, else: :error))
+
+  defp cast(%{"type" => "bar_chart"}, bars) when is_list(bars) and length(bars) <= @max_rows,
+    do: all(bars, &bar/1)
+
+  defp cast(%{"type" => "table", "columns" => columns}, rows)
+       when is_list(rows) and length(rows) <= @max_rows,
+       do: all(rows, &row(&1, length(columns)))
+
+  defp cast(_field, _value), do: :error
+
+  defp bar(%{"label" => label, "value" => value}) when is_integer(value) and value >= 0 do
+    with {:ok, label} <- cell(label, @max_label),
+         do: {:ok, %{"label" => label, "value" => value}}
   end
 
-  defp cast(_type, _value), do: :error
+  defp bar(_bar), do: :error
+
+  defp row(cells, count) when is_list(cells) and length(cells) == count,
+    do: all(cells, &cell(&1, @max_cell))
+
+  defp row(_cells, _count), do: :error
+
+  defp short(value, max) when is_binary(value) do
+    if String.length(value) <= max, do: {:ok, value}, else: :error
+  end
+
+  defp short(_value, _max), do: :error
+
+  # Table cells and labels are drawn on one line.
+  defp cell(value, max) do
+    if is_binary(value) and String.contains?(value, "\n"), do: :error, else: short(value, max)
+  end
+
+  # Casts every item with `fun`, failing as a whole on the first bad one.
+  defp all(items, fun) do
+    Enum.reduce_while(items, {:ok, []}, fn item, {:ok, acc} ->
+      case fun.(item) do
+        {:ok, item} -> {:cont, {:ok, [item | acc]}}
+        :error -> {:halt, :error}
+      end
+    end)
+    |> case do
+      {:ok, items} -> {:ok, Enum.reverse(items)}
+      :error -> :error
+    end
+  end
 
   defp expects(%{"type" => "text"}), do: "a string of up to #{@max_text} characters"
   defp expects(%{"type" => "number"}), do: "a number"
@@ -211,6 +289,20 @@ defmodule Yach.Panel do
 
   defp expects(%{"type" => "list"}),
     do: "a list of up to #{@max_items} strings of up to #{@max_text} characters"
+
+  defp expects(%{"type" => "gauge"}), do: "a number from 0 to 100"
+
+  defp expects(%{"type" => "sparkline"}),
+    do: "a list of up to #{@max_points} non-negative integers, oldest first"
+
+  defp expects(%{"type" => "bar_chart"}),
+    do:
+      ~s(a list of up to #{@max_rows} {"label": s, "value": n} with labels of up to #{@max_label} characters and non-negative integer values)
+
+  defp expects(%{"type" => "table", "columns" => columns}),
+    do:
+      "a list of up to #{@max_rows} rows, each a list of #{length(columns)} single-line strings " <>
+        "(#{Enum.join(columns, ", ")}) of up to #{@max_cell} characters"
 
   defp name(value, what) when is_binary(value) do
     if Regex.match?(@name, value),
@@ -256,8 +348,10 @@ defmodule Yach.Panel do
     with {:ok, name} <- name(field["name"], "field name"),
          {:ok, label} <-
            bounded(field["label"] || name, ~s(label of "#{name}"), 30, required: true),
-         {:ok, unit} <- unit(field["unit"], type, name) do
-      {:ok, %{"name" => name, "label" => label, "type" => type, "unit" => unit}}
+         {:ok, unit} <- unit(field["unit"], type, name),
+         {:ok, columns} <- columns(field["columns"], type, name) do
+      field = %{"name" => name, "label" => label, "type" => type, "unit" => unit}
+      {:ok, if(columns, do: Map.put(field, "columns", columns), else: field)}
     end
   end
 
@@ -271,4 +365,24 @@ defmodule Yach.Panel do
   defp unit(nil, _type, _name), do: {:ok, nil}
   defp unit(unit, "number", name), do: bounded(unit, ~s(unit of "#{name}"), 8)
   defp unit(_unit, _type, name), do: {:error, ~s(field "#{name}" has a unit but is not a number)}
+
+  defp columns(columns, "table", name)
+       when is_list(columns) and columns != [] and length(columns) <= @max_columns do
+    case all(columns, &if(&1 != "", do: cell(&1, @max_label), else: :error)) do
+      {:ok, columns} ->
+        {:ok, columns}
+
+      :error ->
+        {:error,
+         ~s(columns of "#{name}" must be non-empty strings of up to #{@max_label} characters)}
+    end
+  end
+
+  defp columns(_columns, "table", name),
+    do: {:error, ~s(table field "#{name}" needs 1 to #{@max_columns} columns)}
+
+  defp columns(nil, _type, _name), do: {:ok, nil}
+
+  defp columns(_columns, _type, name),
+    do: {:error, ~s(field "#{name}" has columns but is not a table)}
 end

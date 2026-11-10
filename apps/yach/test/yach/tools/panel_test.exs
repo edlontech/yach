@@ -30,12 +30,12 @@ defmodule Yach.Tools.PanelTest do
     assert {:ok, "no active panels"} = Task.await(task)
   end
 
-  test "the spec names the five actions and the five field types" do
+  test "the spec names the five actions and the field types" do
     %Sycophant.Tool{name: "panel", parameters: params, strict: false} = Panel.spec()
     assert params["properties"]["action"]["enum"] == ~w(define activate deactivate set list)
 
     assert params["properties"]["fields"]["items"]["properties"]["type"]["enum"] ==
-             ~w(text number status progress list)
+             ~w(text number status progress list gauge sparkline bar_chart table)
 
     assert params["properties"]["scope"]["enum"] == ~w(project global)
     assert params["required"] == ["action"]

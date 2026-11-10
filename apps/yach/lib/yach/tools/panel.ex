@@ -20,8 +20,16 @@ defmodule Yach.Tools.Panel do
       "properties" => %{
         "name" => %{"type" => "string", "description" => "[a-z][a-z0-9_-]{0,31}"},
         "label" => %{"type" => "string", "description" => "Shown instead of the name"},
-        "type" => %{"type" => "string", "enum" => ~w(text number status progress list)},
-        "unit" => %{"type" => "string", "description" => "Numbers only, e.g. % or ms"}
+        "type" => %{
+          "type" => "string",
+          "enum" => ~w(text number status progress list gauge sparkline bar_chart table)
+        },
+        "unit" => %{"type" => "string", "description" => "Numbers only, e.g. % or ms"},
+        "columns" => %{
+          "type" => "array",
+          "items" => %{"type" => "string"},
+          "description" => "Tables only (required): 1 to 6 column headers"
+        }
       },
       "required" => ["name", "type"]
     }
@@ -35,8 +43,12 @@ defmodule Yach.Tools.Panel do
           "work; set replies with all current values. Use list after a resume or before " <>
           "relying on a board a teammate maintains. When a task deserves a board, define a " <>
           "structure (name, title, instruction saying what to keep in it, fields with types " <>
-          "text, number, status (ok|warn|fail|pending), progress ({current, total}) or " <>
-          "list) then activate it by name; structures are reusable across sessions. " <>
+          "text, number, status (ok|warn|fail|pending), progress ({current, total}), list " <>
+          "(strings), gauge (0-100 percent), sparkline (non-negative integers, oldest " <>
+          "first, for trends), bar_chart ([{label, value}]) or table (rows of strings, one " <>
+          "per declared column)) then activate it by name; structures are reusable across " <>
+          "sessions. Inline types share one row; gauge, sparkline, bar_chart and table " <>
+          "take rows of their own, so use them where the shape matters. " <>
           "Actions: define (name, title, instruction, fields, scope: project (default, " <>
           "needs a trusted project) or global), activate (name), deactivate (name), set " <>
           "(name, values: object of field name to value, null clears a field), list.",

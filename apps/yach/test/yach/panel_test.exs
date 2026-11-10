@@ -57,7 +57,7 @@ defmodule Yach.PanelTest do
     assert {:error, "fields must be a list of 1 to 12 fields"} = define.(%{"fields" => []})
 
     assert {:error, ~s|type of field "x" must be one of | <> _} =
-             define.(%{"fields" => [%{"name" => "x", "type" => "gauge"}]})
+             define.(%{"fields" => [%{"name" => "x", "type" => "pie"}]})
 
     assert {:error, ~s|label of "x" must not be empty|} =
              define.(%{"fields" => [%{"name" => "x", "type" => "text", "label" => ""}]})
@@ -184,5 +184,78 @@ defmodule Yach.PanelTest do
 
     {:ok, panel} = Panel.set(panel, %{"failing" => ["a", "b"]}, "x")
     assert Panel.describe(panel) =~ "failing=(2 items)"
+  end
+
+  describe "chart and table fields" do
+    @rich %{
+      @definition
+      | "fields" => [
+          %{"name" => "cov", "type" => "gauge"},
+          %{"name" => "latency", "type" => "sparkline"},
+          %{"name" => "failures", "type" => "bar_chart"},
+          %{"name" => "files", "type" => "table", "columns" => ["file", "result"]}
+        ]
+    }
+
+    defp rich, do: Panel.activate(elem(Panel.structure(@rich), 1))
+
+    test "a table field keeps its columns and other types reject them" do
+      assert {:ok, %{"fields" => fields}} = Panel.structure(@rich)
+      assert %{"type" => "table", "columns" => ["file", "result"]} = List.last(fields)
+      refute Map.has_key?(hd(fields), "columns")
+
+      define = &Panel.structure(%{@definition | "fields" => [&1]})
+
+      assert {:error, ~s|table field "t" needs 1 to 6 columns|} =
+               define.(%{"name" => "t", "type" => "table"})
+
+      assert {:error, ~s|table field "t" needs 1 to 6 columns|} =
+               define.(%{"name" => "t", "type" => "table", "columns" => List.duplicate("c", 7)})
+
+      assert {:error, ~s|columns of "t" must be non-empty strings| <> _} =
+               define.(%{"name" => "t", "type" => "table", "columns" => [""]})
+
+      assert {:error, ~s|field "x" has columns but is not a table|} =
+               define.(%{"name" => "x", "type" => "list", "columns" => ["a"]})
+    end
+
+    test "set accepts well-shaped values and widget_line carries table columns" do
+      values = %{
+        "cov" => 82.5,
+        "latency" => [3, 0, 7],
+        "failures" => [%{"label" => "core", "value" => 2}],
+        "files" => [["a_test.exs", "ok"]]
+      }
+
+      assert {:ok, panel} = Panel.set(rich(), values, "root")
+      assert panel["values"] == values
+
+      assert Panel.describe(panel) ==
+               ~s|test-board "Test board": cov=82.5%, latency=(3 points, last 7), failures=(1 bars), files=(1 rows)|
+
+      assert %{fields: [_, _, _, %{type: "table", columns: ["file", "result"]}]} =
+               Panel.widget_line(panel)
+
+      assert Panel.prompt([panel]) =~ "files (table: file | result)"
+    end
+
+    test "set rejects values that do not fit chart and table types" do
+      bad = [
+        {%{"cov" => 101}, ~s|field "cov" expects a number from 0 to 100|},
+        {%{"latency" => [1, -1]}, ~s|field "latency" expects a list of up to 60|},
+        {%{"latency" => [1.5]}, ~s|field "latency" expects|},
+        {%{"failures" => [%{"label" => "a", "value" => -1}]}, ~s|field "failures" expects|},
+        {%{"failures" => [%{"label" => "a\nb", "value" => 1}]}, ~s|field "failures" expects|},
+        {%{"files" => [["only one cell"]]},
+         ~s|field "files" expects a list of up to 10 rows, each a list of 2|},
+        {%{"files" => [["a", "b\nc"]]}, ~s|field "files" expects|},
+        {%{"files" => List.duplicate(["a", "b"], 11)}, ~s|field "files" expects|}
+      ]
+
+      for {changes, message} <- bad do
+        assert {:error, reason} = Panel.set(rich(), changes, "x")
+        assert String.starts_with?(reason, message), reason
+      end
+    end
   end
 end

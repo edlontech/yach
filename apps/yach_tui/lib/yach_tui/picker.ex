@@ -207,9 +207,9 @@ defmodule YachTui.Picker do
   end
 
   @doc """
-  Builds the full view of one panel: a row per field as `label: value`, list
-  items one per row indented, progress as its bar and numbers. Values are
-  field names.
+  Builds the full view of one panel: a row per field as `label: value`; list
+  items, bars and table rows (after the column headers) one per row indented,
+  progress as its bar and numbers. Values are field names.
   """
   @spec panel(Yach.Panel.t()) :: t()
   def panel(%{"structure" => structure, "values" => values} = panel) do
@@ -221,6 +221,18 @@ defmodule YachTui.Picker do
         case {field["type"], value} do
           {"list", items} when is_list(items) and items != [] ->
             [{"#{field["label"]}:", name} | Enum.map(items, &{"  " <> &1, name})]
+
+          {"bar_chart", bars} when is_list(bars) and bars != [] ->
+            [
+              {"#{field["label"]}:", name}
+              | Enum.map(bars, &{"  #{&1["label"]} #{&1["value"]}", name})
+            ]
+
+          {"table", rows} when is_list(rows) ->
+            [
+              {"#{field["label"]}:", name}
+              | Enum.map([field["columns"] | rows], &{"  " <> Enum.join(&1, " | "), name})
+            ]
 
           _other ->
             [{"#{field["label"]}: #{panel_value(field, value)}", name}]
@@ -237,6 +249,9 @@ defmodule YachTui.Picker do
     do: YachTui.PanelView.bar(current, total)
 
   defp panel_value(%{"type" => "number"} = field, n), do: "#{n}#{field["unit"]}"
+  defp panel_value(%{"type" => "gauge"}, n), do: "#{n}%"
+  defp panel_value(%{"type" => type}, []) when type in ~w(sparkline bar_chart), do: "(empty)"
+  defp panel_value(%{"type" => "sparkline"}, points), do: Enum.join(points, " ")
   defp panel_value(_field, value), do: to_string(value)
 
   defp money(nil), do: "$-"

@@ -78,7 +78,7 @@ defmodule YachTui.View do
         ] ++
         StatusLine.widgets(StatusLine.fit(StatusLine.items(model), status.width), status) ++
         queue_rows(model, queue) ++
-        widget_rows(model, widgets) ++
+        widget_rows(model, widgets, rows.panels) ++
         completion(model, input) ++
         question_rows(model, questions) ++
         picker(model, area) ++ usage_view(model, area) ++ dialog(model, area)
@@ -224,21 +224,43 @@ defmodule YachTui.View do
     end)
   end
 
-  defp widget_rows(model, area) do
+  # The panel blocks on top, then the widget lines, then the blank row kept
+  # above the input.
+  defp widget_rows(_model, %Rect{height: 0}, _panel_rows), do: []
+
+  defp widget_rows(model, %Rect{} = area, panel_rows) do
     lines =
       for {source, key, line} <- Model.widget_lines(model),
           do: widget_line(source, key, line, area.width)
 
-    [{%Paragraph{text: lines, block: %Block{padding: {0, 0, 0, 1}}}, area}]
+    text = %Rect{area | y: area.y + panel_rows, height: area.height - panel_rows}
+
+    text_rows =
+      if lines == [],
+        do: [],
+        else: [{%Paragraph{text: lines, block: %Block{padding: {0, 0, 0, 1}}}, text}]
+
+    panel_blocks(Model.panels(model), %Rect{area | height: panel_rows}) ++ text_rows
+  end
+
+  # Stacks the panels in `area`, shrinking the last one that fits partly and
+  # dropping the rest.
+  defp panel_blocks(panels, %Rect{} = area) do
+    panels
+    |> Enum.flat_map_reduce(area.y, fn panel, y ->
+      height = min(PanelView.height(panel), area.y + area.height - y)
+
+      if height >= 3,
+        do: {PanelView.widgets(panel, %Rect{area | y: y, height: height}), y + height},
+        else: {[], y}
+    end)
+    |> elem(0)
   end
 
   defp widget_line("core", "todo", text, _width), do: TodoView.line(text)
 
   defp widget_line("core", "agents", %{handle: handle, color: color, text: text}, _width),
     do: Line.new([Span.new(" #{handle} ", style: chip(color)), Span.new(" " <> text)])
-
-  defp widget_line("core", "panel:" <> _name, %{title: _} = panel, width),
-    do: PanelView.line(panel, width)
 
   defp widget_line(_source, _key, text, _width), do: Line.new([Span.new(text)])
 
