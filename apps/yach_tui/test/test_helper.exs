@@ -1,5 +1,6 @@
 Mimic.copy(Sycophant)
 Mimic.copy(Yach.Auth.ChatGPT)
+Mimic.copy(Yach.VCS)
 Mimic.copy(YachTui.Browser)
 Mimic.copy(YachTui.Alert)
 ExUnit.start(assert_receive_timeout: 1_000, capture_log: true)

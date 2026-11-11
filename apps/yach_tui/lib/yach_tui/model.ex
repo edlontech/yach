@@ -39,18 +39,28 @@ defmodule YachTui.Model do
   session's persisted prompts; elsewhere they move the cursor, and
   the command menu takes them while it is open.
 
+  `diff` is the working-copy diff of the root session's repository, loaded on
+  attach and replaced by the root's `:vcs_changed` events whichever session is
+  viewed. While it is not empty and `diff_side` is set (from the
+  `tui.diff_panel` and `tui.diff_panel_position` settings), `panes/2` docks
+  the diff panel on that side of the transcript; a terminal too small for
+  both hides the panel. Tab moves from the transcript to the panel, where
+  Up/Down/PageUp/PageDown scroll it.
+
   `dialogs` is left out of `inspect/1` because an API key dialog holds the
   typed secret.
   """
 
   alias ExRatatui.Event.Key
   alias ExRatatui.Event.Mouse
+  alias ExRatatui.Layout.Rect
   alias Sycophant.Error.Invalid.OAuthFailed
   alias Yach.Error.Invalid.SessionBusy
   alias Yach.Error.Invalid.SessionNotFound
   alias Yach.Permissions.Mode
   alias YachTui.Commands
   alias YachTui.Completion
+  alias YachTui.DiffView
   alias YachTui.InputHistory
   alias YachTui.Picker
   alias YachTui.Transcript
@@ -85,6 +95,9 @@ defmodule YachTui.Model do
             dialogs: [],
             widgets: %{},
             segments: %{},
+            diff: [],
+            diff_scroll: 0,
+            diff_side: nil,
             commands: [],
             completion: nil,
             width: 0,
@@ -93,13 +106,18 @@ defmodule YachTui.Model do
   # Rows the mouse wheel moves the transcript. The scrollbar drags one row per
   # terminal row, so the wheel is coarser than a drag on purpose.
   @wheel_rows 3
+  # The diff panel needs a transcript area at least this wide to dock on a
+  # side, or this tall to dock above or below.
+  @diff_min_width 80
+  @diff_min_height 10
 
   @request_keys [:request_id, :kind, :prompt, :source]
   @select_keys @request_keys ++ [:options, :multi]
   # Pickers that keep their cursor and filter when reopened over themselves.
   @reopenable [:skills, :mcp, :agents, :jobs, :panels, :settings]
 
-  @type focus :: :input | :transcript | :queue | :picker | :usage_view
+  @type focus :: :input | :transcript | :diff | :queue | :picker | :usage_view
+  @type side :: :right | :left | :top | :bottom
   @typedoc """
   A plain widget line, a core `agents` line with its `#rrggbb` color, or a
   core `panel:<name>` entry with the panel's title, typed fields and last
@@ -212,6 +230,9 @@ defmodule YachTui.Model do
           dialogs: [request()],
           widgets: %{{String.t(), String.t()} => [widget_line()]},
           segments: %{{String.t(), String.t()} => map()},
+          diff: [Yach.VCS.file()],
+          diff_scroll: non_neg_integer(),
+          diff_side: side() | nil,
           commands: [Completion.item()],
           completion: Completion.t() | nil,
           width: non_neg_integer(),
@@ -229,7 +250,8 @@ defmodule YachTui.Model do
       session_id: session_id,
       root_id: session_id,
       textarea: Keyword.fetch!(opts, :textarea),
-      transcript: %Transcript{reasoning?: Keyword.get(opts, :show_thinking, true)}
+      transcript: %Transcript{reasoning?: Keyword.get(opts, :show_thinking, true)},
+      diff_side: diff_side()
     }
 
     effects = if opts[:login], do: [:attach, {:open_picker, :login}], else: [:attach]
@@ -242,7 +264,7 @@ defmodule YachTui.Model do
   viewed, the root's asks and their closings still apply and a root restart
   re-attaches; any other event from a session other than the viewed one (left
   in the mailbox after a switch or view) is ignored. The root's team widget
-  updates `running_agents` either way.
+  updates `running_agents` and its VCS snapshot updates `diff` either way.
   """
   @spec apply_event(t(), Yach.Event.t(), boolean()) :: {t(), [effect()]}
   def apply_event(model, event, quiet? \\ true)
@@ -254,6 +276,13 @@ defmodule YachTui.Model do
         quiet?
       ),
       do: route(%{model | running_agents: length(e.data.lines || [])}, e, quiet?)
+
+  def apply_event(
+        %__MODULE__{root_id: root} = model,
+        %Yach.Event{session_id: root, type: :vcs_changed, data: %{vcs: vcs}},
+        _quiet?
+      ),
+      do: {sync(%{model | diff: vcs.files}), []}
 
   def apply_event(model, event, quiet?), do: route(model, event, quiet?)
 
@@ -420,7 +449,8 @@ defmodule YachTui.Model do
     m =
       if viewed == m.session_id, do: m, else: notice(m, "teammate unavailable, viewing the root")
 
-    m = %{load(%{m | session_id: viewed}, r) | client_id: r[:client_id], dialogs: []}
+    m = load(%{m | session_id: viewed, diff: diff_files(r[:vcs])}, r)
+    m = %{m | client_id: r[:client_id], dialogs: []}
     clock(m |> ask_trust(r[:ask_trust?], info.cwd) |> warn_left())
   end
 
@@ -505,6 +535,11 @@ defmodule YachTui.Model do
 
   defp result(m, {:set_setting, key, value}, :ok),
     do: {notice(remeasure(m), "#{key} set to #{value}"), []}
+
+  defp result(m, {:cycle_setting, "tui.diff_panel"}, :ok) do
+    m = remeasure(m)
+    {notice(m, "diff panel " <> if(m.diff_side, do: "on", else: "off")), []}
+  end
 
   defp result(m, {kind, _key}, :ok) when kind in [:cycle_setting, :reset_setting],
     do: {remeasure(m), []}
@@ -636,6 +671,9 @@ defmodule YachTui.Model do
 
   defp count_agents(m), do: m
 
+  defp diff_files(%Yach.VCS{files: files}), do: files
+  defp diff_files(_none), do: []
+
   defp clock(%__MODULE__{status: :idle} = m), do: {%{m | turn_started_at: nil}, stop_timer(m)}
 
   defp clock(m),
@@ -753,10 +791,23 @@ defmodule YachTui.Model do
   defp key(%__MODULE__{focus: :transcript} = m, %Key{code: "enter"}),
     do: {transcript(m, &Transcript.toggle_selected/1), []}
 
-  defp key(%__MODULE__{focus: :transcript, queue: []} = m, %Key{code: "tab"}),
-    do: {%{m | focus: :input}, []}
+  defp key(%__MODULE__{focus: :transcript} = m, %Key{code: "tab"}) do
+    if panes(m, rows(m)).diff,
+      do: {%{m | focus: :diff}, []},
+      else: {%{m | focus: after_diff(m)}, []}
+  end
 
-  defp key(%__MODULE__{focus: :transcript} = m, %Key{code: "tab"}), do: {%{m | focus: :queue}, []}
+  defp key(%__MODULE__{focus: :diff} = m, %Key{code: "up"}), do: {scroll_diff(m, -1), []}
+  defp key(%__MODULE__{focus: :diff} = m, %Key{code: "down"}), do: {scroll_diff(m, 1), []}
+
+  defp key(%__MODULE__{focus: :diff} = m, %Key{code: code})
+       when code in ["page_up", "page_down"] do
+    page = max(panes(m, rows(m)).diff.height - 2, 1)
+    {scroll_diff(m, if(code == "page_up", do: -page, else: page)), []}
+  end
+
+  defp key(%__MODULE__{focus: :diff} = m, %Key{code: "tab"}),
+    do: {%{m | focus: after_diff(m)}, []}
 
   defp key(%__MODULE__{focus: :queue} = m, %Key{code: "up"}),
     do: {%{m | queue_selected: max(m.queue_selected - 1, 0)}, []}
@@ -951,10 +1002,14 @@ defmodule YachTui.Model do
       else: {m, []}
   end
 
-  defp key(%__MODULE__{focus: focus} = m, %Key{code: "esc"}) when focus in [:transcript, :queue],
-    do: {%{m | focus: :input}, []}
+  defp key(%__MODULE__{focus: focus} = m, %Key{code: "esc"})
+       when focus in [:transcript, :diff, :queue],
+       do: {%{m | focus: :input}, []}
 
   defp key(m, _key), do: {m, []}
+
+  defp after_diff(%__MODULE__{queue: []}), do: :input
+  defp after_diff(_m), do: :queue
 
   defp picker_enter(_kind, nil, closed, _m), do: {closed, []}
 
@@ -1133,6 +1188,7 @@ defmodule YachTui.Model do
   defp submit(m, _text, {:command, :agents}), do: {m, [{:open_picker, :agents}]}
   defp submit(m, _text, {:command, :jobs}), do: {m, [{:open_picker, :jobs}]}
   defp submit(m, _text, {:command, :panels}), do: {m, [{:open_picker, :panels}]}
+  defp submit(m, _text, {:command, :diff}), do: {m, [{:cycle_setting, "tui.diff_panel"}]}
   defp submit(m, _text, {:command, {:login, ""}}), do: {m, [{:open_picker, :login}]}
   defp submit(m, _text, {:command, {:login, url}}), do: {m, [{:login, {:complete, url}}]}
   defp submit(m, _text, {:command, :logout}), do: {m, [{:open_picker, :logout}]}
@@ -1311,22 +1367,29 @@ defmodule YachTui.Model do
   defp build_picker(:settings, items, old), do: Picker.settings(items, old && old.tab)
 
   @doc """
-  Routes a mouse event. The wheel scrolls the transcript, and clicking or
-  dragging the reserved scrollbar column jumps to that position. Popups and
-  dialogs keep the transcript still.
+  Routes a mouse event. The wheel scrolls the diff panel when the pointer is
+  over it and the transcript otherwise, and clicking or dragging the
+  transcript's scrollbar column jumps to that position. Popups and dialogs
+  keep both still.
   """
   @spec handle_mouse(t(), Mouse.t()) :: t()
-  def handle_mouse(%__MODULE__{} = m, %Mouse{kind: kind})
+  def handle_mouse(%__MODULE__{} = m, %Mouse{kind: kind, x: x, y: y})
       when kind in ["scroll_up", "scroll_down"] do
-    if transcript_visible?(m),
-      do: scroll_transcript(m, if(kind == "scroll_up", do: -@wheel_rows, else: @wheel_rows)),
-      else: m
+    rows = if kind == "scroll_up", do: -@wheel_rows, else: @wheel_rows
+
+    cond do
+      not transcript_visible?(m) -> m
+      inside?(panes(m, rows(m)).diff, x, y) -> scroll_diff(m, rows)
+      true -> scroll_transcript(m, rows)
+    end
   end
 
   def handle_mouse(%__MODULE__{} = m, %Mouse{kind: kind, button: "left", x: x, y: y})
       when kind in ["down", "drag"] do
-    if transcript_visible?(m) and x == m.width - 1 and y < m.transcript.viewport,
-      do: jump_to_row(m, y),
+    %Rect{} = t = panes(m, rows(m)).transcript
+
+    if transcript_visible?(m) and inside?(%Rect{t | x: t.x + t.width - 1, width: 1}, x, y),
+      do: jump_to_row(m, y - t.y),
       else: m
   end
 
@@ -1422,22 +1485,81 @@ defmodule YachTui.Model do
   defp pad("core", "agents", lines), do: ["" | lines] ++ [""]
   defp pad(_source, _key, lines), do: lines
 
+  @doc """
+  The rectangles of the transcript and of the diff panel, which is `nil` when
+  hidden. Together they fill the screen above the rows counted by `rows/1`;
+  shared with `YachTui.View`.
+  """
+  @spec panes(t(), map()) :: %{transcript: Rect.t(), diff: Rect.t() | nil}
+  def panes(model, rows) do
+    height =
+      max(model.height - 1 - rows.queue - rows.widgets - rows.input - rows.questions, 0)
+
+    area = %Rect{x: 0, y: 0, width: model.width, height: height}
+    side = if model.diff == [], do: nil, else: model.diff_side
+    {transcript, diff} = dock(area, side)
+    %{transcript: transcript, diff: diff}
+  end
+
+  # The panel takes two fifths of the area on its side.
+  defp dock(%Rect{width: width} = area, side)
+       when side in [:right, :left] and width >= @diff_min_width do
+    panel = div(width * 2, 5)
+    rest = width - panel
+
+    case side do
+      :right -> {%Rect{area | width: rest}, %Rect{area | x: rest, width: panel}}
+      :left -> {%Rect{area | x: panel, width: rest}, %Rect{area | width: panel}}
+    end
+  end
+
+  defp dock(%Rect{height: height} = area, side)
+       when side in [:top, :bottom] and height >= @diff_min_height do
+    panel = div(height * 2, 5)
+    rest = height - panel
+
+    case side do
+      :bottom -> {%Rect{area | height: rest}, %Rect{area | y: rest, height: panel}}
+      :top -> {%Rect{area | y: panel, height: rest}, %Rect{area | height: panel}}
+    end
+  end
+
+  defp dock(area, _side), do: {area, nil}
+
+  defp inside?(nil, _x, _y), do: false
+
+  defp inside?(%Rect{} = r, x, y),
+    do: x >= r.x and x < r.x + r.width and y >= r.y and y < r.y + r.height
+
   defp sync(m) do
-    rows = rows(m)
-    viewport = max(m.height - 1 - rows.queue - rows.widgets - rows.input - rows.questions, 0)
+    panes = panes(m, rows(m))
+    # The rightmost column is reserved for the transcript scrollbar.
+    size = {max(panes.transcript.width - 1, 0), panes.transcript.height}
     t = m.transcript
 
     m =
-      if {t.width, t.viewport} == {transcript_width(m), viewport},
+      if {t.width, t.viewport} == size,
         do: m,
-        else: %{m | transcript: Transcript.resize(t, transcript_width(m), viewport)}
+        else: %{m | transcript: Transcript.resize(t, elem(size, 0), elem(size, 1))}
 
     m = %{m | queue_selected: min(m.queue_selected, max(length(m.queue) - 1, 0))}
-    if m.focus == :queue and m.queue == [], do: %{m | focus: :input}, else: m
+    m = if m.focus == :queue and m.queue == [], do: %{m | focus: :input}, else: m
+    if m.focus == :diff and panes.diff == nil, do: %{m | focus: :input}, else: m
   end
 
-  # The rightmost column is reserved for the transcript scrollbar.
-  defp transcript_width(m), do: max(m.width - 1, 0)
+  defp transcript_width(m), do: max(panes(m, rows(m)).transcript.width - 1, 0)
+
+  # Moves the diff by `delta` rows, stopping at its first and last page.
+  defp scroll_diff(m, delta) do
+    case panes(m, rows(m)).diff do
+      nil ->
+        m
+
+      %Rect{height: height} ->
+        last = max(DiffView.height(m.diff) - (height - 2), 0)
+        %{m | diff_scroll: (m.diff_scroll + delta) |> min(last) |> max(0)}
+    end
+  end
 
   defp transcript(m, fun), do: %{m | transcript: fun.(m.transcript)}
 
@@ -1457,8 +1579,14 @@ defmodule YachTui.Model do
     sync(%{m | transcript: Transcript.scroll_to(t, offset)})
   end
 
-  # A changed tui.* setting can change how entries render, and heights are memoized.
-  defp remeasure(m), do: transcript(m, &Transcript.remeasure/1)
+  # A changed tui.* setting can change how entries render, and heights are
+  # memoized; it can also move or hide the diff panel.
+  defp remeasure(m), do: transcript(%{m | diff_side: diff_side()}, &Transcript.remeasure/1)
+
+  defp diff_side do
+    if Yach.Settings.get("tui.diff_panel"),
+      do: String.to_existing_atom(Yach.Settings.get("tui.diff_panel_position"))
+  end
 
   defp toggle_reasoning(m),
     do: transcript(m, &Transcript.set_reasoning(&1, not &1.reasoning?))

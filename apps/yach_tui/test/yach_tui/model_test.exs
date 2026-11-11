@@ -872,6 +872,97 @@ defmodule YachTui.ModelTest do
     end
   end
 
+  describe "diff panel" do
+    @files [
+      %{path: "a.ex", added: 20, removed: 10, lines: Enum.map(1..30, &"+line #{&1}")}
+    ]
+
+    test "the root's diff docks beside the transcript and leaves with the changes", %{m: m} do
+      assert m.transcript.width == 79
+
+      {m, []} = event(m, :vcs_changed, %{vcs: %Yach.VCS{files: @files}})
+      assert m.diff == @files
+      # Of the 80 columns the panel takes 32 and the scrollbar 1.
+      assert m.transcript.width == 47
+
+      {m, []} = event(m, :vcs_changed, %{vcs: %Yach.VCS{}})
+      assert m.transcript.width == 79
+    end
+
+    test "attach loads the root's diff and a teammate view keeps following it", %{m: m} do
+      {m, []} = Model.effect_result(m, :attach, attach_result(vcs: %Yach.VCS{files: @files}))
+      assert m.diff == @files
+
+      mate = %{m | session_id: "mate"}
+      {mate, []} = event(mate, "session-1", :vcs_changed, %{vcs: %Yach.VCS{}})
+      assert mate.diff == []
+    end
+
+    test "the panel follows its side and hides when off or the terminal is narrow", %{m: m} do
+      m = with_diff(m)
+      assert m.transcript.viewport == 20
+
+      top = Model.resize(%{m | diff_side: :top}, 80, 24)
+      assert {top.transcript.width, top.transcript.viewport} == {79, 12}
+
+      assert Model.resize(%{m | diff_side: nil}, 80, 24).transcript.width == 79
+      assert Model.resize(m, 79, 24).transcript.width == 78
+    end
+
+    test "tab reaches the panel after the transcript and the arrows scroll it", %{m: m} do
+      m = with_diff(m)
+      {:noreply, m, []} = Model.handle_key(m, key("tab"))
+      {:noreply, m, []} = Model.handle_key(m, key("tab"))
+      assert m.focus == :diff
+
+      {:noreply, m, []} = Model.handle_key(m, key("down"))
+      assert m.diff_scroll == 1
+      {:noreply, m, []} = Model.handle_key(m, key("up"))
+      {:noreply, m, []} = Model.handle_key(m, key("up"))
+      assert m.diff_scroll == 0
+
+      # 31 rows in the 18 the block shows leave 13 to scroll.
+      {:noreply, m, []} = Model.handle_key(m, key("page_down"))
+      assert m.diff_scroll == 13
+
+      assert {:noreply, %{focus: :input}, []} = Model.handle_key(m, key("tab"))
+      assert {:noreply, %{focus: :input}, []} = Model.handle_key(m, key("esc"))
+    end
+
+    test "focus leaves the panel when it hides", %{m: m} do
+      m = %{with_diff(m) | focus: :diff}
+      {m, []} = event(m, :vcs_changed, %{vcs: %Yach.VCS{}})
+      assert m.focus == :input
+    end
+
+    test "the wheel scrolls the panel under the pointer", %{m: m} do
+      m = with_diff(m)
+      assert Model.handle_mouse(m, mouse("scroll_down", "", 70, 5)).diff_scroll == 3
+      assert Model.handle_mouse(m, mouse("scroll_down", "", 10, 5)).diff_scroll == 0
+    end
+
+    test "with the panel on top the scrollbar column starts below it", %{m: m} do
+      m = Model.resize(%{with_diff(m) | diff_side: :top}, 80, 24)
+      t = Transcript.from_history([], 79, m.transcript.viewport, true)
+      m = %{m | transcript: Enum.reduce(1..20, t, &Transcript.notice(&2, "notice #{&1}"))}
+      bottom = m.transcript.scroll
+      assert bottom > 0
+
+      top = Model.handle_mouse(m, mouse("down", "left", 79, 8))
+      assert top.transcript.scroll == 0
+      assert Model.handle_mouse(top, mouse("down", "left", 79, 19)).transcript.scroll == bottom
+    end
+
+    test "/diff toggles the setting", %{m: m} do
+      assert {:noreply, _m, [{:cycle_setting, "tui.diff_panel"}]} = submit(m, "/diff")
+    end
+
+    defp with_diff(m) do
+      {m, []} = event(%{m | diff_side: :right}, :vcs_changed, %{vcs: %Yach.VCS{files: @files}})
+      m
+    end
+  end
+
   defp typed(m, text) do
     text
     |> String.graphemes()

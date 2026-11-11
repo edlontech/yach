@@ -270,6 +270,34 @@ defmodule YachTui.ViewTest do
     assert String.trim(Enum.at(rows, row + 2)) == ""
   end
 
+  test "the diff panel docks on the configured side of the transcript", %{m: m} do
+    files = [%{path: "lib/a.ex", added: 1, removed: 0, lines: ["@@ -1 +1,2 @@", "+added line"]}]
+
+    event = %Yach.Event{
+      session_id: "abcdef1234567",
+      type: :vcs_changed,
+      data: %{vcs: %Yach.VCS{files: files}}
+    }
+
+    {m, []} = Model.apply_event(%{m | diff_side: :right}, event)
+    rows = m |> draw() |> String.split("\n")
+    assert Enum.at(rows, 0) =~ ~r/^.{50,}╭ changes · 1 file \+1 -0/
+    assert Enum.any?(rows, &(&1 =~ ~r/> question here.*│/))
+    assert Enum.at(rows, 3) =~ "+added line"
+
+    left = Model.resize(%{m | diff_side: :left}, 100, 30)
+    assert left |> draw() |> String.split("\n") |> Enum.at(3) =~ ~r/^│\+added line/u
+
+    bottom = Model.resize(%{m | diff_side: :bottom}, 100, 30)
+    rows = bottom |> draw() |> String.split("\n")
+    panel = Enum.find_index(rows, &(&1 =~ "changes · 1 file"))
+    assert Enum.find_index(rows, &(&1 =~ "> question here")) < panel
+    assert panel < Enum.find_index(rows, &String.starts_with?(&1, "\u250c/tmp"))
+
+    assert draw(Model.resize(%{m | diff_side: nil}, 100, 30)) =~ "> question here"
+    refute draw(Model.resize(%{m | diff_side: nil}, 100, 30)) =~ "changes ·"
+  end
+
   defp draw(m, width \\ 100, height \\ 30) do
     terminal = ExRatatui.init_test_terminal(width, height)
     :ok = ExRatatui.draw(terminal, View.render(m, %Frame{width: width, height: height}))

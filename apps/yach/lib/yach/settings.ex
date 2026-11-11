@@ -64,7 +64,10 @@ defmodule Yach.Settings do
     {"team.idle_timeout", :duration, :timer.minutes(5), "stop idle agents after this long"},
     {"tui.show_thinking", :boolean, true, "show reasoning blocks when the TUI starts"},
     {"tui.mouse_capture", :boolean, true, "capture the mouse for scrolling; applies on restart"},
-    {"tui.collapsed_result_lines", :pos_integer, 5, "lines shown by a collapsed tool result"}
+    {"tui.collapsed_result_lines", :pos_integer, 5, "lines shown by a collapsed tool result"},
+    {"tui.diff_panel", :boolean, true, "show the diff of uncommitted changes in a panel"},
+    {"tui.diff_panel_position", {:enum, ~w(right left top bottom)}, "right",
+     "side of the transcript the diff panel docks on"}
   ]
 
   @cache {__MODULE__, :values}

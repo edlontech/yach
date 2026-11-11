@@ -1,8 +1,9 @@
 defmodule YachTui.View do
   @moduledoc """
-  Turns a `YachTui.Model` into the full frame: transcript, queued prompts,
-  plugin widgets, input box, the inline question panel and status line, with
-  the picker and other dialogs as popups on top.
+  Turns a `YachTui.Model` into the full frame: transcript with the diff panel
+  docked on one of its sides, queued prompts, plugin widgets, input box, the
+  inline question panel and status line, with the picker and other dialogs as
+  popups on top.
 
   Pure: it reads the model and returns `{widget, rect}` pairs without I/O.
   """
@@ -23,6 +24,7 @@ defmodule YachTui.View do
   alias ExRatatui.Widgets.Textarea
   alias Yach.Tools.Jobs
   alias YachTui.Completion
+  alias YachTui.DiffView
   alias YachTui.Model
   alias YachTui.PanelView
   alias YachTui.Picker
@@ -53,7 +55,7 @@ defmodule YachTui.View do
     else
       rows = Model.rows(model)
 
-      [transcript, queue, widgets, input, questions, status] =
+      [_panes, queue, widgets, input, questions, status] =
         Layout.split(area, :vertical, [
           {:fill, 1},
           {:length, rows.queue},
@@ -63,7 +65,10 @@ defmodule YachTui.View do
           {:length, 1}
         ])
 
-      transcript_rows(model, transcript) ++
+      panes = Model.panes(model, rows)
+
+      transcript_rows(model, panes.transcript) ++
+        diff_rows(model, panes.diff) ++
         [
           {%Textarea{
              state: model.textarea,
@@ -193,6 +198,11 @@ defmodule YachTui.View do
 
     [{list_widget, list} | scrollbar(Transcript.total_height(t), t.scroll, bar)]
   end
+
+  defp diff_rows(_model, nil), do: []
+
+  defp diff_rows(model, area),
+    do: DiffView.widgets(model.diff, model.diff_scroll, area, model.focus == :diff)
 
   defp scrollbar(total, _scroll, area) when total <= area.height, do: []
 

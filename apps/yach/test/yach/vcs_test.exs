@@ -91,6 +91,64 @@ defmodule Yach.VCSTest do
     assert %VCS{label: "zkmvqprs"} = VCS.read(dir, run: jj_runner(bookmarks: ""))
   end
 
+  @tag skip: @skip_git
+  test "git lists the diff of modified, deleted and untracked files", %{tmp_dir: dir} do
+    init_repo(dir)
+    File.write!(Path.join(dir, "gone.txt"), "x\n")
+    git!(dir, ["add", "gone.txt"])
+    git!(dir, ["commit", "-m", "more"])
+
+    File.write!(Path.join(dir, "a.txt"), "a\nb\n")
+    File.rm!(Path.join(dir, "gone.txt"))
+    File.mkdir_p!(Path.join(dir, "new"))
+    File.write!(Path.join([dir, "new", "c.txt"]), "one\ntwo\n")
+
+    assert %VCS{changed: 3, files: files} = VCS.read(dir)
+
+    assert [
+             %{path: "a.txt", added: 1, removed: 0, lines: ["@@ -1 +1,2 @@", " a", "+b"]},
+             %{path: "gone.txt", added: 0, removed: 1, lines: ["@@ -1 +0,0 @@", "-x"]},
+             %{
+               path: "new/c.txt",
+               added: 2,
+               removed: 0,
+               lines: ["@@ -0,0 +1,2 @@", "+one", "+two"]
+             }
+           ] = files
+  end
+
+  test "jj lists the diff of each changed file, renames under the new path", %{tmp_dir: dir} do
+    stub_jj(dir)
+
+    assert %VCS{files: [a, b]} = VCS.read(dir, run: jj_runner())
+    assert %{path: "a.txt", added: 1, removed: 1, lines: ["@@ -1,1 +1,1 @@", "-old", "+new"]} = a
+    assert %{path: "b.txt", added: 0, removed: 0, lines: []} = b
+  end
+
+  test "a huge diff keeps its counts and drops the lines past the cap", %{tmp_dir: dir} do
+    stub_jj(dir)
+    body = Enum.map_join(1..4000, "\n", &"+line #{&1}")
+
+    diff = """
+    diff --git a/big.txt b/big.txt
+    --- a/big.txt
+    +++ b/big.txt
+    @@ -0,0 +1,4000 @@
+    #{body}
+    diff --git a/small.txt b/small.txt
+    --- a/small.txt
+    +++ b/small.txt
+    @@ -1,1 +1,1 @@
+    -a
+    +b
+    """
+
+    assert %VCS{changed: 2, files: [big, small]} = VCS.read(dir, run: jj_runner(diff: diff))
+    assert big.added == 4000
+    assert length(big.lines) == 3000
+    assert %{added: 1, removed: 1, lines: []} = small
+  end
+
   test "a failing command yields no badge", %{tmp_dir: dir} do
     stub_git(dir)
 
@@ -119,6 +177,19 @@ defmodule Yach.VCSTest do
     assert String.ends_with?(text, " ±12")
   end
 
+  @jj_diff """
+  diff --git a/a.txt b/a.txt
+  index de98044..a7bc997 100644
+  --- a/a.txt
+  +++ b/a.txt
+  @@ -1,1 +1,1 @@
+  -old
+  +new
+  diff --git a/old.txt b/b.txt
+  rename from old.txt
+  rename to b.txt
+  """
+
   defp stub_git(dir), do: File.mkdir_p!(Path.join(dir, ".git"))
   defp stub_jj(dir), do: File.mkdir_p!(Path.join(dir, ".jj"))
 
@@ -127,7 +198,7 @@ defmodule Yach.VCSTest do
 
     fn
       "jj", ["log", "-r", "@", "--no-graph" | _], _cwd -> {:ok, bookmarks <> "\tzkmvqprs\n"}
-      "jj", ["diff", "--summary"], _cwd -> {:ok, "M a.txt\nA b.txt\n"}
+      "jj", ["diff", "--git"], _cwd -> {:ok, Keyword.get(opts, :diff, @jj_diff)}
       cmd, args, _cwd -> flunk("unexpected #{cmd} #{inspect(args)}")
     end
   end

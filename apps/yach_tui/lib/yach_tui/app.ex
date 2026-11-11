@@ -114,6 +114,7 @@ defmodule YachTui.App do
          {:ok, client_id} <- Session.attach_client(root) do
       Map.merge(state, %{
         client_id: client_id,
+        vcs: Session.vcs(root),
         ask_trust?: Yach.ProjectTrust.needs_prompt?(info.cwd)
       })
     end

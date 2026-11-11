@@ -21,6 +21,7 @@ defmodule YachTui.Commands do
     {"/agents", :agents, "view or stop the team's agents (Ctrl-O)"},
     {"/jobs", :jobs, "view the output of background jobs or kill them"},
     {"/panels", :panels, "view, activate or deactivate panels"},
+    {"/diff", :diff, "show or hide the diff panel"},
     {"/login", :login, "sign in to a provider (or /login <ChatGPT redirect url>)"},
     {"/logout", :logout, "sign out of a provider"},
     {"/quit", :quit, "exit"},
@@ -40,6 +41,7 @@ defmodule YachTui.Commands do
           | :agents
           | :jobs
           | :panels
+          | :diff
           | {:login, String.t()}
           | :logout
           | :quit

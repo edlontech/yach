@@ -15,6 +15,8 @@ defmodule YachTui.SessionCase do
     Sandbox.mode(Yach.Repo, {:shared, self()})
     Mimic.set_mimic_global()
     Mimic.stub(YachTui.Alert, :send, fn _title, _body -> :ok end)
+    # Sessions run inside this repository; its working copy must not reach the screen.
+    Mimic.stub(Yach.VCS, :read, fn _cwd -> %Yach.VCS{} end)
     :ok
   end
 
