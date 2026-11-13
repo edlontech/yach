@@ -21,14 +21,14 @@ defmodule YachTui.UsageTest do
     rows = [
       %Row{id: "u1", message: Message.user("hi")},
       assistant("a1", %{
-        "input_tokens" => 100,
+        "input_tokens" => 1000,
         "output_tokens" => 50,
         "cache_read_input_tokens" => 800,
         "cache_creation_input_tokens" => 100,
         "total_cost" => 0.01
       }),
       assistant("a2", %{
-        "input_tokens" => 200,
+        "input_tokens" => 1200,
         "output_tokens" => 100,
         "cache_read_input_tokens" => 1000,
         "total_cost" => 0.02
@@ -44,7 +44,7 @@ defmodule YachTui.UsageTest do
     assert Usage.context_percent(usage) == 1
   end
 
-  test "counts cache reads inside input_tokens for providers other than Anthropic" do
+  test "counts cache reads inside input_tokens" do
     usage =
       Usage.from_history(
         [

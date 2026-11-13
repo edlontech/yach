@@ -122,28 +122,17 @@ defmodule Yach.Session.Compaction do
     end
   end
 
-  @doc "Normalizes usage, including cache tokens for Anthropic and Amazon Bedrock."
+  @doc "Tokens a request's usage reports as prompt plus output."
   @spec context_tokens(map(), String.t()) :: non_neg_integer()
   def context_tokens(usage, model),
     do: prompt_tokens(usage, model) + Map.get(usage, "output_tokens", 0)
 
   @doc """
-  Tokens the request sent as prompt. Anthropic and Amazon Bedrock report cache
-  reads and writes outside `input_tokens`; other providers count them inside it.
+  Tokens the request sent as prompt. `Sycophant.Usage` reports `input_tokens`
+  as the full prompt on every provider, cache reads and writes included.
   """
   @spec prompt_tokens(map(), String.t()) :: non_neg_integer()
-  def prompt_tokens(usage, model) do
-    provider = model |> Yach.Models.catalog_spec() |> String.split(":", parts: 2) |> hd()
-
-    keys =
-      if provider in ["anthropic", "amazon_bedrock"] do
-        ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
-      else
-        ["input_tokens"]
-      end
-
-    Enum.sum(Enum.map(keys, &Map.get(usage, &1, 0)))
-  end
+  def prompt_tokens(usage, _model), do: Map.get(usage, "input_tokens", 0)
 
   @doc "Whether measured context has reached the configured fraction of the model window."
   @spec due?([Message.t()], String.t()) :: boolean()

@@ -35,9 +35,9 @@ defmodule Yach.UsageTest do
            } = record
   end
 
-  test "normalizes anthropic cache tokens into input" do
+  test "stores anthropic input_tokens as the full prompt without adding cache tokens again" do
     usage = %{
-      "input_tokens" => 10,
+      "input_tokens" => 45,
       "cache_read_input_tokens" => 30,
       "cache_creation_input_tokens" => 5
     }

@@ -90,7 +90,7 @@ defmodule Yach.Session.CompactionTest do
     assert Compaction.estimate(%Row{message: Message.user(parts)}) == 1 + 1_600
   end
 
-  test "context accounting adds provider caches and estimates only after the latest usage" do
+  test "context accounting counts cache tokens once and estimates only after the latest usage" do
     usage = %{
       "input_tokens" => 100,
       "output_tokens" => 20,
@@ -98,8 +98,9 @@ defmodule Yach.Session.CompactionTest do
       "cache_creation_input_tokens" => 40
     }
 
-    assert Compaction.context_tokens(usage, "anthropic:claude-haiku-4-5") == 190
-    assert Compaction.context_tokens(usage, "amazon_bedrock:any") == 190
+    assert Compaction.context_tokens(usage, "anthropic:claude-haiku-4-5") == 120
+    assert Compaction.context_tokens(usage, "claude:claude-haiku-4-5") == 120
+    assert Compaction.context_tokens(usage, "amazon_bedrock:any") == 120
     assert Compaction.context_tokens(usage, "openai:gpt-4o-mini") == 120
     assert Compaction.context_tokens(%{}, "openai:gpt-4o-mini") == 0
 
@@ -111,7 +112,7 @@ defmodule Yach.Session.CompactionTest do
     tail = %Row{id: "tail", message: Message.user("12345678")}
     marker = %Row{id: "m", message: Compaction.marker("summary", :auto, nil, nil)}
     assert Compaction.context_size([used, tail], "openai:gpt-4o-mini") == 122
-    assert Compaction.context_size([used, used, tail], "anthropic:claude-haiku-4-5") == 192
+    assert Compaction.context_size([used, used, tail], "anthropic:claude-haiku-4-5") == 122
     assert Compaction.context_size([used, marker, tail], "openai:gpt-4o-mini") == nil
     assert Compaction.context_size([marker, used, tail], "openai:gpt-4o-mini") == 122
     assert Compaction.context_size([tail], "openai:gpt-4o-mini") == nil
@@ -267,7 +268,7 @@ defmodule Yach.Session.CompactionConfigTest do
           }
       }
 
-      assert Compaction.due?([cached], model) == String.starts_with?(model, "anthropic:")
+      refute Compaction.due?([cached], model)
     end
 
     put_settings([{"compaction.threshold", "0.5"}])
