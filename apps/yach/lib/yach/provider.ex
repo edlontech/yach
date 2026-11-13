@@ -31,7 +31,8 @@ defmodule Yach.Provider do
   `reasoning_effort:` is sent only when LLMDB does not mark the model as
   non-reasoning. For Anthropic it also raises `max_tokens` to the model's
   output limit, since the thinking budget must fit below it and Sycophant
-  defaults to 4096.
+  defaults to 4096, and sets `reasoning_summary: :auto`, since Claude Opus
+  4.7 and later otherwise return thinking blocks with empty text.
 
   `tool_choice:` optionally controls tool selection without changing the
   advertised tools. When nil or omitted, the provider's default applies.
@@ -170,7 +171,7 @@ defmodule Yach.Provider do
         []
 
       {:ok, %{provider: :anthropic, limits: %{output: max}}} when is_integer(max) ->
-        [reasoning_effort: level, max_tokens: max]
+        [reasoning_effort: level, max_tokens: max, reasoning_summary: :auto]
 
       _ ->
         [reasoning_effort: level]

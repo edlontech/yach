@@ -222,6 +222,20 @@ defmodule Yach.ProviderTest do
       assert opts[:max_tokens] == 64_000
     end
 
+    test "asks Anthropic models for summarized thinking text" do
+      {:ok, _} = request("anthropic:claude-opus-4-7", :high)
+      assert_receive {:opts, opts}
+      assert opts[:reasoning_summary] == :auto
+
+      {:ok, _} = request("openai:gpt-5", :high)
+      assert_receive {:opts, opts}
+      refute Keyword.has_key?(opts, :reasoning_summary)
+
+      {:ok, _} = request("anthropic:claude-opus-4-7", nil)
+      assert_receive {:opts, opts}
+      refute Keyword.has_key?(opts, :reasoning_summary)
+    end
+
     test "is dropped for non-reasoning models and when unset" do
       {:ok, _} = request("openai:gpt-4o-mini", :high)
       assert_receive {:opts, opts}
