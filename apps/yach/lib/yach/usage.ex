@@ -4,8 +4,8 @@ defmodule Yach.Usage do
 
   `Yach.Provider.request/5` records each successful call that reports usage,
   attributed to the call's kind, session and working directory. Model specs
-  starting with `chatgpt:` are covered by the ChatGPT plan, so their cost is
-  kept apart from real spend.
+  starting with `chatgpt:` or `claude:` are covered by a ChatGPT or Claude
+  plan, so their cost is kept apart from real spend.
 
   `report/1` aggregates the history for a period. Days are local calendar
   days, computed by SQLite from the stored UTC timestamps.
@@ -70,7 +70,7 @@ defmodule Yach.Usage do
         cache_read_tokens: Map.get(usage, "cache_read_input_tokens", 0),
         cache_write_tokens: Map.get(usage, "cache_creation_input_tokens", 0),
         reasoning_tokens: Map.get(usage, "reasoning_tokens", 0),
-        plan: String.starts_with?(model, "chatgpt:")
+        plan: String.starts_with?(model, ["chatgpt:", "claude:"])
       })
 
     case %UsageRecord{} |> UsageRecord.changeset(attrs) |> Repo.insert() do

@@ -7,7 +7,9 @@ defmodule Yach.Provider do
   alias Sycophant.Error.Provider.SubscriptionError
   alias Sycophant.Error.Provider.Timeout
   alias Sycophant.Error.Unknown.Unknown
+  alias Yach.Auth.Claude.Version
   alias Yach.Error.Provider.ChatGPT
+  alias Yach.Error.Provider.Claude
   alias Yach.Error.Provider.RequestFailed
 
   @doc """
@@ -15,7 +17,9 @@ defmodule Yach.Provider do
 
   `opts` must carry `tools:`, the plain specs the session's snapshot exposes;
   only those are advertised to the model. `chatgpt:` models use the ChatGPT
-  session's access token; other models keep their configured credentials.
+  session's access token and `claude:` models the Claude plan's, which
+  `Yach.Auth.Claude.Request` turns into a Claude Code request; other models
+  keep their configured credentials.
 
   `session:` is a stable id for the conversation, used as the prompt cache
   key so consecutive turns hit the provider's cache. The ChatGPT plan route
@@ -96,6 +100,25 @@ defmodule Yach.Provider do
     end
   end
 
+  defp dispatch("claude:" <> id, system_prompt, history, stream, opts, extra) do
+    with :ok <- claude_version(),
+         {:ok, token} <- Yach.Auth.Claude.access_token(),
+         {:error, %RequestFailed{cause: %AuthenticationFailed{}} = failed} <-
+           generate(
+             "anthropic:" <> id,
+             system_prompt,
+             history,
+             stream,
+             opts,
+             [credentials: %{oauth_token: token}] ++ extra
+           ) do
+      {:error, %{failed | cause: %Claude{reason: :relogin}}}
+    else
+      {:error, %Claude{} = cause} -> {:error, %RequestFailed{cause: cause}}
+      result -> result
+    end
+  end
+
   defp dispatch(model, system_prompt, history, stream, opts, extra),
     do: generate(model, system_prompt, history, stream, opts, extra)
 
@@ -151,6 +174,13 @@ defmodule Yach.Provider do
 
       _ ->
         [reasoning_effort: level]
+    end
+  end
+
+  defp claude_version do
+    case Version.override() do
+      {:error, :invalid} -> {:error, %Claude{reason: :invalid_version}}
+      _valid_or_unset -> :ok
     end
   end
 

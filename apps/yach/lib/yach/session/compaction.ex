@@ -133,8 +133,10 @@ defmodule Yach.Session.Compaction do
   """
   @spec prompt_tokens(map(), String.t()) :: non_neg_integer()
   def prompt_tokens(usage, model) do
+    provider = model |> Yach.Models.catalog_spec() |> String.split(":", parts: 2) |> hd()
+
     keys =
-      if hd(String.split(model, ":", parts: 2)) in ["anthropic", "amazon_bedrock"] do
+      if provider in ["anthropic", "amazon_bedrock"] do
         ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
       else
         ["input_tokens"]

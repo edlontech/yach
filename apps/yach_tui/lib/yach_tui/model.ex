@@ -172,8 +172,9 @@ defmodule YachTui.Model do
              {:ok, boolean() | String.t() | [String.t()]} | {:error, :cancelled}}
           | {:trust, Path.t()}
           | {:check_trust, Path.t()}
-          | {:login, :start | {:complete, String.t()}}
+          | {:login, :start | :claude | {:complete, String.t()}}
           | :logout
+          | {:logout, :claude}
           | {:save_api_key, map(), String.t()}
           | {:adopt_model, atom()}
           | {:delete_api_key, map()}
@@ -594,18 +595,18 @@ defmodule YachTui.Model do
   defp result(m, {:timer, :start}, {:ok, timer}), do: {%{m | timer: timer}, []}
   defp result(m, {:timer, :stop}, _result), do: {%{m | timer: nil}, []}
 
-  defp result(m, {:login, :start}, {:ok, url}) do
+  defp result(m, {:login, start}, {:ok, url}) when start in [:start, :claude] do
     text =
-      "Open this URL to sign in to ChatGPT: #{url}. If the browser cannot reach this " <>
+      "Open this URL to sign in to #{plan_name(start)}: #{url}. If the browser cannot reach this " <>
         "machine, run /login <the address it was redirected to>."
 
     {say(m, text), [{:open_browser, url}]}
   end
 
-  defp result(m, {:login, :start}, {:error, :login_unavailable}),
-    do: {say(m, "ChatGPT sign-in is unavailable, try again"), []}
+  defp result(m, {:login, start}, {:error, :login_unavailable}) when start in [:start, :claude],
+    do: {say(m, "#{plan_name(start)} sign-in is unavailable, try again"), []}
 
-  defp result(m, {:login, :start}, {:error, error}),
+  defp result(m, {:login, start}, {:error, error}) when start in [:start, :claude],
     do: {say(m, message(error)), []}
 
   defp result(m, {:login, {:complete, _url}}, {:error, :invalid_url}),
@@ -619,6 +620,12 @@ defmodule YachTui.Model do
 
   defp result(m, :logout, {:error, :sign_out_failed}),
     do: {say(m, "could not sign out of ChatGPT, try again"), []}
+
+  defp result(m, {:logout, :claude}, :ok),
+    do: {say(m, "signed out of Claude"), []}
+
+  defp result(m, {:logout, :claude}, {:error, :sign_out_failed}),
+    do: {say(m, "could not sign out of Claude, try again"), []}
 
   defp result(m, {:save_api_key, provider, _key}, :ok),
     do:
@@ -680,12 +687,24 @@ defmodule YachTui.Model do
     do: {%{m | turn_started_at: m.turn_started_at || now()}, start_timer(m)}
 
   @doc """
-  Shows the outcome of a ChatGPT sign-in started with `{:login, :start}`, as
-  sent by `Yach.Auth.ChatGPT` to the process that started it. A sign-in with
-  plan usage also adopts a ChatGPT model when the current one is unusable.
+  Shows the outcome of a plan sign-in, as sent to the process that started
+  it by `Yach.Auth.ChatGPT` (`provider` `:chatgpt`, from `{:login, :start}`)
+  or `Yach.Auth.Claude` (`:claude`, from `{:login, :claude}`). A Claude
+  sign-in shows the plan Anthropic reports for the account. A sign-in that
+  grants plan usage also adopts one of its models when the current one is
+  unusable.
   """
-  @spec auth_outcome(t(), term()) :: {t(), [effect()]}
-  def auth_outcome(model, outcome) do
+  @spec auth_outcome(t(), term(), :chatgpt | :claude) :: {t(), [effect()]}
+  def auth_outcome(model, outcome, provider \\ :chatgpt)
+
+  def auth_outcome(model, {:signed_in, %{email: email} = info}, :claude) do
+    text =
+      "signed in to Claude" <> if(email, do: " as #{email}", else: "") <> plan(info[:profile])
+
+    {model |> say(text) |> sync(), [{:adopt_model, :claude}]}
+  end
+
+  def auth_outcome(model, outcome, _provider) do
     effects =
       if match?({:signed_in, %{plan_usage?: true}}, outcome),
         do: [{:adopt_model, :chatgpt}],
@@ -693,6 +712,27 @@ defmodule YachTui.Model do
 
     {model |> say(outcome_text(outcome)) |> sync(), effects}
   end
+
+  defp plan(%{} = profile) do
+    extra = %{true => "extra usage on", false => "extra usage off"}[profile[:extra_usage?]]
+
+    details =
+      [
+        profile[:organization_type],
+        profile[:seat_tier] && "seat #{profile.seat_tier}",
+        profile[:rate_limit_tier] && "rate limit #{profile.rate_limit_tier}",
+        profile[:subscription_status] && "subscription #{profile.subscription_status}",
+        extra
+      ]
+      |> Enum.reject(&is_nil/1)
+
+    if details == [], do: "", else: " (#{Enum.join(details, ", ")})"
+  end
+
+  defp plan(_none), do: ""
+
+  defp plan_name(:claude), do: "Claude"
+  defp plan_name(:start), do: "ChatGPT"
 
   defp outcome_text({:signed_in, %{email: email, plan_usage?: true}}), do: signed_in(email)
 
@@ -1041,8 +1081,10 @@ defmodule YachTui.Model do
   defp picker_enter(:panel, _field, _closed, m), do: {m, [{:open_picker, :panels}]}
 
   defp picker_enter(:login, %{id: :chatgpt}, closed, _m), do: {closed, [{:login, :start}]}
+  defp picker_enter(:login, %{id: :claude}, closed, _m), do: {closed, [{:login, :claude}]}
   defp picker_enter(:login, provider, closed, _m), do: {ask_api_key(closed, provider), []}
   defp picker_enter(:logout, %{id: :chatgpt}, closed, _m), do: {closed, [:logout]}
+  defp picker_enter(:logout, %{id: :claude}, closed, _m), do: {closed, [{:logout, :claude}]}
   defp picker_enter(:logout, provider, closed, _m), do: {closed, [{:delete_api_key, provider}]}
   defp picker_enter(:agents, :root, closed, m), do: {closed, [{:view, m.root_id}]}
 

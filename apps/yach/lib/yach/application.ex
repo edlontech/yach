@@ -1,7 +1,8 @@
 defmodule Yach.Application do
   @moduledoc """
-  Starts the persistent headless runtime after applying migrations and loading
-  API keys stored in the OS keychain (`ApiKey.load/0`).
+  Starts the persistent headless runtime after applying migrations, loading
+  API keys stored in the OS keychain (`ApiKey.load/0`) and registering
+  `Yach.Auth.Claude.Request` as Sycophant's `anthropic` auth strategy.
 
   Before anything else it removes the variables exported by the `erl` launcher
   and the release script (`ROOTDIR`, `BINDIR`, `EMU`, `PROGNAME`, `RELEASE_*`)
@@ -25,6 +26,7 @@ defmodule Yach.Application do
     load_settings()
 
     if Application.get_env(:yach, :load_api_keys, true), do: ApiKey.load()
+    Sycophant.Registry.register_auth!(:anthropic, Yach.Auth.Claude.Request)
 
     Supervisor.start_link(
       [
@@ -32,6 +34,7 @@ defmodule Yach.Application do
         Yach.Permissions.Policies,
         {Task.Supervisor, name: Yach.Auth.Tasks},
         Yach.Auth.ChatGPT,
+        Yach.Auth.Claude,
         Yach.MCP.OAuth,
         Yach.Tool.Registry,
         {Registry, keys: :unique, name: Yach.Codemode.Registry},

@@ -73,6 +73,7 @@ defmodule YachTui.Picker do
     "anthropic" => {:rgb, 215, 119, 87},
     "openai" => {:rgb, 116, 170, 156},
     "chatgpt" => {:rgb, 116, 170, 156},
+    "claude" => {:rgb, 215, 119, 87},
     "google" => :light_blue,
     "xai" => :white,
     "mistral" => :light_red,
@@ -317,6 +318,7 @@ defmodule YachTui.Picker do
   end
 
   defp provider_name("chatgpt"), do: "ChatGPT"
+  defp provider_name("claude"), do: "Claude"
 
   defp provider_name(id) do
     case Enum.find(LLMDB.providers(), &(Atom.to_string(&1.id) == id)) do
@@ -487,7 +489,7 @@ defmodule YachTui.Picker do
 
   @doc """
   Builds the `/login` or `/logout` list from `Yach.Auth.ApiKey.providers/0`
-  entries (plus ChatGPT), keeping their order; each value is the entry.
+  entries (plus the ChatGPT and Claude plans), keeping their order; each value is the entry.
   """
   @spec providers(:login | :logout, [map()]) :: t()
   def providers(kind, providers) do

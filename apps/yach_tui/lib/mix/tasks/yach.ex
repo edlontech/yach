@@ -24,7 +24,8 @@ defmodule Mix.Tasks.Yach do
     * `--cwd` - working directory for a new session; defaults to the
       current directory.
 
-  Sign in to ChatGPT or store a provider API key with `/login`. When no
+  Sign in to ChatGPT or a Claude Pro/Max plan, or store a provider API key,
+  with `/login`. When no
   provider has credentials yet, the TUI opens the `/login` picker on launch
   and a new session starts on a placeholder model, replaced by the first
   model of the provider you sign in to.

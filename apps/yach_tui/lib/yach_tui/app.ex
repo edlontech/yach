@@ -5,7 +5,8 @@ defmodule YachTui.App do
 
   It routes terminal input and session events into the Model, runs the
   effects the Model returns against `Yach.Session`, `Yach.Sessions`,
-  `Yach.Team`, `Yach.Settings`, `Yach.Auth.ChatGPT` and `Yach.Auth.ApiKey`, and
+  `Yach.Team`, `Yach.Settings`, `Yach.Auth.ChatGPT`, `Yach.Auth.Claude` and
+  `Yach.Auth.ApiKey`, and
   feeds each outcome back with `YachTui.Model.effect_result/3`. These are the
   only side effects in the client besides headless measurement.
 
@@ -18,6 +19,7 @@ defmodule YachTui.App do
   alias ExRatatui.Event
   alias Yach.Auth.ApiKey
   alias Yach.Auth.ChatGPT
+  alias Yach.Auth.Claude
   alias Yach.MCP.Catalog
   alias Yach.Session
   alias Yach.Sessions
@@ -76,6 +78,11 @@ defmodule YachTui.App do
 
   def handle_info({ChatGPT, outcome}, model) do
     {model, effects} = Model.auth_outcome(model, outcome)
+    {:noreply, run(model, effects)}
+  end
+
+  def handle_info({Claude, outcome}, model) do
+    {model, effects} = Model.auth_outcome(model, outcome, :claude)
     {:noreply, run(model, effects)}
   end
 
@@ -212,12 +219,18 @@ defmodule YachTui.App do
   end
 
   defp execute({:login, :start}, _model), do: ChatGPT.start_login(self())
-  defp execute({:login, {:complete, url}}, _model), do: ChatGPT.complete_login(url)
+  defp execute({:login, :claude}, _model), do: Claude.start_login(self())
+  defp execute({:login, {:complete, url}}, _model), do: complete_login(url)
   defp execute(:logout, _model), do: ChatGPT.logout()
-  defp execute({:open_picker, :login}, _model), do: [chat_gpt() | ApiKey.providers()]
+  defp execute({:logout, :claude}, _model), do: Claude.logout()
+  defp execute({:open_picker, :login}, _model), do: [chat_gpt(), claude() | ApiKey.providers()]
 
   defp execute({:open_picker, :logout}, _model),
-    do: Enum.filter([chat_gpt() | ApiKey.providers()], &(&1.source in [:signed_in, :keychain]))
+    do:
+      Enum.filter(
+        [chat_gpt(), claude() | ApiKey.providers()],
+        &(&1.source in [:signed_in, :keychain])
+      )
 
   defp execute({:save_api_key, provider, key}, _model), do: ApiKey.put(provider.id, key)
   defp execute({:delete_api_key, provider}, _model), do: ApiKey.delete(provider.id)
@@ -278,6 +291,19 @@ defmodule YachTui.App do
   defp chat_gpt do
     source = if match?({:signed_in, _}, ChatGPT.status()), do: :signed_in
     %{id: :chatgpt, name: "ChatGPT (subscription)", env: nil, source: source}
+  end
+
+  defp claude do
+    source = if match?({:signed_in, _}, Claude.status()), do: :signed_in
+    %{id: :claude, name: "Claude Pro/Max (subscription)", env: nil, source: source}
+  end
+
+  # A pasted redirect URL belongs to whichever sign-in is waiting for it.
+  defp complete_login(url) do
+    with {:error, claude} <- Claude.complete_login(url),
+         {:error, :no_pending_login} <- ChatGPT.complete_login(url) do
+      {:error, claude}
+    end
   end
 
   defp command_list(model) do
