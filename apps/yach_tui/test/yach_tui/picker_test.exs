@@ -323,37 +323,66 @@ defmodule YachTui.PickerTest do
     assert label =~ "linear  global  needs_auth  0 tools  sign-in required"
   end
 
-  test "agents list the root first, then members with parent, status and cost" do
-    usage = &%{cost: &1, input_tokens: 0, output_tokens: 0}
+  describe "agents" do
+    setup do
+      member = fn handle, agent, parent, status, cost ->
+        %{
+          handle: handle,
+          session_id: "s-" <> handle,
+          agent: agent,
+          color: "#ff8800",
+          parent: parent,
+          status: status,
+          usage: %{cost: cost, input_tokens: 0, output_tokens: 0}
+        }
+      end
 
-    roster = [
-      %{
-        handle: "lead-1",
-        session_id: "s-lead",
-        agent: "lead",
-        parent: :root,
-        status: :generating,
-        usage: usage.(1.5)
-      },
-      %{
-        handle: "engineer-1",
-        session_id: "s-eng",
-        agent: "engineer",
-        parent: "lead-1",
-        status: :stopped,
-        usage: usage.(nil)
-      }
-    ]
+      roster = [
+        member.("engineer-1", "engineer", :root, :idle, nil),
+        member.("lead-1", "lead", :root, :generating, 1.5),
+        member.("engineer-2", "engineer", "lead-1", :stopped, nil)
+      ]
 
-    picker = Picker.agents(roster)
-    assert picker.kind == :agents
-    assert [:root | ^roster] = Enum.map(picker.items, &elem(&1, 1))
+      %{roster: roster}
+    end
 
-    assert labels(picker) == [
-             "root",
-             "lead-1 (lead) generating $1.50",
-             "engineer-1 (engineer) stopped $-  under lead-1"
-           ]
+    test "list the root, then active and idle members under headers", %{roster: roster} do
+      [idle, lead, stopped] = roster
+      picker = Picker.agents(roster)
+      assert picker.kind == :agents
+      assert picker.selected == 0
+
+      assert Enum.map(picker.items, &elem(&1, 1)) == [
+               :root,
+               :header,
+               lead,
+               :header,
+               idle,
+               stopped
+             ]
+
+      assert labels(picker) == [
+               "root",
+               "active (1)",
+               "lead-1 (lead) generating $1.50",
+               "idle / finished (2)",
+               "engineer-1 (engineer) idle $-",
+               "engineer-2 (engineer) stopped $-  under lead-1"
+             ]
+    end
+
+    test "paint the handle in its agent's color and the status by state", %{roster: roster} do
+      [_root, _header, {%{lines: [line]}, _lead} | _rest] = Picker.agents(roster).items
+      [handle, _agent, status | _cost] = line.spans
+      assert handle.style.fg == {:rgb, 255, 136, 0}
+      assert status.style.fg == :yellow
+    end
+
+    test "filtering keeps only the headers of matching sections", %{roster: roster} do
+      picker = Picker.filter(Picker.agents(roster), "engineer-")
+      assert labels(picker) |> hd() == "idle / finished (2)"
+      assert picker.selected == 1
+    end
   end
 
   test "an empty picker has no selected value" do

@@ -257,7 +257,7 @@ defmodule YachTui.PopupCommandsTest do
     press(pid, "down")
     press(pid, "x", ["ctrl"])
     assert_screen(pid, "engineer-1 (engineer) stopped")
-    assert state(pid).picker.selected == 1
+    assert state(pid).picker.selected == 2
     assert [%{status: :stopped}] = Yach.Team.roster(root)
   end
 

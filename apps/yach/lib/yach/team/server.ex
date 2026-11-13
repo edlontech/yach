@@ -258,6 +258,7 @@ defmodule Yach.Team.Server do
           handle: m.handle,
           session_id: id,
           agent: m.agent,
+          color: m.color,
           parent:
             if(m.parent_id == state.root_id,
               do: :root,

@@ -790,6 +790,7 @@ defmodule YachTui.ModelTest do
           handle: handle,
           session_id: id,
           agent: "engineer",
+          color: nil,
           parent: :root,
           status: status,
           usage: %{cost: 0.0123, input_tokens: 10, output_tokens: 5}
@@ -810,8 +811,9 @@ defmodule YachTui.ModelTest do
       {picked, []} = Model.effect_result(m, {:open_picker, :agents}, roster)
       assert {picked.focus, picked.picker.kind} == {:picker, :agents}
 
-      assert Enum.map(picked.picker.items, &elem(&1, 0)) == [
+      assert Enum.map(picked.picker.items, &Picker.plain(elem(&1, 0))) == [
                "root",
+               "idle / finished (2)",
                "engineer-1 (engineer) idle $0.0123",
                "engineer-2 (engineer) stopped $0.0123"
              ]
@@ -842,9 +844,9 @@ defmodule YachTui.ModelTest do
       {picked, []} = Model.effect_result(picked, {:stop_agent, "engineer-1"}, :ok)
       refreshed = [member.("engineer-1", "mate-1", :stopped) | tl(roster)]
       {picked, []} = Model.effect_result(picked, {:open_picker, :agents}, refreshed)
-      assert picked.picker.selected == 1
+      assert picked.picker.selected == 2
 
-      assert Picker.plain(elem(Enum.at(picked.picker.items, 1), 0)) =~
+      assert Picker.plain(elem(Enum.at(picked.picker.items, 2), 0)) =~
                "engineer-1 (engineer) stopped"
 
       {failed, []} = Model.effect_result(picked, {:stop_agent, "engineer-9"}, {:error, :unknown})

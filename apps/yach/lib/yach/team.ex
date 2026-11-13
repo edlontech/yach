@@ -62,7 +62,8 @@ defmodule Yach.Team do
     do: GenServer.call(team(session_id), {:stop, session_id, handle}, :infinity)
 
   @doc """
-  The whole team, excluding the root, in spawn order, with their `Yach.Usage.totals/1`.
+  The whole team, excluding the root, in spawn order, with their `Yach.Usage.totals/1`
+  and their agent's `#rrggbb` color or nil.
   `status` is the session status, or `:waiting_slot` while its model request
   waits for a generation slot and `:asking` while it has a dialog open.
   """
@@ -71,6 +72,7 @@ defmodule Yach.Team do
             handle: handle(),
             session_id: String.t(),
             agent: String.t(),
+            color: String.t() | nil,
             parent: handle() | :root,
             status: atom(),
             usage: Yach.Usage.session_total()

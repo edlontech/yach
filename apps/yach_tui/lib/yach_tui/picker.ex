@@ -81,6 +81,16 @@ defmodule YachTui.Picker do
     "meta" => :light_cyan
   }
   @fallback_colors [:cyan, :magenta, :light_green, :light_yellow, :light_blue, :light_red]
+  @busy %Style{fg: :yellow}
+  @agent_status %{
+    generating: @busy,
+    running_tools: @busy,
+    compacting: @busy,
+    waiting_slot: %Style{fg: :yellow, modifiers: [:dim]},
+    asking: %Style{fg: :magenta, modifiers: [:bold]},
+    idle: %Style{fg: :green},
+    stopped: @dim
+  }
   @prompt_preview 120
 
   @doc """
@@ -112,20 +122,62 @@ defmodule YachTui.Picker do
 
   @doc """
   Builds the team picker from `Yach.Team.roster/1`: a `"root"` row (value
-  `:root`) first, then each member in spawn order as
+  `:root`) first, then the members under an `active` header and an
+  `idle / finished` header (idle or stopped), each section in spawn order and
+  left out when empty. A member row reads
   `<handle> (<agent>) <status> $<cost>`, followed by `under <parent>` when
-  its parent is not the root; the value is the roster entry. Unpriced cost
+  its parent is not the root, with the handle in its agent's color and the
+  status coloured by state; the value is the roster entry. Unpriced cost
   shows as `$-`, like the team widget.
   """
   @spec agents([map()]) :: t()
   def agents(roster) do
-    items = [{"root", :root} | for(member <- roster, do: {agent_label(member), member})]
+    items = agent_rows([:root | roster])
     %__MODULE__{items: items, all: items, kind: :agents}
   end
 
+  defp agent_rows(values) do
+    {root, members} = Enum.split_with(values, &(&1 == :root))
+    {done, active} = Enum.split_with(members, &(&1.status in [:idle, :stopped]))
+    root = for :root <- root, do: {Text.new([Line.new([Span.new("root", style: @bold)])]), :root}
+
+    root ++
+      agent_section("active", %Style{fg: :yellow, modifiers: [:bold]}, active) ++
+      agent_section("idle / finished", %Style{modifiers: [:bold, :dim]}, done)
+  end
+
+  defp agent_section(_title, _style, []), do: []
+
+  defp agent_section(title, style, members) do
+    header = Text.new([Line.new([Span.new("#{title} (#{length(members)})", style: style)])])
+    [{header, :header} | Enum.map(members, &{agent_label(&1), &1})]
+  end
+
   defp agent_label(member) do
-    under = if member.parent == :root, do: "", else: "  under #{member.parent}"
-    "#{member.handle} (#{member.agent}) #{member.status} #{money(member.usage.cost)}" <> under
+    under =
+      if member.parent == :root,
+        do: [],
+        else: [Span.new("  under #{member.parent}", style: @dim)]
+
+    Text.new([
+      Line.new(
+        [
+          Span.new(member.handle, style: agent_color(member.color)),
+          Span.new(" (#{member.agent}) ", style: @dim),
+          Span.new(to_string(member.status),
+            style: Map.get(@agent_status, member.status, %Style{})
+          ),
+          Span.new(" " <> money(member.usage.cost), style: @dim)
+        ] ++ under
+      )
+    ])
+  end
+
+  defp agent_color(nil), do: @bold
+
+  defp agent_color("#" <> hex) do
+    {:ok, <<r, g, b>>} = Base.decode16(hex, case: :mixed)
+    %Style{fg: {:rgb, r, g, b}, modifiers: [:bold]}
   end
 
   @doc """
@@ -649,6 +701,20 @@ defmodule YachTui.Picker do
       end)
       |> with_headers()
 
+    %{picker | items: items, selected: first_selectable(items)}
+  end
+
+  # Agent sections are rebuilt so their headers and counts follow the matches.
+  defp refilter(%__MODULE__{kind: :agents} = picker) do
+    query = String.downcase(picker.query)
+
+    values =
+      for {label, value} = item <- picker.all,
+          selectable?(item),
+          String.downcase(plain(label)) =~ query,
+          do: value
+
+    items = agent_rows(values)
     %{picker | items: items, selected: first_selectable(items)}
   end
 
