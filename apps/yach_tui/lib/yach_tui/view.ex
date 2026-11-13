@@ -29,6 +29,7 @@ defmodule YachTui.View do
   alias YachTui.PanelView
   alias YachTui.Picker
   alias YachTui.Question
+  alias YachTui.Selection
   alias YachTui.StatusLine
   alias YachTui.TodoView
   alias YachTui.Transcript
@@ -68,6 +69,7 @@ defmodule YachTui.View do
       panes = Model.panes(model, rows)
 
       transcript_rows(model, panes.transcript) ++
+        selection_rows(model) ++
         diff_rows(model, panes.diff) ++
         [
           {%Textarea{
@@ -198,6 +200,12 @@ defmodule YachTui.View do
 
     [{list_widget, list} | scrollbar(Transcript.total_height(t), t.scroll, bar)]
   end
+
+  # A style-only block keeps the cells' text and reverses their colors.
+  defp selection_rows(%Model{selection: nil}), do: []
+
+  defp selection_rows(%Model{selection: selection}),
+    do: for(rect <- Selection.rects(selection), do: {%Block{style: @selected}, rect})
 
   defp diff_rows(_model, nil), do: []
 

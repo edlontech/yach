@@ -8,7 +8,9 @@ defmodule YachTui.App do
   `Yach.Team`, `Yach.Settings`, `Yach.Auth.ChatGPT`, `Yach.Auth.Claude` and
   `Yach.Auth.ApiKey`, and
   feeds each outcome back with `YachTui.Model.effect_result/3`. These are the
-  only side effects in the client besides headless measurement.
+  only side effects in the client besides headless measurement. A finished
+  text selection redraws the frame headlessly and hands the selected text to
+  `YachTui.Clipboard`.
 
   Options: `session_id` (required), `login` (open the `/login` picker on
   launch), plus `test_mode` and `name`, which pass through to the ex_ratatui
@@ -25,8 +27,10 @@ defmodule YachTui.App do
   alias Yach.Sessions
   alias YachTui.Alert
   alias YachTui.Browser
+  alias YachTui.Clipboard
   alias YachTui.Commands
   alias YachTui.Model
+  alias YachTui.Selection
   alias YachTui.View
 
   @event_batch 100
@@ -57,8 +61,10 @@ defmodule YachTui.App do
     {reply, run(model, effects)}
   end
 
-  def handle_event(%Event.Mouse{} = mouse, model),
-    do: {:noreply, Model.handle_mouse(model, mouse)}
+  def handle_event(%Event.Mouse{} = mouse, model) do
+    {model, effects} = Model.handle_mouse(model, mouse)
+    {:noreply, run(model, effects)}
+  end
 
   def handle_event(%Event.Paste{content: content}, model) do
     {model, effects} = Model.paste(model, content)
@@ -237,8 +243,25 @@ defmodule YachTui.App do
   defp execute({:adopt_model, _provider}, _model), do: Yach.Models.available()
   defp execute({:open_browser, url}, _model), do: Browser.open(url)
   defp execute({:alert, title, body}, _model), do: Alert.send(title, body)
+  defp execute({:copy, selection}, model), do: copy(selection, model)
   defp execute({:timer, :start}, _model), do: :timer.send_interval(1_000, :tick)
   defp execute({:timer, :stop}, model), do: :timer.cancel(model.timer)
+
+  # Redraws the frame headlessly to read the selected cells, the same way
+  # `YachTui.Measure` reads widget heights.
+  defp copy(selection, %Model{width: width, height: height} = model) do
+    with terminal when is_reference(terminal) <- ExRatatui.init_test_terminal(width, height),
+         :ok <-
+           ExRatatui.draw(
+             terminal,
+             View.render(model, %ExRatatui.Frame{width: width, height: height})
+           ),
+         screen when is_binary(screen) <- ExRatatui.get_buffer_content(terminal) do
+      text = Selection.text(selection, screen)
+      if text != "", do: Clipboard.copy(text)
+      {:ok, text}
+    end
+  end
 
   defp panels(model) do
     case Session.panels(model.root_id) do

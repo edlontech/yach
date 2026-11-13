@@ -9,6 +9,7 @@ defmodule YachTui.ModelTest do
   alias Yach.Error.Invalid.SessionNotFound
   alias YachTui.Model
   alias YachTui.Picker
+  alias YachTui.Selection
   alias YachTui.Transcript
 
   @call %ToolCall{id: "c1", name: "read", arguments: %{"path" => "a.ex"}}
@@ -331,46 +332,70 @@ defmodule YachTui.ModelTest do
       bottom = m.transcript.scroll
       assert bottom > 0
 
-      m = Model.handle_mouse(m, mouse("scroll_up", "", 0, 0))
+      {m, []} = Model.handle_mouse(m, mouse("scroll_up", "", 0, 0))
       assert m.transcript.scroll == bottom - 3
       refute m.transcript.follow?
 
-      m = Model.handle_mouse(m, mouse("scroll_down", "", 0, 0))
+      {m, []} = Model.handle_mouse(m, mouse("scroll_down", "", 0, 0))
       assert m.transcript.scroll == bottom
       assert m.transcript.follow?
     end
 
     test "scrolling past either end clamps", %{m: m} do
       m =
-        Enum.reduce(1..20, m, fn _, m -> Model.handle_mouse(m, mouse("scroll_up", "", 0, 0)) end)
+        Enum.reduce(1..20, m, fn _, m ->
+          elem(Model.handle_mouse(m, mouse("scroll_up", "", 0, 0)), 0)
+        end)
 
       assert m.transcript.scroll == 0
 
       m =
-        Enum.reduce(1..40, m, fn _, m -> Model.handle_mouse(m, mouse("scroll_down", "", 0, 0)) end)
+        Enum.reduce(1..40, m, fn _, m ->
+          elem(Model.handle_mouse(m, mouse("scroll_down", "", 0, 0)), 0)
+        end)
 
       assert m.transcript.follow?
       assert m.transcript.scroll == Transcript.total_height(m.transcript) - m.transcript.viewport
     end
 
     test "clicking and dragging the scrollbar column jumps to that row", %{m: m} do
-      m = Model.handle_mouse(m, mouse("down", "left", 79, 0))
+      {m, []} = Model.handle_mouse(m, mouse("down", "left", 79, 0))
       assert m.transcript.scroll == 0
 
-      m = Model.handle_mouse(m, mouse("drag", "left", 79, m.transcript.viewport - 1))
+      {m, []} = Model.handle_mouse(m, mouse("drag", "left", 79, m.transcript.viewport - 1))
       assert m.transcript.follow?
       assert m.transcript.scroll == Transcript.total_height(m.transcript) - m.transcript.viewport
     end
 
     test "mouse events outside the scrollbar column leave the transcript alone", %{m: m} do
-      assert Model.handle_mouse(m, mouse("down", "left", 10, 2)) == m
-      assert Model.handle_mouse(m, mouse("down", "left", 79, m.transcript.viewport)) == m
+      assert {%{transcript: t}, []} = Model.handle_mouse(m, mouse("down", "left", 10, 2))
+      assert t == m.transcript
+      assert Model.handle_mouse(m, mouse("down", "left", 79, m.transcript.viewport)) == {m, []}
     end
 
     test "a popup keeps the transcript still", %{m: m} do
       m = %{m | picker: Picker.models([%{spec: "fake:m", name: "fake"}], "fake:m")}
-      assert Model.handle_mouse(m, mouse("scroll_up", "", 0, 0)) == m
-      assert Model.handle_mouse(m, mouse("down", "left", 79, 0)) == m
+      assert Model.handle_mouse(m, mouse("scroll_up", "", 0, 0)) == {m, []}
+      assert Model.handle_mouse(m, mouse("down", "left", 79, 0)) == {m, []}
+      assert Model.handle_mouse(m, mouse("down", "left", 10, 2)) == {m, []}
+    end
+
+    test "dragging over the transcript selects text and releasing copies it", %{m: m} do
+      {m, []} = Model.handle_mouse(m, mouse("down", "left", 10, 2))
+      {m, []} = Model.handle_mouse(m, mouse("drag", "left", 200, 4))
+      assert %Selection{anchor: {10, 2}, cursor: {78, 4}} = m.selection
+
+      {m, [{:copy, %Selection{anchor: {10, 2}, cursor: {78, 4}}} = copy]} =
+        Model.handle_mouse(m, mouse("up", "left", 200, 4))
+
+      assert m.selection == nil
+      {m, []} = Model.effect_result(m, copy, {:ok, "notice 1"})
+      assert m.notice == "copied 8 characters"
+    end
+
+    test "a click without a drag copies nothing", %{m: m} do
+      {m, []} = Model.handle_mouse(m, mouse("down", "left", 10, 2))
+      assert {%{selection: nil}, []} = Model.handle_mouse(m, mouse("up", "left", 10, 2))
     end
 
     defp overflowing(m) do
@@ -937,8 +962,8 @@ defmodule YachTui.ModelTest do
 
     test "the wheel scrolls the panel under the pointer", %{m: m} do
       m = with_diff(m)
-      assert Model.handle_mouse(m, mouse("scroll_down", "", 70, 5)).diff_scroll == 3
-      assert Model.handle_mouse(m, mouse("scroll_down", "", 10, 5)).diff_scroll == 0
+      assert {%{diff_scroll: 3}, []} = Model.handle_mouse(m, mouse("scroll_down", "", 70, 5))
+      assert {%{diff_scroll: 0}, []} = Model.handle_mouse(m, mouse("scroll_down", "", 10, 5))
     end
 
     test "with the panel on top the scrollbar column starts below it", %{m: m} do
@@ -948,9 +973,10 @@ defmodule YachTui.ModelTest do
       bottom = m.transcript.scroll
       assert bottom > 0
 
-      top = Model.handle_mouse(m, mouse("down", "left", 79, 8))
+      {top, []} = Model.handle_mouse(m, mouse("down", "left", 79, 8))
       assert top.transcript.scroll == 0
-      assert Model.handle_mouse(top, mouse("down", "left", 79, 19)).transcript.scroll == bottom
+      {m, []} = Model.handle_mouse(top, mouse("down", "left", 79, 19))
+      assert m.transcript.scroll == bottom
     end
 
     test "/diff toggles the setting", %{m: m} do

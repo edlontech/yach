@@ -9,6 +9,7 @@ defmodule YachTui.AppTest do
   use YachTui.SessionCase, async: false
 
   alias ExRatatui.Event.Key
+  alias ExRatatui.Event.Mouse
   alias ExRatatui.Runtime
   alias Yach.Session
 
@@ -74,6 +75,31 @@ defmodule YachTui.AppTest do
              "wait",
              "second"
            ]
+  end
+
+  test "dragging over a reply copies its text and reports it" do
+    owner = self()
+
+    Mimic.stub(YachTui.Clipboard, :copy, fn text ->
+      send(owner, {:copied, text})
+      :ok
+    end)
+
+    {_id, pid} = start_app()
+
+    submit(pid, "hello")
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 2_000
+    assert_screen(pid, "echo hello")
+
+    rows = pid |> screen() |> String.split("\n")
+    y = Enum.find_index(rows, &(&1 =~ "echo hello"))
+    x = rows |> Enum.at(y) |> :binary.match("echo") |> elem(0)
+
+    for {kind, col} <- [{"down", x}, {"drag", x + 9}, {"up", x + 9}],
+        do: :ok = Runtime.inject_event(pid, %Mouse{kind: kind, button: "left", x: col, y: y})
+
+    assert_receive {:copied, "echo hello"}
+    assert_screen(pid, "copied 10 characters")
   end
 
   test "Esc cancels the running turn and the next prompt works" do

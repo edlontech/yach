@@ -47,6 +47,10 @@ defmodule YachTui.Model do
   both hides the panel. Tab moves from the transcript to the panel, where
   Up/Down/PageUp/PageDown scroll it.
 
+  Dragging with the left button over the transcript selects text
+  (`YachTui.Selection`); releasing it emits `{:copy, selection}` and clears
+  the selection.
+
   `dialogs` is left out of `inspect/1` because an API key dialog holds the
   typed secret.
   """
@@ -63,6 +67,7 @@ defmodule YachTui.Model do
   alias YachTui.DiffView
   alias YachTui.InputHistory
   alias YachTui.Picker
+  alias YachTui.Selection
   alias YachTui.Transcript
   alias YachTui.Usage
   alias YachTui.UsageView
@@ -98,6 +103,7 @@ defmodule YachTui.Model do
             diff: [],
             diff_scroll: 0,
             diff_side: nil,
+            selection: nil,
             commands: [],
             completion: nil,
             width: 0,
@@ -180,6 +186,7 @@ defmodule YachTui.Model do
           | {:delete_api_key, map()}
           | {:open_browser, String.t()}
           | {:alert, String.t(), String.t()}
+          | {:copy, Selection.t()}
   @typedoc """
   A modal request waiting for an answer. Confirm, input and select requests
   come from `:ui_request` events addressed to this client; an input request
@@ -234,6 +241,7 @@ defmodule YachTui.Model do
           diff: [Yach.VCS.file()],
           diff_scroll: non_neg_integer(),
           diff_side: side() | nil,
+          selection: Selection.t() | nil,
           commands: [Completion.item()],
           completion: Completion.t() | nil,
           width: non_neg_integer(),
@@ -648,6 +656,14 @@ defmodule YachTui.Model do
   defp result(m, {:save_api_key, _provider, _key}, {:error, text}), do: {say(m, text), []}
 
   defp result(m, {:delete_api_key, _provider}, {:error, text}), do: {say(m, text), []}
+
+  defp result(m, {:copy, _selection}, {:ok, ""}), do: {m, []}
+
+  defp result(m, {:copy, _selection}, {:ok, text}),
+    do: {notice(m, "copied #{String.length(text)} characters"), []}
+
+  defp result(m, {:copy, _selection}, {:error, error}),
+    do: {notice(m, "copy failed: " <> message(error)), []}
 
   defp result(m, _effect, _result), do: {m, []}
 
@@ -1412,30 +1428,41 @@ defmodule YachTui.Model do
   Routes a mouse event. The wheel scrolls the diff panel when the pointer is
   over it and the transcript otherwise, and clicking or dragging the
   transcript's scrollbar column jumps to that position. Popups and dialogs
-  keep both still.
+  keep both still. A left-button drag over the rest of the transcript
+  selects text, copied on release.
   """
-  @spec handle_mouse(t(), Mouse.t()) :: t()
+  @spec handle_mouse(t(), Mouse.t()) :: {t(), [effect()]}
   def handle_mouse(%__MODULE__{} = m, %Mouse{kind: kind, x: x, y: y})
       when kind in ["scroll_up", "scroll_down"] do
     rows = if kind == "scroll_up", do: -@wheel_rows, else: @wheel_rows
 
     cond do
-      not transcript_visible?(m) -> m
-      inside?(panes(m, rows(m)).diff, x, y) -> scroll_diff(m, rows)
-      true -> scroll_transcript(m, rows)
+      not transcript_visible?(m) -> {m, []}
+      inside?(panes(m, rows(m)).diff, x, y) -> {scroll_diff(m, rows), []}
+      true -> {scroll_transcript(m, rows), []}
     end
   end
+
+  def handle_mouse(%__MODULE__{selection: %Selection{} = s} = m, %Mouse{kind: "drag", x: x, y: y}),
+      do: {%{m | selection: Selection.extend(s, x, y)}, []}
+
+  def handle_mouse(%__MODULE__{selection: %Selection{} = s} = m, %Mouse{kind: "up"}),
+    do: {%{m | selection: nil}, if(Selection.empty?(s), do: [], else: [{:copy, s}])}
 
   def handle_mouse(%__MODULE__{} = m, %Mouse{kind: kind, button: "left", x: x, y: y})
       when kind in ["down", "drag"] do
     %Rect{} = t = panes(m, rows(m)).transcript
+    text = %Rect{t | width: t.width - 1}
 
-    if transcript_visible?(m) and inside?(%Rect{t | x: t.x + t.width - 1, width: 1}, x, y),
-      do: jump_to_row(m, y - t.y),
-      else: m
+    cond do
+      not transcript_visible?(m) -> {m, []}
+      inside?(%Rect{t | x: t.x + t.width - 1, width: 1}, x, y) -> {jump_to_row(m, y - t.y), []}
+      kind == "down" and inside?(text, x, y) -> {%{m | selection: Selection.new(text, x, y)}, []}
+      true -> {m, []}
+    end
   end
 
-  def handle_mouse(m, %Mouse{}), do: m
+  def handle_mouse(m, %Mouse{}), do: {m, []}
 
   @doc "Applies a new terminal size."
   @spec resize(t(), non_neg_integer(), non_neg_integer()) :: t()

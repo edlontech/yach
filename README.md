@@ -36,7 +36,7 @@ A new session takes its model, permission mode and reasoning effort from the `de
 - **Images:** name an image file in the prompt (or drag it into the terminal, which pastes its path) and it goes to the model as a picture: `what is wrong in ./shot.png`. PNG, JPEG, GIF and WebP up to 5 MB, absolute, `~` or relative to the session's cwd. The transcript shows it under the prompt, as pixels in terminals with Kitty, Sixel or iTerm2 graphics and as half blocks elsewhere. The model can also open images itself with the `read` tool, same formats and limit; the picture follows the turn's tool results as a message and shows in the transcript the same way.
 - **Steering:** prompts sent while a turn runs are queued above the input and join the turn as soon as the running tool calls finish, before the next model request, so the model reads them mid-task. If the turn ends first, the next queued prompt starts a new turn and the rest join it.
 - **Focus:** Tab moves from the input to the transcript (Up/Down/PageUp/PageDown select, Enter expands a tool call or reasoning block), then to the [diff panel](#settings) when it is shown (Up/Down/PageUp/PageDown scroll), then to the queue when it is not empty (Delete or Backspace removes the selected prompt), then back to the input. Esc returns to the input.
-- **Mouse:** the wheel scrolls the transcript, or the diff panel when the pointer is over it, and dragging the scrollbar on the right edge jumps through the history. While mouse reporting is on, hold Shift (Option in iTerm2) to select text with the terminal's own selection.
+- **Mouse:** the wheel scrolls the transcript, or the diff panel when the pointer is over it, and dragging the scrollbar on the right edge jumps through the history. Dragging over the transcript selects text and copies it to the clipboard on release, with `pbcopy` on macOS, `wl-copy`, `xclip` or `xsel` on Linux, or an OSC 52 escape when none is available (over SSH, for example). To use the terminal's own selection instead, hold Shift (Option in iTerm2).
 - **Permission mode:** Shift-Tab or `/permissions-mode` cycles ask (dim), auto (yellow) and yolo (red) in the status line; `/permissions-mode auto` sets one directly. Start with `--mode`, or set `defaults.mode` in `/settings` for fresh sessions. A new session otherwise reuses the mode of the last one; `/new` and `/fork` inherit it.
 - **Cancel:** Esc in the input cancels the running turn; queued prompts are kept.
 - **Questions:** the model's `ask_user_question` calls open one panel per question right below the input box, shrinking the transcript instead of covering it. Up/Down move, Space toggles an option in a multi-select, Enter answers, the last row lets you type your own answer and Esc cancels the tool call.
@@ -87,7 +87,7 @@ Anthropic only lets newer models run when the reported Claude Code version is re
 | `prompt_cache.*` | | see [Prompt cache](#prompt-cache) |
 | `team.*` | | see [Agents](#agents) |
 | `tui.show_thinking` | on | reasoning visible when the TUI starts |
-| `tui.mouse_capture` | on | mouse scrolling; turn off to select text without Shift |
+| `tui.mouse_capture` | on | mouse scrolling and copy-on-select; turn off to use the terminal's selection without Shift |
 | `tui.collapsed_result_lines` | 5 | lines a collapsed tool result shows |
 | `tui.diff_panel` | on | the panel with the diff of uncommitted changes; `/diff` toggles it |
 | `tui.diff_panel_position` | right | side of the transcript the diff panel docks on: `right`, `left`, `top` or `bottom` |
