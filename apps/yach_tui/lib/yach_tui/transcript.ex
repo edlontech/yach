@@ -252,10 +252,13 @@ defmodule YachTui.Transcript do
   @doc """
   Moves the selection, skipping hidden entries. Moving up stops following the
   bottom; moving down past the last entry clears the selection and resumes
-  following.
+  following. `:top` and `:bottom` select the first and last shown entry.
   """
-  @spec select(t(), :up | :down | :page_up | :page_down) :: t()
+  @spec select(t(), :up | :down | :page_up | :page_down | :top | :bottom) :: t()
   def select(%__MODULE__{entries: []} = t, _direction), do: t
+
+  def select(t, :top), do: move_to(t, 0, 1)
+  def select(t, :bottom), do: move_to(t, length(t.entries) - 1, -1)
 
   def select(t, :up), do: move_to(t, (t.selected || length(t.entries)) - 1, -1)
   def select(%__MODULE__{selected: nil} = t, down) when down in [:down, :page_down], do: t
@@ -268,6 +271,33 @@ defmodule YachTui.Transcript do
 
   def select(t, :page_down),
     do: move_to(t, t.selected + page_steps(Enum.drop(t.entries, t.selected + 1), t.viewport), 1)
+
+  @doc """
+  The text of the selected entry: a message as written, a tool call's
+  result, or `nil` when nothing is selected or the entry has no text.
+  """
+  @spec selected_text(t()) :: String.t() | nil
+  def selected_text(%__MODULE__{selected: nil}), do: nil
+
+  def selected_text(t) do
+    case Enum.at(t.entries, t.selected) do
+      %Entry{kind: :tool, result: result} when is_binary(result) and result != "" -> result
+      %Entry{kind: kind, text: text} when kind != :tool and text != "" -> text
+      _entry -> nil
+    end
+  end
+
+  @doc """
+  The viewport row where the selected entry starts, or `nil` when nothing is
+  selected or its first row is scrolled out of view.
+  """
+  @spec selected_row(t()) :: non_neg_integer() | nil
+  def selected_row(%__MODULE__{selected: nil}), do: nil
+
+  def selected_row(t) do
+    row = (t.entries |> Enum.take(t.selected) |> Enum.map(&span/1) |> Enum.sum()) - t.scroll
+    if row in 0..(t.viewport - 1)//1, do: row
+  end
 
   defp move_to(t, index, step) do
     cond do

@@ -31,7 +31,8 @@ defmodule YachTui.StatusLine do
   @doc """
   Core items followed by plugin segments sorted by `{source, key}`. Session
   usage (context, cost, cache hit rate) is right-aligned and shown once known.
-  While a teammate is viewed, a `root › <handle>` breadcrumb leads the row.
+  While a teammate is viewed, a `root › <handle>` breadcrumb leads the row,
+  after the vim mode when `tui.vim_mode` is on.
   """
   @spec items(Model.t()) :: [item()]
   def items(model) do
@@ -39,6 +40,7 @@ defmodule YachTui.StatusLine do
 
     core =
       [
+        vim(model.vim),
         breadcrumb(model),
         model.model_name && item(model.model_name, %Style{}, 100),
         item(activity(model), if(busy?, do: %Style{fg: :yellow}, else: @dim), :pinned),
@@ -100,6 +102,12 @@ defmodule YachTui.StatusLine do
        do: item("root › #{handle}", %Style{fg: :magenta}, 110)
 
   defp breadcrumb(_model), do: nil
+
+  defp vim(nil), do: nil
+  defp vim(:insert), do: item("INSERT", %Style{fg: :green}, 105)
+  defp vim(:normal), do: item("NORMAL", %Style{fg: :cyan}, 105)
+  defp vim(:visual), do: item("VISUAL", %Style{fg: :magenta}, 105)
+  defp vim(:visual_line), do: item("V-LINE", %Style{fg: :magenta}, 105)
 
   defp mode_style(:ask), do: @dim
   defp mode_style(:auto), do: %Style{fg: :yellow}

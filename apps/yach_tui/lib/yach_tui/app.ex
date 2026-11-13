@@ -45,7 +45,8 @@ defmodule YachTui.App do
         width: width,
         height: height,
         login: Keyword.get(opts, :login, false),
-        show_thinking: Yach.Settings.get("tui.show_thinking")
+        show_thinking: Yach.Settings.get("tui.show_thinking"),
+        vim: Yach.Settings.get("tui.vim_mode")
       )
 
     # Detects Kitty / Sixel / iTerm2 support so attached images draw as pixels.
@@ -243,6 +244,12 @@ defmodule YachTui.App do
   defp execute({:adopt_model, _provider}, _model), do: Yach.Models.available()
   defp execute({:open_browser, url}, _model), do: Browser.open(url)
   defp execute({:alert, title, body}, _model), do: Alert.send(title, body)
+
+  defp execute({:copy, text}, _model) when is_binary(text) do
+    Clipboard.copy(text)
+    {:ok, text}
+  end
+
   defp execute({:copy, selection}, model), do: copy(selection, model)
   defp execute({:timer, :start}, _model), do: :timer.send_interval(1_000, :tick)
   defp execute({:timer, :stop}, model), do: :timer.cancel(model.timer)

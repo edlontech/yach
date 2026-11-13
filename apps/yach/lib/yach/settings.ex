@@ -67,7 +67,9 @@ defmodule Yach.Settings do
     {"tui.collapsed_result_lines", :pos_integer, 5, "lines shown by a collapsed tool result"},
     {"tui.diff_panel", :boolean, true, "show the diff of uncommitted changes in a panel"},
     {"tui.diff_panel_position", {:enum, ~w(right left top bottom)}, "right",
-     "side of the transcript the diff panel docks on"}
+     "side of the transcript the diff panel docks on"},
+    {"tui.vim_mode", :boolean, false,
+     "vim keys: normal and insert modes, Ctrl-w panes, yank and visual selection"}
   ]
 
   @cache {__MODULE__, :values}

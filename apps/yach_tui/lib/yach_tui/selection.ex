@@ -1,6 +1,6 @@
 defmodule YachTui.Selection do
   @moduledoc """
-  A mouse drag over the transcript, in screen cells.
+  A mouse drag or vim visual selection over the transcript, in screen cells.
 
   `anchor` is where the left button went down and `cursor` where it is now,
   both kept inside `area`, the transcript rows without the scrollbar column.
@@ -27,6 +27,26 @@ defmodule YachTui.Selection do
   @doc "Moves the cursor to `{x, y}`, clamped to the area."
   @spec extend(t(), integer(), integer()) :: t()
   def extend(%__MODULE__{} = s, x, y), do: %{s | cursor: clamp(s.area, x, y)}
+
+  @doc "Moves the cursor one cell, or to an edge of the area, as vim's visual mode does."
+  @spec move(t(), :left | :right | :up | :down | :home | :end | :top | :bottom) :: t()
+  def move(%__MODULE__{cursor: {x, y}, area: a} = s, motion) do
+    case motion do
+      :left -> extend(s, x - 1, y)
+      :right -> extend(s, x + 1, y)
+      :up -> extend(s, x, y - 1)
+      :down -> extend(s, x, y + 1)
+      :home -> extend(s, a.x, y)
+      :end -> extend(s, a.x + a.width - 1, y)
+      :top -> extend(s, x, a.y)
+      :bottom -> extend(s, x, a.y + a.height - 1)
+    end
+  end
+
+  @doc "The same rows, each taken whole: vim's linewise visual mode."
+  @spec lines(t()) :: t()
+  def lines(%__MODULE__{anchor: {_ax, ay}, cursor: {_cx, cy}, area: a} = s),
+    do: %{s | anchor: {a.x, min(ay, cy)}, cursor: {a.x + a.width - 1, max(ay, cy)}}
 
   @doc "Whether the selection covers no cell yet: a click without a drag."
   @spec empty?(t()) :: boolean()

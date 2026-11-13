@@ -36,6 +36,7 @@ A new session takes its model, permission mode and reasoning effort from the `de
 - **Images:** name an image file in the prompt (or drag it into the terminal, which pastes its path) and it goes to the model as a picture: `what is wrong in ./shot.png`. PNG, JPEG, GIF and WebP up to 5 MB, absolute, `~` or relative to the session's cwd. The transcript shows it under the prompt, as pixels in terminals with Kitty, Sixel or iTerm2 graphics and as half blocks elsewhere. The model can also open images itself with the `read` tool, same formats and limit; the picture follows the turn's tool results as a message and shows in the transcript the same way.
 - **Steering:** prompts sent while a turn runs are queued above the input and join the turn as soon as the running tool calls finish, before the next model request, so the model reads them mid-task. If the turn ends first, the next queued prompt starts a new turn and the rest join it.
 - **Focus:** Tab moves from the input to the transcript (Up/Down/PageUp/PageDown select, Enter expands a tool call or reasoning block), then to the [diff panel](#settings) when it is shown (Up/Down/PageUp/PageDown scroll), then to the queue when it is not empty (Delete or Backspace removes the selected prompt), then back to the input. Esc returns to the input.
+- **Vim mode:** see [Vim mode](#vim-mode).
 - **Mouse:** the wheel scrolls the transcript, or the diff panel when the pointer is over it, and dragging the scrollbar on the right edge jumps through the history. Dragging over the transcript selects text and copies it to the clipboard on release, with `pbcopy` on macOS, `wl-copy`, `xclip` or `xsel` on Linux, or an OSC 52 escape when none is available (over SSH, for example). To use the terminal's own selection instead, hold Shift (Option in iTerm2).
 - **Permission mode:** Shift-Tab or `/permissions-mode` cycles ask (dim), auto (yellow) and yolo (red) in the status line; `/permissions-mode auto` sets one directly. Start with `--mode`, or set `defaults.mode` in `/settings` for fresh sessions. A new session otherwise reuses the mode of the last one; `/new` and `/fork` inherit it.
 - **Cancel:** Esc in the input cancels the running turn; queued prompts are kept.
@@ -91,6 +92,7 @@ Anthropic only lets newer models run when the reported Claude Code version is re
 | `tui.collapsed_result_lines` | 5 | lines a collapsed tool result shows |
 | `tui.diff_panel` | on | the panel with the diff of uncommitted changes; `/diff` toggles it |
 | `tui.diff_panel_position` | right | side of the transcript the diff panel docks on: `right`, `left`, `top` or `bottom` |
+| `tui.vim_mode` | off | [vim keys](#vim-mode) for editing the prompt, moving between panes and copying |
 
 Settings are stored in `~/.yach/settings.exs`, which holds only the values you changed as a nested keyword list:
 
@@ -99,6 +101,18 @@ Settings are stored in `~/.yach/settings.exs`, which holds only the values you c
 ```
 
 Durations are written like `90s`, `5m`, `1h` or `4m30s`. You can edit the file by hand. It is read as data and never run, so only literal values work. The file is re-read when `/settings` opens, and a mistyped key or invalid value is ignored and reported there. `/settings` rewrites the file without its comments, but keeps entries it does not understand. Tool and job timeouts apply to sessions started or resumed afterwards, `tui.mouse_capture` and `tui.show_thinking` on the next launch, and everything else right away. The tool descriptions the model sees pick up new output limits on restart.
+
+### Vim mode
+
+With `tui.vim_mode` on, the input starts in insert mode, where typing works as usual. The status line shows the mode (`INSERT`, `NORMAL`, `VISUAL` or `V-LINE`). Pickers, dialogs and `/usage` keep their usual keys.
+
+- **Input:** Esc enters normal mode. `h` `l` `w` `b` `e` `0` `^` `$` move, and `j` `k` move between lines or, on the first and last line, browse earlier prompts like Up and Down. `x` `dd` `D` `cc` `C` delete, `i` `a` `I` `A` `o` `O` insert, `p` `P` paste the last yank after or before the cursor, `u` undoes and Ctrl-r redoes. Enter sends the prompt and returns to insert mode. Esc in normal mode cancels the running turn. Deleted text is not yanked.
+- **Panes:** in normal mode, Ctrl-w `h` `j` `k` `l` moves the focus to the transcript, diff panel, queue or input on that side, and Ctrl-w `w` cycles like Tab. Ctrl-w `H` `J` `K` `L` docks the diff panel left, bottom, top or right (it sets `tui.diff_panel_position`).
+- **Transcript:** `j` `k` select messages, Ctrl-d and Ctrl-u page, `gg` and `G` select the first and last, Enter expands. `yy` copies the selected message, or a tool call's result, to the clipboard and the yank register.
+- **Visual mode:** `v` in the transcript starts a selection at the selected message, or on the bottom row; `V` selects whole rows. `h` `j` `k` `l` `0` `$` `gg` `G` move within the visible rows, `y` copies like a mouse selection and Esc cancels. Any other key ends the selection first.
+- **Diff panel and queue:** `j` `k` scroll or select, Ctrl-d and Ctrl-u page, `gg` and `G` jump to the ends of the diff, and `dd` removes the selected queued prompt.
+
+There are no counts, text objects or `:` commands. The selection covers what is on screen, so content that scrolls in while a turn runs moves under it.
 
 ## Agents
 

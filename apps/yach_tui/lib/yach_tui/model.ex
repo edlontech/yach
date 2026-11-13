@@ -51,6 +51,13 @@ defmodule YachTui.Model do
   (`YachTui.Selection`); releasing it emits `{:copy, selection}` and clears
   the selection.
 
+  With `tui.vim_mode` on, `vim` holds the mode (`nil` when off) and `pending`
+  the keys of an unfinished sequence; `YachTui.Vim` maps the keys before the
+  regular bindings see them. Insert mode only applies to the input. A visual
+  selection reuses `selection` with a keyboard cursor. `register` keeps the
+  last copied text for `p`, whether it came from the mouse, `yy` or visual
+  mode.
+
   `dialogs` is left out of `inspect/1` because an API key dialog holds the
   typed secret.
   """
@@ -71,6 +78,7 @@ defmodule YachTui.Model do
   alias YachTui.Transcript
   alias YachTui.Usage
   alias YachTui.UsageView
+  alias YachTui.Vim
 
   @derive {Inspect, except: [:dialogs]}
   defstruct session_id: nil,
@@ -104,6 +112,9 @@ defmodule YachTui.Model do
             diff_scroll: 0,
             diff_side: nil,
             selection: nil,
+            vim: nil,
+            pending: "",
+            register: nil,
             commands: [],
             completion: nil,
             width: 0,
@@ -121,9 +132,11 @@ defmodule YachTui.Model do
   @select_keys @request_keys ++ [:options, :multi]
   # Pickers that keep their cursor and filter when reopened over themselves.
   @reopenable [:skills, :mcp, :agents, :jobs, :panels, :settings]
+  @visual [:visual, :visual_line]
 
   @type focus :: :input | :transcript | :diff | :queue | :picker | :usage_view
   @type side :: :right | :left | :top | :bottom
+  @type vim :: nil | :insert | :normal | :visual | :visual_line
   @typedoc """
   A plain widget line, a core `agents` line with its `#rrggbb` color, or a
   core `panel:<name>` entry with the panel's title, typed fields and last
@@ -186,7 +199,7 @@ defmodule YachTui.Model do
           | {:delete_api_key, map()}
           | {:open_browser, String.t()}
           | {:alert, String.t(), String.t()}
-          | {:copy, Selection.t()}
+          | {:copy, Selection.t() | String.t()}
   @typedoc """
   A modal request waiting for an answer. Confirm, input and select requests
   come from `:ui_request` events addressed to this client; an input request
@@ -242,6 +255,9 @@ defmodule YachTui.Model do
           diff_scroll: non_neg_integer(),
           diff_side: side() | nil,
           selection: Selection.t() | nil,
+          vim: vim(),
+          pending: String.t(),
+          register: String.t() | nil,
           commands: [Completion.item()],
           completion: Completion.t() | nil,
           width: non_neg_integer(),
@@ -260,7 +276,8 @@ defmodule YachTui.Model do
       root_id: session_id,
       textarea: Keyword.fetch!(opts, :textarea),
       transcript: %Transcript{reasoning?: Keyword.get(opts, :show_thinking, true)},
-      diff_side: diff_side()
+      diff_side: diff_side(),
+      vim: if(opts[:vim], do: :insert)
     }
 
     effects = if opts[:login], do: [:attach, {:open_picker, :login}], else: [:attach]
@@ -660,7 +677,7 @@ defmodule YachTui.Model do
   defp result(m, {:copy, _selection}, {:ok, ""}), do: {m, []}
 
   defp result(m, {:copy, _selection}, {:ok, text}),
-    do: {notice(m, "copied #{String.length(text)} characters"), []}
+    do: {notice(%{m | register: text}, "copied #{String.length(text)} characters"), []}
 
   defp result(m, {:copy, _selection}, {:error, error}),
     do: {notice(m, "copy failed: " <> message(error)), []}
@@ -769,11 +786,138 @@ defmodule YachTui.Model do
   """
   @spec handle_key(t(), ExRatatui.Event.Key.t()) :: {:noreply | :stop, t(), [effect()]}
   def handle_key(model, key) do
-    case key(model, key) do
+    case vim_key(model, key) || key(model, key) do
       {:stop, model, effects} -> {:stop, model, effects}
       {model, effects} -> {:noreply, sync(model), effects}
     end
   end
+
+  # Vim mode runs before the regular bindings but after dialogs, and keys it
+  # leaves unmapped fall through to them. Normal mode swallows the characters
+  # and deletions the input would otherwise take.
+  defp vim_key(%__MODULE__{dialogs: [_ | _]}, _key), do: nil
+  defp vim_key(_m, %Key{kind: "release"}), do: nil
+
+  defp vim_key(%__MODULE__{vim: :insert, focus: :input} = m, %Key{code: "esc"}),
+    do: {%{m | vim: :normal, completion: nil}, []}
+
+  defp vim_key(%__MODULE__{vim: visual, selection: %Selection{}} = m, %Key{code: "esc"})
+       when visual in @visual,
+       do: {leave_visual(m), []}
+
+  defp vim_key(%__MODULE__{vim: :normal, focus: focus} = m, key)
+       when focus in [:input, :transcript, :diff, :queue],
+       do: vim_press(m, focus, key)
+
+  defp vim_key(%__MODULE__{vim: visual, selection: %Selection{}} = m, key)
+       when visual in @visual,
+       do: vim_press(m, :visual, key)
+
+  defp vim_key(_m, _key), do: nil
+
+  defp vim_press(m, keymap, key) do
+    case Vim.press(m.pending, keymap, key) do
+      {:pending, sequence} -> {%{m | pending: sequence}, []}
+      {:command, command} -> vim(%{m | pending: ""}, command)
+      :unmapped -> unmapped(%{m | pending: ""}, key)
+    end
+  end
+
+  # Any other key ends the visual selection and then acts as usual.
+  defp unmapped(%__MODULE__{vim: visual} = m, key) when visual in @visual,
+    do: key(leave_visual(m), key)
+
+  # Like a shell's vi mode, the next prompt starts in insert mode.
+  defp unmapped(%__MODULE__{focus: :input} = m, %Key{code: "enter", modifiers: []} = key),
+    do: key(%{m | vim: :insert}, key)
+
+  defp unmapped(%__MODULE__{focus: :input} = m, %Key{code: code, modifiers: modifiers} = key) do
+    typed? = modifiers in [[], ["shift"]] and String.length(code) == 1
+    if typed? or code in ["backspace", "delete"], do: {m, []}, else: key(m, key)
+  end
+
+  defp unmapped(m, key), do: key(m, key)
+
+  defp vim(m, {:key, code}), do: key(m, %Key{code: code, kind: "press"})
+  defp vim(m, :cycle), do: key(m, %Key{code: "tab", kind: "press"})
+  defp vim(m, {:focus, direction}), do: {focus_toward(m, direction), []}
+  defp vim(m, {:dock, side}), do: {m, [{:set_setting, "tui.diff_panel_position", side}]}
+
+  defp vim(m, {:edit, edit}),
+    do: input_changed(%{m | vim: Vim.edit(m.textarea, edit, m.register)})
+
+  defp vim(%__MODULE__{focus: :transcript} = m, edge) when edge in [:top, :bottom],
+    do: {transcript(m, &Transcript.select(&1, edge)), []}
+
+  defp vim(%__MODULE__{focus: :diff} = m, :top), do: {scroll_diff(m, -m.diff_scroll), []}
+
+  defp vim(%__MODULE__{focus: :diff} = m, :bottom),
+    do: {scroll_diff(m, DiffView.height(m.diff)), []}
+
+  defp vim(%__MODULE__{vim: mode} = m, {:visual_mode, mode}), do: {leave_visual(m), []}
+
+  # Starts at the selected entry's first row, else on the bottom row.
+  defp vim(%__MODULE__{vim: :normal} = m, {:visual_mode, mode}) do
+    %Rect{} = t = panes(m, rows(m)).transcript
+    row = Transcript.selected_row(m.transcript) || t.height - 1
+    selection = Selection.new(%Rect{t | width: t.width - 1}, t.x, t.y + row)
+    {%{m | vim: mode, selection: selection}, []}
+  end
+
+  defp vim(m, {:visual_mode, mode}), do: {%{m | vim: mode}, []}
+  defp vim(m, {:visual, motion}), do: {%{m | selection: Selection.move(m.selection, motion)}, []}
+  defp vim(m, :yank_visual), do: {leave_visual(m), [{:copy, visual_selection(m)}]}
+
+  defp vim(m, :yank) do
+    case Transcript.selected_text(m.transcript) do
+      nil -> {m, []}
+      text -> {m, [{:copy, text}]}
+    end
+  end
+
+  defp leave_visual(m), do: %{m | vim: :normal, selection: nil}
+
+  @doc "The vim visual selection as shown and copied: whole rows in linewise mode."
+  @spec visual_selection(t()) :: Selection.t()
+  def visual_selection(%__MODULE__{vim: :visual_line, selection: s}), do: Selection.lines(s)
+  def visual_selection(%__MODULE__{selection: s}), do: s
+
+  # The focusable pane nearest to the focused one on `direction`'s side; a tie
+  # goes to the pane best lined up with it.
+  defp focus_toward(m, direction) do
+    rects = focus_rects(m)
+    from = rects[m.focus]
+
+    rects
+    |> Enum.map(fn {focus, rect} ->
+      {focus, gap(direction, from, rect), offset(direction, from, rect)}
+    end)
+    |> Enum.filter(fn {_focus, gap, _offset} -> gap >= 0 end)
+    |> Enum.min_by(fn {_focus, gap, offset} -> {gap, offset} end, fn -> {m.focus, 0, 0} end)
+    |> then(fn {focus, _gap, _offset} -> %{m | focus: focus} end)
+  end
+
+  defp focus_rects(m) do
+    rows = rows(m)
+    panes = panes(m, rows)
+    below = max(m.height - 1 - rows.queue - rows.widgets - rows.input - rows.questions, 0)
+    input = %Rect{x: 0, y: below + rows.queue + rows.widgets, width: m.width, height: rows.input}
+    queue = %Rect{x: 0, y: below, width: m.width, height: rows.queue}
+
+    [transcript: panes.transcript, diff: panes.diff, queue: m.queue != [] && queue, input: input]
+    |> Enum.filter(fn {_focus, rect} -> rect end)
+    |> Map.new()
+  end
+
+  defp gap(:left, from, to), do: from.x - (to.x + to.width)
+  defp gap(:right, from, to), do: to.x - (from.x + from.width)
+  defp gap(:up, from, to), do: from.y - (to.y + to.height)
+  defp gap(:down, from, to), do: to.y - (from.y + from.height)
+
+  defp offset(direction, from, to) when direction in [:left, :right],
+    do: abs(from.y * 2 + from.height - (to.y * 2 + to.height))
+
+  defp offset(_direction, from, to), do: abs(from.x * 2 + from.width - (to.x * 2 + to.width))
 
   defp key(m, %Key{kind: "release"}), do: {m, []}
   defp key(m, %Key{code: "c", modifiers: ["ctrl"]}), do: {:stop, m, []}
@@ -1613,8 +1757,21 @@ defmodule YachTui.Model do
 
     m = %{m | queue_selected: min(m.queue_selected, max(length(m.queue) - 1, 0))}
     m = if m.focus == :queue and m.queue == [], do: %{m | focus: :input}, else: m
-    if m.focus == :diff and panes.diff == nil, do: %{m | focus: :input}, else: m
+    m = if m.focus == :diff and panes.diff == nil, do: %{m | focus: :input}, else: m
+    vim_sync(m)
   end
+
+  # Only the input takes text, so a pane reached by Tab is in normal mode, and
+  # a visual selection ends with focus leaving the transcript or a mouse copy.
+  defp vim_sync(%__MODULE__{vim: :insert, focus: focus} = m)
+       when focus in [:transcript, :diff, :queue],
+       do: %{m | vim: :normal}
+
+  defp vim_sync(%__MODULE__{vim: visual} = m) when visual in @visual do
+    if m.focus != :transcript or m.selection == nil, do: leave_visual(m), else: m
+  end
+
+  defp vim_sync(m), do: m
 
   defp transcript_width(m), do: max(panes(m, rows(m)).transcript.width - 1, 0)
 
@@ -1650,7 +1807,16 @@ defmodule YachTui.Model do
 
   # A changed tui.* setting can change how entries render, and heights are
   # memoized; it can also move or hide the diff panel.
-  defp remeasure(m), do: transcript(%{m | diff_side: diff_side()}, &Transcript.remeasure/1)
+  defp remeasure(m),
+    do: transcript(%{m | diff_side: diff_side(), vim: vim_mode(m.vim)}, &Transcript.remeasure/1)
+
+  defp vim_mode(mode) do
+    cond do
+      not Yach.Settings.get("tui.vim_mode") -> nil
+      mode == nil -> :insert
+      true -> mode
+    end
+  end
 
   defp diff_side do
     if Yach.Settings.get("tui.diff_panel"),

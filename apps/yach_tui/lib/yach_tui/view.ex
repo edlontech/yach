@@ -37,6 +37,7 @@ defmodule YachTui.View do
 
   @dim %Style{modifiers: [:dim]}
   @selected %Style{modifiers: [:reversed]}
+  @cursor %Style{fg: :black, bg: :magenta}
   @usage_tabs [day: "Day", model: "Model", project: "Project"]
   @usage_periods %{today: "today", week: "7d", month: "30d", all: "all"}
   # Fixed usage columns (tokens, bar, cost, requests) plus spacing and borders.
@@ -203,6 +204,15 @@ defmodule YachTui.View do
 
   # A style-only block keeps the cells' text and reverses their colors.
   defp selection_rows(%Model{selection: nil}), do: []
+
+  # Vim's visual mode also marks its cursor, which a fresh selection is all of.
+  defp selection_rows(%Model{vim: visual, selection: %Selection{cursor: {x, y}}} = model)
+       when visual in [:visual, :visual_line] do
+    rects = Selection.rects(Model.visual_selection(model))
+
+    for(rect <- rects, do: {%Block{style: @selected}, rect}) ++
+      [{%Block{style: @cursor}, %Rect{x: x, y: y, width: 1, height: 1}}]
+  end
 
   defp selection_rows(%Model{selection: selection}),
     do: for(rect <- Selection.rects(selection), do: {%Block{style: @selected}, rect})
