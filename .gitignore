@@ -105,3 +105,6 @@ npm-debug.log
 /.workspaces/
 /burrito_out/
 mockup/
+
+# Dialyzer PLTs
+/priv/plts/

@@ -24,6 +24,7 @@ defmodule Yach.Auth.Claude.Request do
   @behaviour Sycophant.Auth
   @behaviour Tesla.Middleware
 
+  alias Sycophant.Auth.Anthropic
   alias Yach.Auth.Claude.Version
 
   @identity "You are Claude Code, Anthropic's official CLI for Claude."
@@ -39,7 +40,7 @@ defmodule Yach.Auth.Claude.Request do
 
   @impl Sycophant.Auth
   def middlewares(%{oauth_token: token}) when is_binary(token), do: [{__MODULE__, token: token}]
-  def middlewares(credentials), do: Sycophant.Auth.Anthropic.middlewares(credentials)
+  def middlewares(credentials), do: Anthropic.middlewares(credentials)
 
   @impl Tesla.Middleware
   def call(env, next, opts) do

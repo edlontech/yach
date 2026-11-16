@@ -81,6 +81,9 @@ defmodule YachTui.Model do
   alias YachTui.Vim
 
   @derive {Inspect, except: [:dialogs]}
+  # All TUI state lives in one flat struct on purpose: transitions match it
+  # directly, so grouping fields would add indirection without removing state.
+  # credo:disable-for-next-line Credo.Check.Warning.StructFieldAmount
   defstruct session_id: nil,
             root_id: nil,
             handle: nil,

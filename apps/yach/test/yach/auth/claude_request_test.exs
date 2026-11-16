@@ -1,6 +1,7 @@
 defmodule Yach.Auth.ClaudeRequestTest do
   use ExUnit.Case, async: false
 
+  alias Sycophant.Auth.Anthropic
   alias Yach.Auth.Claude.Request
   alias Yach.Auth.Claude.Version
 
@@ -62,7 +63,7 @@ defmodule Yach.Auth.ClaudeRequestTest do
 
   test "API-key credentials keep Sycophant's own strategy" do
     assert Request.middlewares(%{api_key: "sk-ant-api"}) ==
-             Sycophant.Auth.Anthropic.middlewares(%{api_key: "sk-ant-api"})
+             Anthropic.middlewares(%{api_key: "sk-ant-api"})
 
     assert Request.middlewares(%{oauth_token: "t"}) == [{Request, token: "t"}]
   end

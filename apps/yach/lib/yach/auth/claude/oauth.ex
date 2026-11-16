@@ -65,7 +65,7 @@ defmodule Yach.Auth.Claude.OAuth do
   request.
   """
   @spec exchange(session(), %{String.t() => String.t()}) ::
-          {:ok, Credential.t()} | {:error, %OAuthFailed{}}
+          {:ok, Credential.t()} | {:error, Splode.Error.t()}
   def exchange(_session, %{"error" => code} = params),
     do: {:error, OAuthFailed.exception(reason: params["error_description"] || code, code: code)}
 
@@ -92,7 +92,7 @@ defmodule Yach.Auth.Claude.OAuth do
     do: {:error, OAuthFailed.exception(reason: "callback is missing the code or state")}
 
   @doc "Refreshes a credential; a response without a new refresh token keeps the old one."
-  @spec refresh(Credential.t()) :: {:ok, Credential.t()} | {:error, %OAuthFailed{}}
+  @spec refresh(Credential.t()) :: {:ok, Credential.t()} | {:error, Splode.Error.t()}
   def refresh(%Credential{} = credential) do
     grant(
       %{
@@ -146,7 +146,7 @@ defmodule Yach.Auth.Claude.OAuth do
   defp credential(%{"access_token" => access, "expires_in" => expires_in} = token, previous)
        when is_binary(access) and is_integer(expires_in) do
     refresh = token["refresh_token"] || (previous && previous.refresh_token)
-    account = if is_map(token["account"]), do: token["account"], else: %{}
+    {subject, email} = identity(token["account"], previous)
     now = DateTime.utc_now(:second)
 
     if is_binary(refresh) do
@@ -158,8 +158,8 @@ defmodule Yach.Auth.Claude.OAuth do
          token_type: token["token_type"] || "Bearer",
          client_id: @client_id,
          issuer: @issuer,
-         subject: account["uuid"] || (previous && previous.subject) || "",
-         email: account["email_address"] || (previous && previous.email),
+         subject: subject,
+         email: email,
          scopes: scopes(token["scope"], previous),
          expires_at: DateTime.add(now, expires_in),
          obtained_at: now
@@ -171,6 +171,13 @@ defmodule Yach.Auth.Claude.OAuth do
 
   defp credential(_token, _previous),
     do: {:error, OAuthFailed.exception(reason: "token response is missing access_token")}
+
+  defp identity(%{} = account, previous) do
+    {account["uuid"] || (previous && previous.subject) || "",
+     account["email_address"] || (previous && previous.email)}
+  end
+
+  defp identity(_account, previous), do: identity(%{}, previous)
 
   defp scopes(scope, _previous) when is_binary(scope), do: String.split(scope)
   defp scopes(_scope, %Credential{scopes: scopes}), do: scopes
