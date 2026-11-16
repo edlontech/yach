@@ -128,6 +128,29 @@ defmodule Yach.Session.MCPSessionTest do
     await(fn -> Server.status(Server.name("global", "fake")).status == :stopped end)
   end
 
+  test "a picture a proxied tool returns reaches the model after the tool results", ctx do
+    declare(ctx.home, ctx.cwd, fake("fake"))
+    await_probed(["fake"])
+    script([{:calls, [tool_call("c1", "mcp", %{"call" => "fake__image"})]}, :done])
+
+    id = start_session(ctx.cwd)
+
+    assert [{:ok, "[image image/png, 0 kB; shown after the tool results]"}] =
+             finished_results(id, "screenshot")
+
+    assert [%{role: :user}, %{role: :assistant}, %{role: :tool_result}, held, _done] =
+             Enum.map(Session.history(id), & &1.message)
+
+    assert %{
+             role: :user,
+             content: [
+               %Sycophant.Message.Content.Text{text: "[image from fake__image]"},
+               %Sycophant.Message.Content.Image{media_type: "image/png", data: "iVBOR" <> _}
+             ],
+             metadata: %{"tool_images" => %{"tool_call_id" => "c1"}}
+           } = held
+  end
+
   test "a server killed mid-call fails that call and the next turn starts it again", ctx do
     declare(ctx.home, ctx.cwd, fake("fake", ~s|, direct_tools: ["crash", "echo"]|))
     await(fn -> "fake__crash" in names(ctx.cwd) end)

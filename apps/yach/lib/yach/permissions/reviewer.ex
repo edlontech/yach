@@ -147,6 +147,8 @@ defmodule Yach.Permissions.Reviewer do
   end
 
   defp result_text({:ok, text}), do: text
+  # The reviewer gets an image's summary line only, not the picture.
+  defp result_text({:ok, text, _images}), do: text
   defp result_text({:error, reason}) when is_binary(reason), do: reason
   defp result_text({:error, reason}), do: inspect(reason)
 end

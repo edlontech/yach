@@ -154,10 +154,10 @@ defmodule Yach.Session.TurnTest do
                %Sycophant.Message.Content.Text{text: "[image from read: " <> _},
                %Sycophant.Message.Content.Image{data: ^data, media_type: "image/png"}
              ],
-             metadata: %{"read_image" => %{"tool_call_id" => "img"}}
+             metadata: %{"tool_images" => %{"tool_call_id" => "img"}}
            } = List.last(messages)
 
-    assert [_, _, _, _, %{message: %{metadata: %{"read_image" => _}}}, _] = Session.history(id)
+    assert [_, _, _, _, %{message: %{metadata: %{"tool_images" => _}}}, _] = Session.history(id)
   end
 
   test "an unknown tool becomes an error result and the turn completes" do

@@ -42,7 +42,7 @@ The model gets the script's stdout followed by `=> <last value>`, capped like
 
 Calls made from a script show in the transcript as `<call id>/<n>`. They go
 through hooks and permission rules exactly like direct calls, and they cannot
-run `codemode` itself. A skill loaded or an image read by a nested call
+run `codemode` itself. A skill loaded or an image returned by a nested call
 reaches the model as it would from a direct call.
 
 Only the script's own result is saved; its nested calls are listed in that

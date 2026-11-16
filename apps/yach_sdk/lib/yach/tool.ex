@@ -12,6 +12,11 @@ defmodule Yach.Tool do
   with string keys. Yach checks only hook-rewritten arguments against
   `parameters`, not the model's own, so match defensively.
 
+  A host built-in may return `{:ok, text, images}` to also show the model
+  pictures. Tool results are text only, so the pictures follow the turn's
+  tool results in a message of their own. A picture that is not PNG, JPEG,
+  GIF or WebP, or is over 5 MB, is dropped. A plugin tool returns text only.
+
   The `context` passed to `call/2` may carry `deadline_ms`, the
   `System.monotonic_time(:millisecond)` by which the call must return; a tool
   that sets its own timeouts keeps them inside it.
@@ -34,9 +39,18 @@ defmodule Yach.Tool do
           optional(atom()) => any()
         }
 
+  @typedoc "A picture for the model: base64 `data` and its media type, such as `image/png`."
+  @type image :: %{
+          required(:media_type) => String.t(),
+          required(:data) => String.t(),
+          optional(atom()) => any()
+        }
+
   @callback spec() :: map()
   @callback call(arguments :: map(), context()) ::
-              {:ok, String.t()} | {:error, String.t() | Exception.t()}
+              {:ok, String.t()}
+              | {:ok, String.t(), [image()]}
+              | {:error, String.t() | Exception.t()}
 
   @doc """
   Extracts the fixed spec fields from `map`, accepting atom or string keys.

@@ -50,7 +50,10 @@ defmodule Yach.Tools.ReadTest do
     File.write!(Path.join(cwd, "shot.PNG"), <<137, 80, 78, 71, 0, 0>>)
     File.write!(Path.join(cwd, "big.png"), :binary.copy(<<0>>, 5 * 1024 * 1024 + 1))
 
-    assert {:ok, "[image image/png, 0 kB: " <> _} = Read.call(%{"path" => "shot.PNG"}, ctx)
+    assert {:ok, "[image image/png, 0 kB: " <> _,
+            [%Sycophant.Message.Content.Image{media_type: "image/png"}]} =
+             Read.call(%{"path" => "shot.PNG"}, ctx)
+
     assert {:error, "image too large " <> _} = Read.call(%{"path" => "big.png"}, ctx)
     assert {:error, "no such file: " <> _} = Read.call(%{"path" => "gone.png"}, ctx)
   end

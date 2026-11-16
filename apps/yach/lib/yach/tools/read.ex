@@ -6,9 +6,8 @@ defmodule Yach.Tools.Read do
   a trailing note tells the model which lines it saw and the offset to
   continue from, so it never needs to re-read what it already has.
 
-  An image file (see `Yach.Prompt.Images`) returns a one-line summary; the
-  session server then sends the picture itself to the model in a user
-  message after the turn's tool results, since tool results are text only.
+  An image file (see `Yach.Prompt.Images`) returns a one-line summary and the
+  picture, which reaches the model after the turn's tool results.
   """
   @behaviour Yach.Tool
   alias Yach.Prompt.Images
@@ -82,7 +81,9 @@ defmodule Yach.Tools.Read do
   defp read_image(path) do
     with {:ok, image} <- Images.read(path) do
       kb = div(byte_size(image.data) * 3, 4 * 1024)
-      {:ok, "[image #{image.media_type}, #{kb} kB: #{path}; shown after the tool results]"}
+
+      {:ok, "[image #{image.media_type}, #{kb} kB: #{path}; shown after the tool results]",
+       [image]}
     end
   end
 

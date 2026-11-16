@@ -5,8 +5,9 @@ defmodule Yach.MCP do
   `call_tool/5` runs in the session's tool task. It records itself as in
   flight first, so neither the idle timer nor a finishing probe can stop the
   server under it, then asks the owner for a ready client, calls the tool and
-  renders the result as text. Every timeout is capped by `context.deadline_ms`, so no MCP
-  request outlives the session's tool budget.
+  renders the result as text plus the pictures it carries. Every timeout is
+  capped by `context.deadline_ms`, so no MCP request outlives the session's
+  tool budget.
 
   A call refused for authorization is reported with `Yach.MCP.Server.auth_failed/3`;
   when the owner answers `:retry` (a 401 after sending a token) the call runs
@@ -18,14 +19,20 @@ defmodule Yach.MCP do
   alias Yach.Error.Tool.Timeout
   alias Yach.MCP.Catalog
   alias Yach.MCP.Server
+  alias Yach.Prompt.Images
 
   @doc """
   Calls `tool` on `server_id` in `scope_key`. Text blocks are joined by
   newlines; images and resources become short placeholders; an `isError`
   result is a `Yach.Error.Tool.Failed` carrying the server's text.
+
+  Images that pass `Yach.Prompt.Images.part/2` are also returned as pictures
+  for the model; the placeholder of any other says why it is not shown.
   """
   @spec call_tool(String.t(), String.t(), String.t(), map(), Yach.Tool.context()) ::
-          {:ok, String.t()} | {:error, Exception.t()}
+          {:ok, String.t()}
+          | {:ok, String.t(), [Sycophant.Message.Content.Image.t()]}
+          | {:error, Exception.t()}
   def call_tool(scope_key, server_id, tool, arguments, context) do
     metadata = %{scope_key: scope_key, server_id: server_id, tool: tool}
 
@@ -101,9 +108,16 @@ defmodule Yach.MCP do
   defp budget(limit, deadline), do: max(min(limit, deadline - now()), 1)
 
   defp render({:ok, %{is_error: true, result: result}}, name, _timeout),
-    do: {:error, %Failed{name: name, reason: text(result)}}
+    do: {:error, %Failed{name: name, reason: result |> blocks() |> text()}}
 
-  defp render({:ok, %{result: result}}, _name, _timeout), do: {:ok, text(result)}
+  defp render({:ok, %{result: result}}, _name, _timeout) do
+    blocks = blocks(result)
+
+    case Enum.flat_map(blocks, &elem(&1, 1)) do
+      [] -> {:ok, text(blocks)}
+      images -> {:ok, text(blocks), images}
+    end
+  end
 
   defp render({:error, %Anubis.MCP.Error{reason: reason}}, name, timeout)
        when reason in [:request_timeout, :timeout],
@@ -112,26 +126,31 @@ defmodule Yach.MCP do
   defp render({:error, %Anubis.MCP.Error{} = error}, name, _timeout),
     do: {:error, %Failed{name: name, reason: error.message || inspect(error.reason)}}
 
-  defp text(%{"content" => [_ | _] = content}), do: Enum.map_join(content, "\n", &block/1)
+  defp text(blocks), do: Enum.map_join(blocks, "\n", &elem(&1, 0))
 
-  defp text(%{"structuredContent" => structured}) when structured != nil,
-    do: JSON.encode!(structured)
+  # Each content block as `{text, pictures}`.
+  defp blocks(%{"content" => [_ | _] = content}), do: Enum.map(content, &block/1)
 
-  defp text(_result), do: ""
+  defp blocks(%{"structuredContent" => structured}) when structured != nil,
+    do: [{JSON.encode!(structured), []}]
 
-  defp block(%{"type" => "text", "text" => text}), do: text
+  defp blocks(_result), do: []
 
-  defp block(%{"type" => "image", "mimeType" => mime, "data" => data}) do
-    bytes =
-      case Base.decode64(data) do
-        {:ok, raw} -> byte_size(raw)
-        :error -> 0
-      end
+  defp block(%{"type" => "text", "text" => text}), do: {text, []}
 
-    "[image #{mime}, #{div(bytes, 1024)} kB]"
+  defp block(%{"type" => "image", "mimeType" => mime, "data" => data})
+       when is_binary(mime) and is_binary(data) do
+    size = "[image #{mime}, #{div(byte_size(data) * 3, 4 * 1024)} kB"
+
+    case Images.part(mime, data) do
+      {:ok, image} -> {size <> "; shown after the tool results]", [image]}
+      {:error, reason} -> {size <> "; not shown: #{reason}]", []}
+    end
   end
 
-  defp block(%{"type" => "resource", "resource" => %{"uri" => uri}}), do: "[resource #{uri}]"
-  defp block(%{"type" => type}), do: "[#{type}]"
-  defp block(_block), do: "[unknown content]"
+  defp block(%{"type" => "resource", "resource" => %{"uri" => uri}}),
+    do: {"[resource #{uri}]", []}
+
+  defp block(%{"type" => type}), do: {"[#{type}]", []}
+  defp block(_block), do: {"[unknown content]", []}
 end

@@ -1066,7 +1066,7 @@ defmodule Yach.Session.Server do
         arguments: arguments
       })
 
-      {:keep_state, %{data | prepared: Map.put(data.prepared, call_id, arguments)}}
+      {:keep_state, %{data | prepared: Map.put(data.prepared, call_id, {name, arguments})}}
     else
       {:keep_state, data}
     end
@@ -1613,11 +1613,12 @@ defmodule Yach.Session.Server do
   defp finish_tool(data, ref, result, audit) do
     {{call, _pid}, pending} = Map.pop(data.pending, ref)
     {prepared, prepared_rest} = Map.pop(data.prepared, call.id)
+    {name, arguments} = prepared || {call.name, nil}
     {permission, permissions} = Map.pop(data.permissions, call.id)
     audit = audit || %{policy: if(prepared, do: "allowed", else: "unavailable"), hook_id: nil}
 
     audit_metadata = %{
-      "effective_arguments" => prepared,
+      "effective_arguments" => arguments,
       "policy" => audit.policy,
       "hook_id" => audit.hook_id
     }
@@ -1633,7 +1634,7 @@ defmodule Yach.Session.Server do
         nil -> audit_metadata
       end
 
-    result = normalize(call, result)
+    {result, images} = normalize(call, result)
 
     data = %{
       data
@@ -1644,13 +1645,15 @@ defmodule Yach.Session.Server do
     }
 
     actions = [{{:timeout, call.id}, :cancel}]
-    effective = %{call | arguments: audit_metadata["effective_arguments"] || call.arguments}
+    # The call that ran: the inner tool of an `mcp` proxy call, with the
+    # arguments the hooks approved.
+    effective = %{call | name: name, arguments: arguments || call.arguments}
 
     if Map.has_key?(data.nested, call.id) do
       data = reply_nested(data, call, result, audit.policy)
       tool_finished(data, call, result)
       maybe_skill_loaded(data, effective, result)
-      {:keep_state, hold_image(data, effective, result), actions}
+      {:keep_state, hold_images(data, effective, images), actions}
     else
       {data, actions} = interrupt_children(data, call.id, actions)
       {nested_calls, nested_audit} = Map.pop(data.nested_audit, call.id, [])
@@ -1668,7 +1671,7 @@ defmodule Yach.Session.Server do
       broadcast(data, :message, %{message: List.last(data.history)})
       maybe_skill_loaded(data, effective, result)
 
-      data |> hold_image(effective, result) |> continue_turn(actions)
+      data |> hold_images(effective, images) |> continue_turn(actions)
     end
   end
 
@@ -1765,32 +1768,42 @@ defmodule Yach.Session.Server do
 
   defp maybe_skill_loaded(_data, _call, _result), do: :ok
 
-  # A tool result is text only, so an image the read tool opened is held as a
+  # A tool result is text only, so the pictures a tool returned are held as a
   # user message and sent once every result of the turn is in. A turn that
-  # ends first (cancelled, out of budget) drops it.
-  defp hold_image(data, %{name: "read", arguments: %{"path" => path}} = call, {:ok, _})
-       when is_binary(path) do
-    path = Path.expand(path, data.session.cwd)
+  # ends first (cancelled, out of budget) drops them.
+  defp hold_images(data, call, images) do
+    parts =
+      for %{media_type: type, data: base64} when is_binary(type) and is_binary(base64) <- images,
+          {:ok, image} <- [Images.part(type, base64)],
+          do: image
 
-    case Images.read(path) do
-      {:ok, image} ->
-        text = %Sycophant.Message.Content.Text{text: "[image from read: #{path}]"}
-        meta = %{"read_image" => %{"path" => path, "tool_call_id" => call.id}}
-        message = %{Sycophant.Message.user([text, image]) | metadata: meta}
-        %{data | images: [message | data.images]}
-
-      {:error, _reason} ->
-        data
+    if parts == [] do
+      data
+    else
+      text = %Sycophant.Message.Content.Text{text: image_caption(call, length(parts))}
+      meta = %{"tool_images" => %{"tool_call_id" => call.id}}
+      message = %{Sycophant.Message.user([text | parts]) | metadata: meta}
+      %{data | images: [message | data.images]}
     end
   end
 
-  defp hold_image(data, _call, _result), do: data
+  defp image_caption(call, count) do
+    noun = if count == 1, do: "image", else: "#{count} images"
 
-  defp normalize(_call, {:ok, _} = result), do: result
-  defp normalize(_call, {:error, error}) when is_exception(error), do: {:error, error}
+    case call.arguments do
+      %{"path" => path} when is_binary(path) -> "[#{noun} from #{call.name}: #{path}]"
+      _arguments -> "[#{noun} from #{call.name}]"
+    end
+  end
+
+  # A tool's return as its `{:ok, text} | {:error, exception}` result and the
+  # pictures it carried.
+  defp normalize(_call, {:ok, text, images}) when is_list(images), do: {{:ok, text}, images}
+  defp normalize(_call, {:ok, _} = result), do: {result, []}
+  defp normalize(_call, {:error, error}) when is_exception(error), do: {{:error, error}, []}
 
   defp normalize(call, {:error, reason}),
-    do: {:error, %Yach.Error.Tool.Failed{name: call.name, reason: reason}}
+    do: {{:error, %Yach.Error.Tool.Failed{name: call.name, reason: reason}}, []}
 
   defp tool_result_message(call, result, audit_metadata) do
     {content, status} =

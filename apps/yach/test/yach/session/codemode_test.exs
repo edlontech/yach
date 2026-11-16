@@ -182,7 +182,7 @@ defmodule Yach.Session.CodemodeTest do
 
     assert %{
              content: [_, %Sycophant.Message.Content.Image{data: ^data, media_type: "image/png"}],
-             metadata: %{"read_image" => %{"tool_call_id" => "cm-call/1"}}
+             metadata: %{"tool_images" => %{"tool_call_id" => "cm-call/1"}}
            } = List.last(messages)
   end
 

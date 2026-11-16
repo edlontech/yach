@@ -64,6 +64,10 @@ one `mcp` tool with four actions:
 Tool names are `<server>__<tool>`. Hooks, permission prompts and the
 transcript all see that inner name, never `mcp`.
 
+An image a tool returns, such as a browser screenshot, goes to the model as a
+picture and shows in the transcript. PNG, JPEG, GIF and WebP up to 5 MB work;
+any other image stays a one-line placeholder in the result.
+
 Tool lists are cached in SQLite, so searching works even when no server is
 running. After a server's config changes, its old tools stay searchable until
 the new list arrives.

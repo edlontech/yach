@@ -7,6 +7,9 @@ defmodule Yach.Prompt.Images do
   backslash-escaped spaces, with trailing punctuation dropped. It is attached
   when it resolves (absolute, `~`, or relative to `cwd`) to an existing PNG,
   JPEG, GIF or WebP file of at most #{div(5 * 1024 * 1024, 1024 * 1024)} MB.
+
+  `part/2` applies the same type and size limits to a picture a tool returned,
+  since one the provider refuses would fail every later request of the session.
   """
 
   alias Sycophant.Message.Content.Image
@@ -57,6 +60,27 @@ defmodule Yach.Prompt.Images do
       {:error, reason} when is_binary(reason) -> {:error, reason}
       {:error, reason} -> {:error, "#{reason}: #{path}"}
       {:ok, %File.Stat{}} -> {:error, "not a regular file: #{path}"}
+    end
+  end
+
+  @doc """
+  An image part from base64 `data`. Fails for an unsupported media type,
+  invalid base64, or a picture over the size limit.
+  """
+  @spec part(String.t(), String.t()) :: {:ok, Image.t()} | {:error, String.t()}
+  def part(media_type, data) do
+    case media_type in Map.values(@media) and Base.decode64(data) do
+      false ->
+        {:error, "unsupported type"}
+
+      :error ->
+        {:error, "invalid base64"}
+
+      {:ok, bytes} when byte_size(bytes) > @max_bytes ->
+        {:error, "over #{div(@max_bytes, 1024 * 1024)} MB"}
+
+      {:ok, _bytes} ->
+        {:ok, %Image{data: data, media_type: media_type}}
     end
   end
 

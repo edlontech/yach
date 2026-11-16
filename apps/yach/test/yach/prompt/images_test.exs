@@ -40,4 +40,15 @@ defmodule Yach.Prompt.ImagesTest do
     assert {:error, "not a regular file: " <> _} = Images.read(Path.join(cwd, "pics.png"))
     assert {:error, "no such file: " <> _} = Images.read(Path.join(cwd, "gone.png"))
   end
+
+  test "part accepts a supported picture within the size limit and says why it refuses others" do
+    data = Base.encode64(@png)
+
+    assert Images.part("image/png", data) == {:ok, %Image{data: data, media_type: "image/png"}}
+    assert Images.part("image/bmp", data) == {:error, "unsupported type"}
+    assert Images.part("image/png", "not base64!") == {:error, "invalid base64"}
+
+    big = Base.encode64(:binary.copy(<<0>>, 5 * 1024 * 1024 + 1))
+    assert Images.part("image/png", big) == {:error, "over 5 MB"}
+  end
 end

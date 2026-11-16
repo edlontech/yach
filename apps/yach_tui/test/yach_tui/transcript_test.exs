@@ -602,6 +602,32 @@ defmodule YachTui.TranscriptTest do
              t |> Transcript.resize(10, 20) |> Transcript.items()
   end
 
+  test "pictures a tool returned show under a notice naming the tool" do
+    png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+
+    parts = [
+      %Text{text: "[image from fake__shot]"},
+      %Sycophant.Message.Content.Image{data: png, media_type: "image/png"}
+    ]
+
+    held =
+      row("i1", %{Message.user(parts) | metadata: %{"tool_images" => %{"tool_call_id" => "c1"}}})
+
+    history = Transcript.from_history([held], 80, 20, true)
+    live = Transcript.replace_open(Transcript.from_history([], 80, 20, true), held)
+
+    for t <- [history, live] do
+      assert [%{kind: :notice, text: "image from fake__shot", row_id: "i1", height: 21}] =
+               t.entries
+
+      assert [{%ExRatatui.Widgets.Paragraph{}, 1}, {%ExRatatui.Widgets.Image{}, 20}] =
+               Transcript.items(t)
+
+      assert Transcript.fork_candidates(t) == []
+    end
+  end
+
   test "boxed entries get a gap row after them, notices do not" do
     t =
       [row("u1", Message.user("hi")), row("u2", Message.user("again"))]

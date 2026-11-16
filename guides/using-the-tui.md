@@ -24,9 +24,10 @@ what is wrong in ./shot.png
 ```
 
 PNG, JPEG, GIF and WebP up to 5 MB work, with absolute, `~` or relative paths.
-The model can also open images itself with the `read` tool. Terminals with
-Kitty, Sixel or iTerm2 graphics show them inline; others get a half-block
-preview.
+The model can also open images itself with the `read` tool, and sees the
+images MCP tools return, such as screenshots. Those show in the transcript
+after the tool call, under a line naming the tool. Terminals with Kitty, Sixel
+or iTerm2 graphics show pictures inline; others get a half-block preview.
 
 ## Moving around
 

@@ -65,6 +65,25 @@ defmodule Yach.Permissions.ReviewerTest do
     assert {:error, :too_many_rounds} = Reviewer.review(action, context, 1_000)
   end
 
+  @tag :tmp_dir
+  test "reading an image gives the reviewer its summary line", %{tmp_dir: cwd} do
+    File.write!(Path.join(cwd, "shot.png"), <<137, 80, 78, 71>>)
+    call = %Sycophant.ToolCall{id: "r", name: "read", arguments: %{"path" => "shot.png"}}
+    context = %{cwd: cwd, model: "fake:m", history: []}
+
+    Mimic.stub(Yach.Provider, :request, fn _, _, messages, _, _ ->
+      if length(messages) == 1 do
+        {:ok, %Sycophant.Message{role: :assistant, tool_calls: [call]}}
+      else
+        assert "[image image/png, 0 kB: " <> _ = List.last(messages).content
+        {:ok, Sycophant.Message.assistant(~s|{"outcome":"deny"}|)}
+      end
+    end)
+
+    assert {:ok, %{outcome: :deny}} =
+             Reviewer.review(%{tool: "bash", arguments: %{}}, context, 1_000)
+  end
+
   test "parses text parts from reasoning models after exactly four read rounds" do
     parts = [%Sycophant.Message.Content.Text{text: ~s|{"outcome":"allow"}|}]
 

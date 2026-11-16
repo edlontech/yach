@@ -8,9 +8,9 @@ defmodule YachTui.Transcript.Entry do
   its result in `tail` as the line count and up to the last 200 lines, newest
   first, so rendering never splits the whole result again.
 
-  A user entry keeps the pictures attached to its prompt in `images` as decoded
-  `ExRatatui.Widgets.Image` widgets with the rows each takes at the current
-  width; `height` includes them.
+  A user entry keeps the pictures attached to its prompt, and a notice the
+  pictures a tool returned, in `images` as decoded `ExRatatui.Widgets.Image`
+  widgets with the rows each takes at the current width; `height` includes them.
 
   `height` memoizes the measured row count (0 for hidden reasoning), and `rows`
   the rows of each widget the entry's text renders as; `dirty?` marks text

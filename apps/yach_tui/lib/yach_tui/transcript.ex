@@ -25,7 +25,8 @@ defmodule YachTui.Transcript do
   Images attached to a prompt render below its text, one list item each, as
   wide as the transcript and at most #{20} rows, through the image protocol the
   terminal supports (halfblocks otherwise). An image that fails to decode is
-  listed in the text instead.
+  listed in the text instead. Pictures a tool returned render the same way
+  under a notice naming the tool, after that step's tool entries.
   """
 
   alias ExRatatui.Style
@@ -435,6 +436,14 @@ defmodule YachTui.Transcript do
     new(:notice, header, row_id: id)
   end
 
+  defp user_entry(%{id: id, message: %{metadata: %{"tool_images" => _}} = message}) do
+    caption =
+      message |> user_text() |> String.trim_leading("[") |> String.trim_trailing("]")
+
+    {images, broken} = images(message.content, nil)
+    new(:notice, Enum.join([caption | broken], "\n"), row_id: id, images: images)
+  end
+
   defp user_entry(%{id: id, message: message} = row) do
     if Compaction.marker?(row) do
       %{"reason" => reason, "tokens_before" => tokens} = message.metadata["compaction"]
@@ -442,9 +451,7 @@ defmodule YachTui.Transcript do
       label = "context compacted (#{reason}#{token_label})"
       new(:compaction, message.content, row_id: id, result: label)
     else
-      {images, broken} =
-        message.content |> user_images() |> Enum.split_with(&match?({_widget, _rows}, &1))
-
+      {images, broken} = images(message.content, @user.bg)
       new(:user, Enum.join([user_text(message) | broken], "\n"), row_id: id, images: images)
     end
   end
@@ -455,19 +462,23 @@ defmodule YachTui.Transcript do
   defp user_text(%{content: parts}) when is_list(parts), do: assistant_text(parts)
   defp user_text(message), do: message.content || ""
 
-  # Decoded widgets (rows are set by measure) or a placeholder line per image.
-  defp user_images(parts) when is_list(parts) do
-    for %Image{data: data, media_type: media} <- parts do
-      with {:ok, bytes} <- Base.decode64(data || ""),
-           {:ok, widget} <- ExRatatui.Image.new(bytes, background: @user.bg) do
-        {widget, 0}
-      else
-        _ -> "[image #{media}, #{div(byte_size(data || "") * 3, 4 * 1024)} kB]"
+  # The image parts as decoded widgets (rows are set by measure) and a
+  # placeholder line for each that fails to decode.
+  defp images(parts, background) when is_list(parts) do
+    decoded =
+      for %Image{data: data, media_type: media} <- parts do
+        with {:ok, bytes} <- Base.decode64(data || ""),
+             {:ok, widget} <- ExRatatui.Image.new(bytes, background: background) do
+          {widget, 0}
+        else
+          _ -> "[image #{media}, #{div(byte_size(data || "") * 3, 4 * 1024)} kB]"
+        end
       end
-    end
+
+    Enum.split_with(decoded, &is_tuple/1)
   end
 
-  defp user_images(_text), do: []
+  defp images(_text, _background), do: {[], []}
 
   defp assistant_text(nil), do: ""
   defp assistant_text(text) when is_binary(text), do: text

@@ -43,7 +43,9 @@ defmodule Yach.MCPTest do
     assert {:error, %Failed{name: "fake__fail", reason: "it failed"}} = call("fail", %{})
     assert_received {:telemetry, [:yach, :mcp, :call, :stop], %{tool: "fail", outcome: :error}}
 
-    assert call("image", %{}) == {:ok, "[image image/png, 0 kB]"}
+    assert {:ok, "[image image/png, 0 kB; shown after the tool results]",
+            [%Sycophant.Message.Content.Image{media_type: "image/png", data: "iVBOR" <> _}]} =
+             call("image", %{})
   end
 
   test "the session deadline caps the call", %{server: server} do
