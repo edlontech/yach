@@ -290,6 +290,37 @@ defmodule Yach.Store do
     :ok
   end
 
+  @doc "Stopped plugins in `scope_keys` as `{scope_key, plugin_id}`."
+  @spec list_disabled_plugins([String.t()]) :: [{String.t(), String.t()}]
+  def list_disabled_plugins(scope_keys) do
+    Repo.all(
+      from p in "disabled_plugins",
+        where: p.scope_key in ^scope_keys,
+        select: {p.scope_key, p.plugin_id}
+    )
+  end
+
+  @doc "Records whether a plugin is enabled; only stopped plugins are stored."
+  @spec set_plugin_enabled(String.t(), String.t(), boolean()) :: :ok
+  def set_plugin_enabled(scope_key, plugin_id, true) do
+    Repo.delete_all(
+      from p in "disabled_plugins",
+        where: p.scope_key == ^scope_key and p.plugin_id == ^plugin_id
+    )
+
+    :ok
+  end
+
+  def set_plugin_enabled(scope_key, plugin_id, false) do
+    Repo.insert_all(
+      "disabled_plugins",
+      [%{scope_key: scope_key, plugin_id: plugin_id}],
+      on_conflict: :nothing
+    )
+
+    :ok
+  end
+
   @doc "Blacklisted skill names."
   @spec list_disabled_skills() :: [String.t()]
   def list_disabled_skills, do: Repo.all(from(s in "disabled_skills", select: s.name))

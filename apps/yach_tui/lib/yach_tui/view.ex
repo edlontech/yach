@@ -316,7 +316,7 @@ defmodule YachTui.View do
   defp dialog(%Model{dialogs: [request | _]}, area) do
     text =
       case request do
-        %{kind: :api_key, input: input} ->
+        %{kind: kind, input: input} when kind in [:api_key, :secret] ->
           masked = String.duplicate("•", String.length(input))
           request.prompt <> "\n\n> " <> masked <> "\n\n[enter] save  [esc] cancel"
 
@@ -367,7 +367,7 @@ defmodule YachTui.View do
   end
 
   @wide_pickers [:mcp, :mcp_tools, :tools, :jobs, :job_output, :panels, :panel] ++
-                  [:sessions, :project_sessions]
+                  [:sessions, :project_sessions, :plugins, :plugin]
 
   defp picker_width(:settings), do: 95
   defp picker_width(kind) when kind in @wide_pickers, do: 85
@@ -378,6 +378,11 @@ defmodule YachTui.View do
     do: "[enter] tools [space] on/off [^r] reconnect [^f] refresh [^l] auth"
 
   defp hint(%{kind: :mcp_tools}), do: "[space] toggle  [esc] back"
+
+  defp hint(%{kind: :plugins}),
+    do: "[enter] details  [space] stop/start  [^r] restart  [esc] close"
+
+  defp hint(%{kind: :plugin}), do: "[enter] edit setting  [del] reset  [esc] back"
   defp hint(%{kind: :tools}), do: "[esc] close"
   defp hint(%{kind: :skills}), do: "[space] on/off  [enter] use  [esc] close"
   defp hint(%{kind: :agents}), do: "[enter] view  [ctrl+x] stop  [esc] close"
@@ -437,6 +442,13 @@ defmodule YachTui.View do
 
   defp title(%{kind: :tools, all: items}), do: "tools (#{length(items)})"
   defp title(%{kind: :mcp}), do: "MCP servers"
+  defp title(%{kind: :plugins}), do: "plugins"
+
+  defp title(%{kind: :plugin, plugin: plugin}) do
+    reason = if plugin.reason, do: ": " <> plugin.reason, else: ""
+    "#{plugin.id}  #{plugin.scope}  #{plugin.status}#{reason}"
+  end
+
   defp title(%{kind: :login}), do: "sign in to"
   defp title(%{kind: :logout}), do: "sign out of"
   defp title(%{kind: :agents}), do: "team agents"
@@ -464,5 +476,8 @@ defmodule YachTui.View do
   defp empty_label(%{kind: :job_output}), do: "no output yet"
   defp empty_label(%{kind: :panel}), do: "no fields"
   defp empty_label(%{kind: :mcp}), do: "no MCP servers declared"
+  defp empty_label(%{kind: :plugins}), do: "no plugins declared"
+  defp empty_label(%{kind: :plugin, plugin: %{manifest: nil}}), do: "not installed yet"
+  defp empty_label(%{kind: :plugin}), do: "this plugin provides nothing"
   defp empty_label(%{kind: :mcp_tools}), do: "no tools cached yet: refresh the server"
 end

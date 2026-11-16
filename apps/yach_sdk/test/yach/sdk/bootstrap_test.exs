@@ -14,7 +14,7 @@ defmodule Yach.SDK.BootstrapTest do
 
     assert %{
              "sdk_version" => "0.1.0",
-             "wire_version" => 3,
+             "wire_version" => 4,
              "manifest" => %{"hooks" => [%{"id" => "policy"}, _]}
            } = result
   end

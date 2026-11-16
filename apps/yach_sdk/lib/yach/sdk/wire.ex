@@ -10,6 +10,7 @@ defmodule Yach.SDK.Wire do
   """
 
   @default_timeout 5_000
+  @setting_types ~w(boolean pos_integer non_neg_integer fraction duration duration_or_zero model string secret)a
 
   @doc """
   Reads `module.manifest/0` on the plugin node and returns the wire manifest
@@ -24,7 +25,7 @@ defmodule Yach.SDK.Wire do
     with :ok <-
            known_keys(
              manifest,
-             [:tools, :commands, :hooks, :listeners, :skills, :agents],
+             [:tools, :commands, :hooks, :listeners, :skills, :agents, :settings],
              "manifest"
            ),
          {:ok, tools} <- export_tools(Map.get(manifest, :tools, [])),
@@ -34,14 +35,16 @@ defmodule Yach.SDK.Wire do
          {:ok, listeners} <-
            export_callbacks(Map.get(manifest, :listeners, []), "listener", Yach.Listener.events()),
          {:ok, skills} <- export_paths(Map.get(manifest, :skills, []), "skills"),
-         {:ok, agents} <- export_paths(Map.get(manifest, :agents, []), "agents") do
+         {:ok, agents} <- export_paths(Map.get(manifest, :agents, []), "agents"),
+         {:ok, settings} <- export_settings(Map.get(manifest, :settings, [])) do
       wire = %{
         "tools" => Enum.map(tools, &elem(&1, 0)),
         "commands" => Enum.map(commands, &elem(&1, 0)),
         "hooks" => Enum.map(hooks, &elem(&1, 0)),
         "listeners" => Enum.map(listeners, &elem(&1, 0)),
         "skills" => skills,
-        "agents" => agents
+        "agents" => agents,
+        "settings" => settings
       }
 
       callbacks =
@@ -183,6 +186,50 @@ defmodule Yach.SDK.Wire do
   end
 
   defp export_paths(_, kind), do: {:error, "manifest #{kind} must be a list"}
+
+  defp export_settings(settings) when is_list(settings) do
+    with {:ok, exported} <- collect(settings, &export_setting/1),
+         keys = Enum.map(exported, & &1["key"]),
+         true <- keys == Enum.uniq(keys) || {:error, "duplicate setting key"} do
+      {:ok, exported}
+    end
+  end
+
+  defp export_settings(_), do: {:error, "manifest settings must be a list"}
+
+  # The host checks that the default is a value of the type when it installs
+  # the plugin; this node does not know how the host parses values.
+  defp export_setting(%{key: key, type: type, doc: doc} = setting)
+       when is_binary(key) and is_binary(doc) do
+    default = Map.get(setting, :default)
+    what = "setting #{key}"
+
+    with :ok <- known_keys(setting, [:key, :type, :default, :doc], what),
+         true <-
+           key =~ ~r/\A[a-z][a-z0-9_]*\z/ ||
+             {:error, "#{what} key must be lowercase letters, digits and underscores"},
+         {:ok, type} <- setting_type(type, what),
+         true <-
+           (is_nil(default) or is_binary(default) or is_number(default) or is_boolean(default)) ||
+             {:error, "#{what} default must be a string, number, boolean or nil"},
+         true <-
+           (type != "secret" or is_nil(default)) ||
+             {:error, "#{what} is a secret and cannot have a default"} do
+      {:ok, %{"key" => key, "type" => type, "default" => default, "doc" => doc}}
+    end
+  end
+
+  defp export_setting(item), do: {:error, "invalid setting #{inspect(item)}"}
+
+  defp setting_type(type, _what) when type in @setting_types, do: {:ok, Atom.to_string(type)}
+
+  defp setting_type({:enum, [_ | _] = values} = type, what) do
+    if Enum.all?(values, &is_binary/1),
+      do: {:ok, %{"enum" => values}},
+      else: {:error, "#{what} has unknown type #{inspect(type)}"}
+  end
+
+  defp setting_type(type, what), do: {:error, "#{what} has unknown type #{inspect(type)}"}
 
   @doc "A tool spec as plain wire data, `strict` defaulting to false."
   @spec tool_spec(Yach.Tool.specification()) :: map()

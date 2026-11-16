@@ -192,6 +192,10 @@ defmodule YachTui.App do
   defp execute({:open_picker, {:mcp_tools, server}}, model),
     do: Catalog.tools(Yach.ProjectTrust.scope_keys(model.cwd), server)
 
+  defp execute({:open_picker, :plugins}, model), do: Yach.Plugins.list(model.cwd)
+
+  defp execute({:open_picker, {:plugin, id}}, model), do: Yach.Plugins.details(model.cwd, id)
+
   defp execute({:mcp_server, server, enabled?}, model),
     do: Catalog.set_server_enabled(model.cwd, server, enabled?)
 
@@ -211,6 +215,7 @@ defmodule YachTui.App do
   end
 
   defp execute({:set_setting, key, value}, _model), do: Yach.Settings.set(key, value)
+  defp execute({:set_secret, key, value}, _model), do: Yach.Settings.put_secret(key, value)
   defp execute({:cycle_setting, key}, _model), do: Yach.Settings.cycle(key)
   defp execute({:reset_setting, key}, _model), do: Yach.Settings.reset(key)
 

@@ -18,6 +18,7 @@ defmodule Yach.Plugin.Build do
   """
 
   alias Yach.Distribution
+  alias Yach.Plugin.Settings
   alias Yach.Toolchain
 
   @sdk_requirement "~> 0.1.0"
@@ -128,7 +129,8 @@ defmodule Yach.Plugin.Build do
          :ok <- wire_version(bootstrap["wire_version"]),
          manifest = bootstrap["manifest"],
          :ok <- paths_inside(manifest["skills"], source, "skill"),
-         :ok <- paths_inside(manifest["agents"], source, "agent") do
+         :ok <- paths_inside(manifest["agents"], source, "agent"),
+         {:ok, _schema} <- Settings.schema(declaration.id, manifest) do
       :ok
     else
       {:error, message} -> {:error, {:validate, message}}

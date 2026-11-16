@@ -11,7 +11,8 @@ defmodule Yach.Plugin.BuildTest do
     "hooks" => [],
     "listeners" => [],
     "skills" => ["priv/skills"],
-    "agents" => []
+    "agents" => [],
+    "settings" => []
   }
 
   setup %{tmp_dir: tmp} do
@@ -46,7 +47,7 @@ defmodule Yach.Plugin.BuildTest do
     Map.merge(
       %{
         "sdk_version" => "0.1.3",
-        "wire_version" => 3,
+        "wire_version" => 4,
         "manifest" => @manifest
       },
       overrides
@@ -98,6 +99,12 @@ defmodule Yach.Plugin.BuildTest do
 
     assert {:error, {:validate, _}} =
              run(ctx.declaration, ctx.home, boot: fn _ -> {:ok, escaping} end)
+
+    setting = %{"key" => "wait", "type" => "duration", "default" => "soon", "doc" => "d"}
+    bad_default = bootstrap(%{"manifest" => %{@manifest | "settings" => [setting]}})
+
+    assert {:error, {:validate, "setting wait: expected a duration" <> _}} =
+             run(ctx.declaration, ctx.home, boot: fn _ -> {:ok, bad_default} end)
 
     assert {:error, {:bootstrap, _}} =
              run(ctx.declaration, ctx.home,

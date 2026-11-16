@@ -107,10 +107,50 @@ do not need Elixir installed. The first build downloads Hex and rebar3 into
 
 ## Managing plugins in a session
 
-- `/plugins` lists the plugins the session can see as `id (scope): status`.
+`/plugins` opens the list of plugins the session can see, each with its
+scope, status and how many tools, commands, hooks and listeners it declares.
+The list follows status changes while it is open.
+
+- Enter opens one plugin: its tools, commands, hooks (those turned off by
+  `disable_hooks` are marked `off`), listeners, skills, agents and
+  [settings](#plugin-settings). Esc goes back.
+- Space stops the selected plugin, or starts a stopped one.
+- Ctrl-R restarts its node.
+
+The same actions exist as commands, for other clients too:
+
+- `/plugins stop <id>` and `/plugins start <id>`.
 - `/plugins restart <id>` restarts one plugin's node.
 - `/plugins reload` re-reads `plugins.exs` and the installed builds, and
   builds what is missing.
+
+### Stopping a plugin
+
+A stopped plugin stays declared and installed but is treated as if it were
+not there: its tools, commands, hooks, listeners, skills and agents are gone,
+its names are free for other plugins, and it never blocks a session, hooks
+or not. It stays stopped across reloads and restarts of Yach until you start
+it again. Stopping a global plugin stops it in every project; stopping a
+project's plugin only affects that project.
+
+Only you can stop a plugin. The model cannot run `/plugins`.
+
+### Plugin settings
+
+A plugin can declare settings: a name, a type, a default and a description.
+They show up at the bottom of the plugin's view and in `/settings` under the
+Plugins tab, as `plugins.<id>.<name>`, and work like any other
+[setting](configuration.md#settings): Enter toggles or edits, Delete resets,
+and `/settings plugins.<id>.<name> <value>` sets one directly. The plugin sees
+a change on its next call, with no restart.
+
+Values are stored in `~/.yach/settings.exs` and are the same in every
+project. A value written for a plugin that is not installed is kept.
+
+A secret, such as an API token, is different: Enter asks for it in a masked
+dialog and it is saved to the OS keychain, never to a file. The list only
+shows whether it is `set`. It cannot be set with `/settings <key> <value>`,
+which would leave it in your input history.
 
 A status is one of:
 
@@ -122,6 +162,7 @@ A status is one of:
 | `needs_install` | not built yet, its declaration changed, or its last build failed (the reason follows); Yach builds it at the next session start or `/plugins reload` |
 | `failed` | failed 3 times in a row to boot or to stay up for 10 seconds, or its names clash; the reason follows |
 | `unavailable` | its node stopped |
+| `stopped` | you stopped it; see [Stopping a plugin](#stopping-a-plugin) |
 
 ## Scopes and precedence
 

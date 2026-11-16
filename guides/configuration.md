@@ -34,6 +34,7 @@ are marked with a yellow dot next to their default.
 | `tui.diff_panel` | on | the diff panel; `/diff` toggles it |
 | `tui.diff_panel_position` | right | `right`, `left`, `top` or `bottom` |
 | `tui.vim_mode` | off | [vim keys](using-the-tui.md#vim-mode) |
+| `plugins.<id>.*` | | settings declared by installed [plugins](plugins.md#plugin-settings); secrets among them go to the OS keychain, not the file |
 
 ### The settings file
 

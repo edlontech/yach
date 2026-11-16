@@ -91,7 +91,7 @@ Type `/` to see completions.
 | `/jobs` | [background jobs](background-jobs.md) |
 | `/panels` | [panels](panels.md) |
 | `/mcp` | [MCP servers](mcp.md) |
-| `/plugins` | [plugins](plugins.md) |
+| `/plugins` | view, stop and configure [plugins](plugins.md) |
 | `/codemode` | toggle the [codemode](codemode.md) tool |
 | `/usage` | token and cost history by day, model or project |
 | `/diff`, `/thinking` | toggle the diff panel or reasoning blocks |

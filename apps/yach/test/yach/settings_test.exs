@@ -1,5 +1,6 @@
 defmodule Yach.SettingsTest do
   use ExUnit.Case, async: false
+  use Mimic
 
   alias Yach.Settings
 
@@ -88,5 +89,54 @@ defmodule Yach.SettingsTest do
     assert Settings.get("defaults.mode") == nil
 
     assert {:error, _} = Settings.cycle("tools.timeout")
+  end
+
+  describe "plugin settings" do
+    setup do
+      Settings.put_plugin_schema([
+        {"plugins.demo.greeting", :string, "hello", "what to say"},
+        {"plugins.demo.token", :secret, nil, "API token"}
+      ])
+
+      on_exit(fn -> Settings.put_plugin_schema([]) end)
+    end
+
+    test "are set and read like built-in ones, and stay in the file while their plugin is gone",
+         %{path: path} do
+      stub(HushOsKeychain, :fetch, fn _service -> {:error, :not_found} end)
+
+      assert Settings.get("plugins.demo.greeting") == "hello"
+      assert :ok = Settings.set("plugins.demo.greeting", "hi there")
+      assert Settings.under("plugins.demo.") == %{"greeting" => "hi there", "token" => nil}
+      assert %{modified?: true} = Enum.find(Settings.list(), &(&1.key == "plugins.demo.greeting"))
+
+      Settings.put_plugin_schema([])
+      assert {:ok, []} = Settings.load()
+      assert Settings.under("plugins.demo.") == %{}
+      assert :ok = Settings.set("tui.vim_mode", "on")
+      assert File.read!(path) =~ "hi there"
+    end
+
+    test "secrets are kept in the keychain and never written to the file", %{path: path} do
+      stub(HushOsKeychain, :fetch, fn "yach.setting.plugins.demo.token" ->
+        {:error, :not_found}
+      end)
+
+      expect(HushOsKeychain, :put, fn "yach.setting.plugins.demo.token", "s3cret" -> :ok end)
+      expect(HushOsKeychain, :delete, fn "yach.setting.plugins.demo.token" -> :ok end)
+
+      assert {:error, _} = Settings.set("plugins.demo.token", "s3cret")
+      assert {:error, _} = Settings.put_secret("plugins.demo.greeting", "s3cret")
+      assert :ok = Settings.put_secret("plugins.demo.token", "s3cret")
+      assert Settings.get("plugins.demo.token") == "s3cret"
+
+      assert %{value: :set, modified?: true} =
+               Enum.find(Settings.list(), &(&1.key == "plugins.demo.token"))
+
+      refute File.exists?(path)
+
+      assert :ok = Settings.reset("plugins.demo.token")
+      assert Settings.get("plugins.demo.token") == nil
+    end
   end
 end

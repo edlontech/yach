@@ -134,7 +134,7 @@ defmodule YachTui.Model do
   @request_keys [:request_id, :kind, :prompt, :source]
   @select_keys @request_keys ++ [:options, :multi]
   # Pickers that keep their cursor and filter when reopened over themselves.
-  @reopenable [:skills, :mcp, :agents, :jobs, :panels, :settings]
+  @reopenable [:skills, :mcp, :agents, :jobs, :panels, :plugins, :settings]
   @visual [:visual, :visual_line]
 
   @type focus :: :input | :transcript | :diff | :queue | :picker | :usage_view
@@ -167,8 +167,11 @@ defmodule YachTui.Model do
              | :agents
              | :jobs
              | {:job_output, String.t()}
+             | :plugins
+             | {:plugin, String.t()}
              | :settings}
           | {:set_setting, String.t(), String.t()}
+          | {:set_secret, String.t(), String.t()}
           | {:cycle_setting, String.t()}
           | {:reset_setting, String.t()}
           | {:stop_agent, String.t()}
@@ -211,12 +214,13 @@ defmodule YachTui.Model do
   rows in `checked`; once the user picks the free-text row it gains `input`
   and behaves as an input request. The trust prompt is a local request with
   id `:trust`; the API key prompt opened from `/login` is a local input
-  request with id `:api_key` that keeps the chosen `provider`. `dialogs` is
+  request with id `:api_key` that keeps the chosen `provider`, and the prompt
+  for a secret setting one with id `:secret` that keeps the `setting` key. `dialogs` is
   first in, first out and only its head is shown.
   """
   @type request :: %{
-          required(:request_id) => reference() | :trust | :api_key,
-          required(:kind) => :confirm | :trust | :input | :select | :api_key,
+          required(:request_id) => reference() | :trust | :api_key | :secret,
+          required(:kind) => :confirm | :trust | :input | :select | :api_key | :secret,
           required(:prompt) => String.t(),
           required(:source) => String.t(),
           optional(:input) => String.t(),
@@ -457,6 +461,16 @@ defmodule YachTui.Model do
   defp event(m, :ui_widget, %{source: source, key: key, lines: lines}),
     do: {%{m | widgets: Map.put(m.widgets, {source, key}, lines)}, []}
 
+  defp event(%__MODULE__{picker: %Picker{kind: :plugins}} = m, :plugins_changed, _data),
+    do: {m, [{:open_picker, :plugins}]}
+
+  defp event(
+         %__MODULE__{picker: %Picker{kind: :plugin, plugin: %{id: id}}} = m,
+         :plugins_changed,
+         _data
+       ),
+       do: {m, [{:open_picker, {:plugin, id}}]}
+
   defp event(m, :skill_loaded, %{name: name, source: source}),
     do: {transcript(m, &Transcript.skill_loaded(&1, name, source)), []}
 
@@ -553,6 +567,17 @@ defmodule YachTui.Model do
 
   defp result(m, {:open_picker, {:panel, _name}}, {:error, error}),
     do: {notice(m, message(error)), []}
+
+  defp result(m, {:open_picker, {:plugin, _id} = kind}, {:ok, plugin}),
+    do: {open_picker(m, kind, plugin), []}
+
+  defp result(m, {:open_picker, {:plugin, id}}, {:error, _unknown}),
+    do: {notice(m, "plugin #{id} is no longer declared"), [{:open_picker, :plugins}]}
+
+  defp result(m, {:set_secret, key, _value}, :ok),
+    do: {notice(m, "#{key} saved to the OS keychain"), []}
+
+  defp result(m, {:set_secret, _key, _value}, {:error, message}), do: {notice(m, message), []}
 
   defp result(m, {:open_picker, :settings}, {entries, problems}) do
     m = open_picker(m, :settings, entries)
@@ -1092,6 +1117,43 @@ defmodule YachTui.Model do
     end
   end
 
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :plugins} = picker} = m, %Key{
+         code: " ",
+         modifiers: []
+       }) do
+    case Picker.selected_value(picker) do
+      nil -> {m, []}
+      %{status: :stopped, id: id} -> {m, plugin_command("start", id)}
+      %{id: id} -> {m, plugin_command("stop", id)}
+    end
+  end
+
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :plugins} = picker} = m, %Key{
+         code: "r",
+         modifiers: ["ctrl"]
+       }) do
+    case Picker.selected_value(picker) do
+      nil -> {m, []}
+      %{id: id} -> {m, plugin_command("restart", id)}
+    end
+  end
+
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :plugin}} = m, %Key{code: "esc"}),
+    do: {m, [{:open_picker, :plugins}]}
+
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :plugin} = picker} = m, %Key{
+         code: code
+       })
+       when code in ["enter", "delete"] do
+    reopen = {:plugin, picker.plugin.id}
+
+    case {code, Picker.selected_value(picker)} do
+      {"enter", %{key: _} = entry} -> setting_enter(m, entry, reopen)
+      {"delete", %{key: key}} -> {m, [{:reset_setting, key}, {:open_picker, reopen}]}
+      _info -> {m, []}
+    end
+  end
+
   defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :agents} = picker} = m, %Key{
          code: "x",
          modifiers: ["ctrl"]
@@ -1152,21 +1214,8 @@ defmodule YachTui.Model do
          code: "enter"
        }) do
     case Picker.selected_value(picker) do
-      nil ->
-        {m, []}
-
-      %{type: type, key: key} when type == :boolean or is_tuple(type) ->
-        {m, [{:cycle_setting, key}, {:open_picker, :settings}]}
-
-      entry ->
-        ExRatatui.textarea_set_value(m.textarea, "")
-
-        ExRatatui.textarea_insert_str(
-          m.textarea,
-          "/settings #{entry.key} #{Yach.Settings.format(entry.type, entry.value)}"
-        )
-
-        {%{m | picker: nil, focus: :input}, []}
+      nil -> {m, []}
+      entry -> setting_enter(m, entry, :settings)
     end
   end
 
@@ -1211,6 +1260,39 @@ defmodule YachTui.Model do
 
   defp key(m, _key), do: {m, []}
 
+  # Toggles cycle in place and `reopen` the picker; a secret asks for its
+  # value masked; anything else pre-fills the prompt with `/settings`.
+  defp setting_enter(m, %{type: type, key: key}, reopen) when type == :boolean or is_tuple(type),
+    do: {m, [{:cycle_setting, key}, {:open_picker, reopen}]}
+
+  defp setting_enter(m, %{type: :secret, key: key}, _reopen) do
+    request = %{
+      request_id: :secret,
+      kind: :secret,
+      prompt: "Paste the value of #{key}. It is saved to the OS keychain.",
+      source: "settings",
+      input: "",
+      setting: key
+    }
+
+    m = close_dialog(%{m | picker: nil, focus: :input}, :secret)
+    {%{m | dialogs: m.dialogs ++ [request]}, []}
+  end
+
+  defp setting_enter(m, entry, _reopen) do
+    ExRatatui.textarea_set_value(m.textarea, "")
+
+    ExRatatui.textarea_insert_str(
+      m.textarea,
+      "/settings #{entry.key} #{Yach.Settings.format(entry.type, entry.value)}"
+    )
+
+    {%{m | picker: nil, focus: :input}, []}
+  end
+
+  defp plugin_command(action, id),
+    do: [{:command, "plugins", "#{action} #{id}"}, {:open_picker, :plugins}]
+
   defp after_diff(%__MODULE__{queue: []}), do: :input
   defp after_diff(_m), do: :queue
 
@@ -1229,6 +1311,9 @@ defmodule YachTui.Model do
 
   defp picker_enter(:mcp, server, _closed, m),
     do: {m, [{:open_picker, {:mcp_tools, server.id}}]}
+
+  defp picker_enter(:plugins, plugin, _closed, m),
+    do: {m, [{:open_picker, {:plugin, plugin.id}}]}
 
   defp picker_enter(:tools, _spec, closed, _m), do: {closed, []}
   defp picker_enter(:jobs, job, _closed, m), do: {m, [{:open_picker, {:job_output, job.id}}]}
@@ -1325,6 +1410,8 @@ defmodule YachTui.Model do
       {:trust, _declined} -> {m, []}
       {:api_key, {:ok, key}} -> {m, save_api_key(request.provider, String.trim(key))}
       {:api_key, _cancelled} -> {m, []}
+      {:secret, {:ok, value}} -> {m, set_secret(request.setting, String.trim(value))}
+      {:secret, _cancelled} -> {m, []}
       {:select, {:ok, text}} when is_binary(text) -> {m, [{:ui_reply, id, {:ok, [text]}}]}
       {_kind, reply} -> {m, [{:ui_reply, id, reply}]}
     end
@@ -1335,6 +1422,9 @@ defmodule YachTui.Model do
         index in indexes,
         do: label
   end
+
+  defp set_secret(_key, ""), do: []
+  defp set_secret(key, value), do: [{:set_secret, key, value}]
 
   defp save_api_key(_provider, ""), do: []
   defp save_api_key(provider, key), do: [{:save_api_key, provider, key}]
@@ -1408,6 +1498,7 @@ defmodule YachTui.Model do
 
   defp submit(m, _text, {:runtime, "skill", ""}), do: {m, [{:open_picker, :skills}]}
   defp submit(m, _text, {:runtime, "mcp", ""}), do: {m, [{:open_picker, :mcp}]}
+  defp submit(m, _text, {:runtime, "plugins", ""}), do: {m, [{:open_picker, :plugins}]}
   defp submit(m, _text, {:runtime, "tools", ""}), do: {m, [{:open_picker, :tools}]}
 
   defp submit(m, _text, {:command, :fork}),
@@ -1490,8 +1581,10 @@ defmodule YachTui.Model do
   the session's tools (from `Yach.Plugins.entries/1`), MCP servers (from `Yach.MCP.Catalog.servers/1`), the tools of one server
   (from `Yach.MCP.Catalog.tools/2`), auth providers for `/login` and
   `/logout`, the team (from `Yach.Team.roster/1`), or background jobs and
-  the output of one (both from `Yach.Session.jobs/1`). Reopening the server,
-  skill, team or job list over itself keeps the cursor and filter.
+  the output of one (both from `Yach.Session.jobs/1`), or plugins (from
+  `Yach.Plugins.list/1`) and one plugin (from `Yach.Plugins.details/2`).
+  Reopening the server, skill, team, job or plugin list, or one plugin, over
+  itself keeps the cursor; the lists keep their filter too.
   """
   @spec open_picker(
           t(),
@@ -1510,8 +1603,10 @@ defmodule YachTui.Model do
           | {:job_output, String.t()}
           | :panels
           | {:panel, String.t()}
+          | :plugins
+          | {:plugin, String.t()}
           | :settings,
-          [term()] | {[term()], [term()]}
+          [term()] | {[term()], [term()]} | map()
         ) :: t()
   def open_picker(model, :sessions, items),
     do: %{model | picker: Picker.sessions(items), focus: :picker}
@@ -1541,6 +1636,21 @@ defmodule YachTui.Model do
   def open_picker(model, kind, items) when kind in @reopenable,
     do: %{model | picker: build_picker(kind, items, nil), focus: :picker}
 
+  def open_picker(model, {:plugin, id}, plugin) do
+    picker = Picker.plugin(plugin)
+
+    picker =
+      case model.picker do
+        %Picker{kind: :plugin, plugin: %{id: ^id}, selected: selected} ->
+          %{picker | selected: min(selected, max(length(picker.items) - 1, 0))}
+
+        _other ->
+          picker
+      end
+
+    %{model | picker: picker, focus: :picker}
+  end
+
   def open_picker(model, {:mcp_tools, server}, items),
     do: %{model | picker: Picker.mcp_tools(server, items), focus: :picker}
 
@@ -1566,6 +1676,7 @@ defmodule YachTui.Model do
 
   defp build_picker(:skills, items, _old), do: Picker.skills(items)
   defp build_picker(:mcp, items, _old), do: Picker.mcp(items)
+  defp build_picker(:plugins, items, _old), do: Picker.plugins(items)
   defp build_picker(:agents, items, _old), do: Picker.agents(items)
   defp build_picker(:jobs, items, _old), do: Picker.jobs(items)
   defp build_picker(:panels, {active, structures}, _old), do: Picker.panels(active, structures)

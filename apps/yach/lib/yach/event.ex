@@ -58,6 +58,9 @@ defmodule Yach.Event do
   `:vcs_changed` has `%{vcs: Yach.VCS.t()}` when a poll finds the Git or
   Jujutsu snapshot different from the last one published.
 
+  `:plugins_changed` has no data and follows any change of plugin status,
+  so a client showing `Yach.Plugins.list/1` can read it again.
+
   `:skill_loaded` has `%{name: String.t(), path: Path.t(), source: :model | :user}`
   and is broadcast when the model finishes reading a listed `SKILL.md`, or when
   an armed skill is applied to a starting turn.
@@ -96,6 +99,7 @@ defmodule Yach.Event do
           | :ui_widget
           | :ui_segment
           | :vcs_changed
+          | :plugins_changed
           | :skill_loaded
           | :compaction_started
           | :compaction_finished

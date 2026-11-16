@@ -37,7 +37,15 @@ defmodule Yach.SDK.WireTest do
                %{"id" => "slow_listener", "event" => "turn_finished", "timeout" => 100}
              ],
              "skills" => ["test/support/skills"],
-             "agents" => []
+             "agents" => [],
+             "settings" => [
+               %{
+                 "key" => "greeting",
+                 "type" => "string",
+                 "default" => "hello",
+                 "doc" => "what the fixture says"
+               }
+             ]
            }
 
     assert callbacks == %{
@@ -67,7 +75,7 @@ defmodule Yach.SDK.WireTest do
     assert wire["agents"] == ["agents"]
 
     assert {:ok, empty, %{}} = export(%{})
-    assert Map.keys(empty) == ~w(agents commands hooks listeners skills tools)
+    assert Map.keys(empty) == ~w(agents commands hooks listeners settings skills tools)
     assert Enum.all?(Map.values(empty), &(&1 == []))
 
     assert {:error, ["manifest agents must be a list"]} = export(%{agents: "agents"})
@@ -80,6 +88,39 @@ defmodule Yach.SDK.WireTest do
     assert {:error, ["hook a has unknown event " <> _]} = export(%{hooks: [%{hook | event: "x"}]})
     assert {:error, ["manifest has unknown keys " <> _]} = export(%{renderers: []})
     assert {:error, ["hook a timeout" <> _]} = export(%{hooks: [Map.put(hook, :timeout, 0)]})
+  end
+
+  test "exports settings with their type and default, and rejects malformed ones" do
+    mode = %{key: "mode", type: {:enum, ["fast", "slow"]}, default: "fast", doc: "speed"}
+    token = %{key: "token", type: :secret, doc: "API token"}
+
+    assert {:ok, %{"settings" => [exported, secret]}, %{}} = export(%{settings: [mode, token]})
+
+    assert exported ==
+             %{
+               "key" => "mode",
+               "type" => %{"enum" => ["fast", "slow"]},
+               "default" => "fast",
+               "doc" => "speed"
+             }
+
+    assert secret == %{
+             "key" => "token",
+             "type" => "secret",
+             "default" => nil,
+             "doc" => "API token"
+           }
+
+    assert {:error, ["duplicate setting key"]} = export(%{settings: [mode, mode]})
+
+    assert {:error, ["setting mode has unknown type" <> _]} =
+             export(%{settings: [%{mode | type: :color}]})
+
+    assert {:error, ["setting Mode key" <> _]} = export(%{settings: [%{mode | key: "Mode"}]})
+    assert {:error, ["setting mode default" <> _]} = export(%{settings: [%{mode | default: [1]}]})
+
+    assert {:error, ["setting token is a secret" <> _]} =
+             export(%{settings: [Map.put(token, :default, "x")]})
   end
 
   test "rejects duplicate listener ids, unknown events, non-modules and unknown keys" do

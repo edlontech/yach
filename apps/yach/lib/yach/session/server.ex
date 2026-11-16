@@ -1178,8 +1178,10 @@ defmodule Yach.Session.Server do
     {:keep_state, data}
   end
 
-  defp handle_common(_state, :info, {:plugins, :changed}, data),
-    do: {:keep_state, refresh_listeners(data)}
+  defp handle_common(_state, :info, {:plugins, :changed}, data) do
+    broadcast(data, :plugins_changed, %{})
+    {:keep_state, refresh_listeners(data)}
+  end
 
   # The stamp is kept apart from `jobs`, since a fast job can finish before
   # the result of the call that started it.

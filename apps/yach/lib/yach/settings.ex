@@ -18,6 +18,14 @@ defmodule Yach.Settings do
 
   Values are cached in `:persistent_term`. `load/0` re-reads the file; it
   runs at application start and whenever a client opens the settings view.
+
+  Installed plugins add their own settings under `plugins.<id>.<key>`
+  through `put_plugin_schema/1`. A value written for a plugin that is not
+  installed stays in the file and is not reported.
+
+  A `:secret` setting is kept in the OS keychain (`HushOsKeychain`) and never
+  in the file. `put_secret/2` writes it, `reset/1` deletes it, `get/1`
+  returns it and `list/0` only tells whether it is set.
   """
 
   require Logger
@@ -73,6 +81,9 @@ defmodule Yach.Settings do
   ]
 
   @cache {__MODULE__, :values}
+  @raw {__MODULE__, :raw}
+  @plugin_schema {__MODULE__, :plugin_schema}
+  @secrets {__MODULE__, :secrets}
 
   @type type ::
           :boolean
@@ -82,7 +93,10 @@ defmodule Yach.Settings do
           | :duration
           | :duration_or_zero
           | :model
+          | :string
+          | :secret
           | {:enum, [String.t()]}
+  @type schema_row :: {key :: String.t(), type(), default :: term(), doc :: String.t()}
   @type entry :: %{
           key: String.t(),
           type: type(),
@@ -102,16 +116,37 @@ defmodule Yach.Settings do
   @doc "The value of `key`, or its default when not set. Raises on an unknown key."
   @spec get(String.t()) :: term()
   def get(key) do
-    {_type, default, _doc} = spec!(key)
-    Map.get(values(), key, default)
+    case spec!(key) do
+      {:secret, _default, _doc} -> secret(key)
+      {_type, default, _doc} -> Map.get(values(), key, default)
+    end
   end
 
-  @doc "Every setting, in schema order."
+  @doc """
+  The value of every setting whose key starts with `prefix`, keyed by the
+  rest of the key. Secrets are included.
+  """
+  @spec under(String.t()) :: %{String.t() => term()}
+  def under(prefix) do
+    values = values()
+
+    for {key, type, default, _doc} <- schema(), String.starts_with?(key, prefix), into: %{} do
+      value = if type == :secret, do: secret(key), else: Map.get(values, key, default)
+      {String.replace_prefix(key, prefix, ""), value}
+    end
+  end
+
+  @doc """
+  Every setting, in schema order, plugin settings last. The value of a
+  secret is `:set` or `nil`, never the secret.
+  """
   @spec list() :: [entry()]
   def list do
     values = values()
 
-    for {key, type, default, doc} <- @schema do
+    for {key, type, default, doc} <- schema() do
+      values = if type == :secret and secret(key), do: %{key => :set}, else: values
+
       %{
         key: key,
         type: type,
@@ -124,6 +159,22 @@ defmodule Yach.Settings do
   end
 
   @doc """
+  Replaces the settings contributed by plugins. Values already in the file
+  apply at once; nothing is read from disk.
+  """
+  @spec put_plugin_schema([schema_row()]) :: :ok
+  def put_plugin_schema(rows) do
+    if rows != :persistent_term.get(@plugin_schema, []) do
+      :persistent_term.put(@plugin_schema, rows)
+      :persistent_term.put(@secrets, %{})
+
+      with raw when is_map(raw) <- :persistent_term.get(@raw, nil), do: cache(raw)
+    end
+
+    :ok
+  end
+
+  @doc """
   Re-reads the file into the cache. Returns the ignored entries as messages;
   when the whole file is unreadable no override applies.
   """
@@ -131,12 +182,10 @@ defmodule Yach.Settings do
   def load do
     case read() do
       {:ok, raw} ->
-        {values, warnings} = validate(raw)
-        :persistent_term.put(@cache, values)
-        {:ok, warnings}
+        {:ok, cache(raw)}
 
       {:error, message} = error ->
-        :persistent_term.put(@cache, %{})
+        cache(%{})
         Logger.warning("ignoring #{path()}: #{message}")
         error
     end
@@ -156,10 +205,65 @@ defmodule Yach.Settings do
     end
   end
 
-  @doc "Removes the override of `key`."
+  @doc "Stores the secret `key` in the OS keychain."
+  @spec put_secret(String.t(), String.t()) :: :ok | {:error, String.t()}
+  def put_secret(key, value) when is_binary(value) do
+    case spec(key) do
+      {:ok, {:secret, _default, _doc}} ->
+        keychain(key, HushOsKeychain.put(service(key), value), value)
+
+      {:ok, _other} ->
+        {:error, "#{key} is not a secret"}
+
+      error ->
+        error
+    end
+  end
+
+  @doc "Removes the override of `key`; a secret is deleted from the keychain."
   @spec reset(String.t()) :: :ok | {:error, String.t()}
   def reset(key) do
-    with {:ok, _spec} <- spec(key), do: update(&Map.delete(&1, key))
+    case spec(key) do
+      {:ok, {:secret, _default, _doc}} -> keychain(key, HushOsKeychain.delete(service(key)), nil)
+      {:ok, _spec} -> update(&Map.delete(&1, key))
+      error -> error
+    end
+  end
+
+  defp keychain(key, result, value) when result in [:ok, {:error, :not_found}] do
+    :persistent_term.put(@secrets, Map.put(:persistent_term.get(@secrets, %{}), key, value))
+  end
+
+  defp keychain(key, {:error, reason}, _value),
+    do: {:error, HushOsKeychain.format_error(reason, service(key))}
+
+  defp service(key), do: "yach.setting.#{key}"
+
+  # Read once and cached, `nil` included: the keychain is slow and may prompt.
+  defp secret(key) do
+    case :persistent_term.get(@secrets, %{}) do
+      %{^key => value} ->
+        value
+
+      secrets ->
+        value = fetch_secret(key)
+        :persistent_term.put(@secrets, Map.put(secrets, key, value))
+        value
+    end
+  end
+
+  defp fetch_secret(key) do
+    case HushOsKeychain.fetch(service(key)) do
+      {:ok, value} ->
+        value
+
+      {:error, reason} when reason == :not_found or elem(reason, 0) == :unavailable ->
+        nil
+
+      {:error, reason} ->
+        Logger.warning(HushOsKeychain.format_error(reason, service(key)))
+        nil
+    end
   end
 
   @doc """
@@ -206,6 +310,8 @@ defmodule Yach.Settings do
   def expected(:duration), do: "a duration such as 90s, 5m, 1h or 4m30s"
   def expected(:duration_or_zero), do: "0s or a duration such as 90s, 5m, 1h or 4m30s"
   def expected(:model), do: "a model spec such as anthropic:claude-sonnet-4-5"
+  def expected(:string), do: "any text"
+  def expected(:secret), do: "a value typed into the masked dialog of /settings or /plugins"
   def expected({:enum, values}), do: Enum.join(values, ", ")
 
   defp values do
@@ -223,14 +329,24 @@ defmodule Yach.Settings do
     with {:ok, raw} <- read() do
       raw = fun.(raw)
       write!(raw)
-      {values, _warnings} = validate(raw)
-      :persistent_term.put(@cache, values)
+      cache(raw)
       :ok
     end
   end
 
+  # Keeps the file's contents next to the valid values, so plugin settings
+  # registered later apply without another read. Returns the warnings.
+  defp cache(raw) do
+    {values, warnings} = validate(raw)
+    :persistent_term.put(@raw, raw)
+    :persistent_term.put(@cache, values)
+    warnings
+  end
+
+  defp schema, do: @schema ++ :persistent_term.get(@plugin_schema, [])
+
   defp spec(key) do
-    case List.keyfind(@schema, key, 0) do
+    case List.keyfind(schema(), key, 0) do
       {^key, type, default, doc} -> {:ok, {type, default, doc}}
       nil -> {:error, "unknown setting #{key}"}
     end
@@ -283,15 +399,21 @@ defmodule Yach.Settings do
 
   defp validate(raw) do
     Enum.reduce(raw, {%{}, []}, fn {key, term}, {values, warnings} ->
-      with {:ok, {type, _default, _doc}} <- spec(key),
+      with {:ok, {type, _default, _doc}} <- known(key),
            {:ok, value} <- cast(type, term) do
         {Map.put(values, key, value), warnings}
       else
+        :skip -> {values, warnings}
         {:error, message} -> {values, ["#{key}: #{message}" | warnings]}
       end
     end)
     |> then(fn {values, warnings} -> {values, Enum.sort(warnings)} end)
   end
+
+  # A plugin that is not installed, or not loaded yet, has no schema: its
+  # values are left alone rather than reported.
+  defp known("plugins." <> _ = key), do: with({:error, _unknown} <- spec(key), do: :skip)
+  defp known(key), do: spec(key)
 
   defp write!(raw) do
     path = path()
@@ -321,15 +443,19 @@ defmodule Yach.Settings do
   defp dump(type, ms) when type in [:duration, :duration_or_zero], do: duration(ms)
   defp dump(_type, value), do: value
 
-  defp cast(:boolean, value) when is_boolean(value), do: {:ok, value}
-  defp cast(:boolean, text) when text in ["on", "true"], do: {:ok, true}
-  defp cast(:boolean, text) when text in ["off", "false"], do: {:ok, false}
-  defp cast(:pos_integer, value) when is_integer(value) and value > 0, do: {:ok, value}
-  defp cast(:non_neg_integer, value) when is_integer(value) and value >= 0, do: {:ok, value}
-  defp cast(:fraction, value) when is_number(value) and value > 0 and value < 1, do: {:ok, value}
+  @doc "Parses `value`, as written in the file or typed by the user, into a value of `type`."
+  @spec cast(type(), term()) :: {:ok, term()} | {:error, String.t()}
+  def cast(type, value)
+  def cast(:string, text) when is_binary(text), do: {:ok, text}
+  def cast(:boolean, value) when is_boolean(value), do: {:ok, value}
+  def cast(:boolean, text) when text in ["on", "true"], do: {:ok, true}
+  def cast(:boolean, text) when text in ["off", "false"], do: {:ok, false}
+  def cast(:pos_integer, value) when is_integer(value) and value > 0, do: {:ok, value}
+  def cast(:non_neg_integer, value) when is_integer(value) and value >= 0, do: {:ok, value}
+  def cast(:fraction, value) when is_number(value) and value > 0 and value < 1, do: {:ok, value}
 
-  defp cast(type, text)
-       when type in [:pos_integer, :non_neg_integer, :fraction] and is_binary(text) do
+  def cast(type, text)
+      when type in [:pos_integer, :non_neg_integer, :fraction] and is_binary(text) do
     parsed = if type == :fraction, do: Float.parse(text), else: Integer.parse(text)
 
     case parsed do
@@ -338,7 +464,7 @@ defmodule Yach.Settings do
     end
   end
 
-  defp cast(type, text) when type in [:duration, :duration_or_zero] and is_binary(text) do
+  def cast(type, text) when type in [:duration, :duration_or_zero] and is_binary(text) do
     case Regex.run(~r/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?:(\d+)ms)?$/, text) do
       [match | parts] when match != "" ->
         [h, m, s, ms] =
@@ -352,18 +478,18 @@ defmodule Yach.Settings do
     end
   end
 
-  defp cast(:model, text) when is_binary(text) do
+  def cast(:model, text) when is_binary(text) do
     case String.split(text, ":", parts: 2) do
       [provider, id] when provider != "" and id != "" -> {:ok, text}
       _ -> invalid(:model)
     end
   end
 
-  defp cast({:enum, values}, text) when is_binary(text) do
+  def cast({:enum, values}, text) when is_binary(text) do
     if text in values, do: {:ok, text}, else: invalid({:enum, values})
   end
 
-  defp cast(type, _value), do: invalid(type)
+  def cast(type, _value), do: invalid(type)
 
   defp invalid(type), do: {:error, "expected #{expected(type)}"}
 

@@ -24,7 +24,10 @@ defmodule Yach.SDK.FixturePlugin do
               timeout: 100
             }
           ],
-      skills: ["test/support/skills"]
+      skills: ["test/support/skills"],
+      settings: [
+        %{key: "greeting", type: :string, default: "hello", doc: "what the fixture says"}
+      ]
     }
   end
 
@@ -52,6 +55,7 @@ defmodule Yach.SDK.FixturePlugin do
     def call(%{"text" => "context"}, ctx),
       do: {:ok, ctx |> Map.keys() |> Enum.sort() |> Enum.join(",")}
 
+    def call(%{"text" => "greeting"}, ctx), do: {:ok, ctx.settings["greeting"]}
     def call(%{"text" => text}, _ctx), do: {:ok, text}
   end
 

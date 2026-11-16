@@ -396,6 +396,82 @@ defmodule Yach.PluginsTest do
     assert_receive {:plugins, :node_down, "yach_fixture"}, 2_000
   end
 
+  test "a stopped plugin is treated as absent until it is started again", ctx do
+    declare(ctx.cwd)
+    install_row(ctx.scope)
+    :ok = Plugins.reload(ctx.cwd)
+    assert await_status(ctx.cwd, :ready) == :ready
+
+    assert :ok = Plugins.set_enabled(ctx.cwd, "yach_fixture", false)
+    assert status(ctx.cwd) == :stopped
+    assert_receive {:plugins, :node_down, "yach_fixture"}, 2_000
+
+    assert {:ok, snapshot} = Plugins.snapshot(ctx.cwd)
+    assert snapshot.hooks == []
+    refute Enum.any?(snapshot.tools, &(&1.spec.name == "fixture_echo"))
+    assert Plugins.skill_dirs(ctx.cwd) == []
+    assert Plugins.restart(ctx.cwd, "yach_fixture") == {:error, :stopped}
+
+    :ok = Plugins.reload(ctx.cwd)
+    assert status(ctx.cwd) == :stopped
+
+    assert :ok = Plugins.set_enabled(ctx.cwd, "yach_fixture", true)
+    assert await_status(ctx.cwd, :ready) == :ready
+    assert Plugins.set_enabled(ctx.cwd, "nope", false) == {:error, :unknown_plugin}
+  end
+
+  test "a plugin reads the current value of its settings on every call", ctx do
+    declare(ctx.cwd)
+    install_row(ctx.scope)
+    :ok = Plugins.reload(ctx.cwd)
+    assert await_status(ctx.cwd, :ready) == :ready
+
+    {:ok, snapshot} = Plugins.snapshot(ctx.cwd)
+    entry = Enum.find(snapshot.tools, &(&1.spec.name == "fixture_echo"))
+    assert Entry.call(entry, %{"text" => "greeting"}, %{}) == {:ok, "hello"}
+
+    Yach.SettingsHelper.put_settings([{"plugins.yach_fixture.greeting", "hi"}])
+    assert Entry.call(entry, %{"text" => "greeting"}, %{}) == {:ok, "hi"}
+  end
+
+  test "details list what an installed plugin provides, even while stopped", ctx do
+    declare(
+      ctx.cwd,
+      ~s|%{plugins: [{:yach_fixture, path: "#{@dep_dir}", disable_hooks: ["slow"]}]}|
+    )
+
+    install_row(ctx.scope)
+    resources = Path.join(artifact!(), "resources")
+    skill = Path.join([artifact!(), Build.resource_path(0), "s"])
+    File.mkdir_p!(skill)
+    File.write!(Path.join(skill, "SKILL.md"), "---\nname: s\ndescription: d\n---\n")
+    on_exit(fn -> File.rm_rf!(resources) end)
+
+    :ok = Plugins.reload(ctx.cwd)
+    :ok = Plugins.set_enabled(ctx.cwd, "yach_fixture", false)
+
+    assert {:ok, details} = Plugins.details(ctx.cwd, "yach_fixture")
+    assert details.status == :stopped
+    assert [%{"name" => "fixture_echo"}] = details.manifest["tools"]
+    assert details.disable_hooks == ["slow"]
+    assert [%{name: "s", plugin: "yach_fixture"}] = details.skills
+    assert details.agents == []
+    assert [%{key: "plugins.yach_fixture.greeting", value: "hello"}] = details.settings
+    assert Plugins.details(ctx.cwd, "nope") == {:error, :unknown_plugin}
+  end
+
+  test "a stopped plugin that is not installed does not block the session", ctx do
+    declare(ctx.cwd)
+    :ok = Plugins.reload(ctx.cwd)
+    assert {:error, %Unavailable{}} = Plugins.snapshot(ctx.cwd)
+
+    assert :ok = Plugins.set_enabled(ctx.cwd, "yach_fixture", false)
+    assert {:ok, %{hooks: []}} = Plugins.snapshot(ctx.cwd)
+
+    assert :ok = Plugins.set_enabled(ctx.cwd, "yach_fixture", true)
+    assert status(ctx.cwd) == :needs_install
+  end
+
   test "declarations keep file order and only installed ones restart", ctx do
     declare(
       ctx.cwd,

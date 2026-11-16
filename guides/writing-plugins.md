@@ -72,7 +72,10 @@ defmodule HelloYach do
       listeners: [
         %{id: "context_meter", event: "turn_finished", module: HelloYach.ContextMeter}
       ],
-      skills: ["skills"]
+      skills: ["skills"],
+      settings: [
+        %{key: "greeting", type: :string, default: "Hello", doc: "how /hello greets"}
+      ]
     }
   end
 end
@@ -280,9 +283,48 @@ working directory.
 Every callback gets a context map. Only these keys cross to your node:
 `session_id`, `cwd`, `tool_call_id` (tools only), `server`, `model`,
 `source` (your plugin id, which `Yach.UI` uses to attribute what you show),
+`settings` (the current values of your [settings](#settings)),
 and for a team member `ui_server` and `handle`, which let `Yach.UI` ask the
 user through the root session. Pass the whole map to `Yach.UI` and
 `Yach.SDK.Session` rather than picking it apart.
+
+## Settings
+
+`settings:` lists values the user can change from `/plugins` or `/settings`
+without touching your code:
+
+```elixir
+settings: [
+  %{key: "greeting", type: :string, default: "Hello", doc: "how /hello greets"},
+  %{key: "max_lines", type: :pos_integer, default: 1000, doc: "largest file counted"},
+  %{key: "style", type: {:enum, ["short", "long"]}, default: "short", doc: "answer length"},
+  %{key: "wait", type: :duration, default: "30s", doc: "how long to wait for the API"},
+  %{key: "token", type: :secret, doc: "API token"}
+]
+```
+
+A `key` is lowercase letters, digits and underscores. The types are
+`:boolean`, `:pos_integer`, `:non_neg_integer`, `:fraction` (between 0 and
+1), `:duration`, `:duration_or_zero`, `:model`, `:string`, `:secret` and
+`{:enum, [values]}`. Write a `default` the way a user would type it, so a
+duration is `"30s"`. A default that is not a value of its type fails the
+install. Without a default the setting is `nil` until the user sets it.
+
+Read the current values from the context, keyed by `key`:
+
+```elixir
+def call(_args, context) do
+  Yach.UI.notify(context, "#{context.settings["greeting"]} from hello_yach")
+end
+```
+
+Every call gets fresh values, so a change applies on the next one. Durations
+arrive in milliseconds. Settings only exist in callbacks: a process your
+application starts on its own does not see them.
+
+A `:secret` is stored in the user's OS keychain, takes no default and is
+entered in a masked dialog. It arrives in `context.settings` as a plain
+string, or `nil` when unset, so do not log the context.
 
 ## Skills and agents
 

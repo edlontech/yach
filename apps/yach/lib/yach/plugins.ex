@@ -17,6 +17,11 @@ defmodule Yach.Plugins do
   While one builds it is `:installing`; a failed build leaves it
   `:needs_install` with the reason, and the next request tries again.
 
+  `set_enabled/3` stops a plugin until it is started again. A `:stopped`
+  plugin is treated as absent: it contributes nothing, frees its names and
+  never gates readiness, whether it is installed or not. The stop is stored
+  per scope and survives reloads and restarts.
+
   Readiness is one predicate per session scope list: every declaration
   installed and every plugin that declares a hook `:ready`, otherwise tools
   and model requests fail closed while commands and diagnostics keep working.
@@ -100,8 +105,10 @@ defmodule Yach.Plugins do
       scopes =
         if project, do: scopes ++ [{project_key, %{root: cwd, config: project}}], else: scopes
 
-      rows = Store.list_plugin_installs(Enum.map(scopes, &elem(&1, 0)))
-      call({:apply, project_key, scopes, rows}, {:error, :catalog_unavailable})
+      keys = Enum.map(scopes, &elem(&1, 0))
+      rows = Store.list_plugin_installs(keys)
+      disabled = Store.list_disabled_plugins(keys)
+      call({:apply, project_key, scopes, rows, disabled}, {:error, :catalog_unavailable})
     end
   end
 
@@ -138,11 +145,64 @@ defmodule Yach.Plugins do
     })
   end
 
-  @doc "Lists plugins visible from `cwd` with their scope, status and failure reason; returns `[]` when the catalog is unavailable."
-  @spec list(Path.t()) :: [
-          %{id: String.t(), scope: :global | :project, status: atom(), reason: String.t() | nil}
-        ]
+  @type plugin :: %{
+          id: String.t(),
+          scope: :global | :project,
+          status: atom(),
+          reason: String.t() | nil,
+          manifest: map() | nil,
+          artifact: Path.t() | nil,
+          disable_hooks: [String.t()]
+        }
+
+  @doc """
+  Lists plugins visible from `cwd` with their scope, status and failure
+  reason; returns `[]` when the catalog is unavailable. `manifest` is the
+  installed wire manifest and `artifact` its directory, both `nil` until the
+  plugin is installed.
+  """
+  @spec list(Path.t()) :: [plugin()]
   def list(cwd), do: call({:list, ProjectTrust.scope_keys(cwd)}, [])
+
+  @doc """
+  One plugin of `list/1` plus the `skills` and `agents` read from its
+  artifact and its `settings` as `Yach.Settings.list/0` entries, whether it
+  is running or not.
+  """
+  @spec details(Path.t(), String.t()) ::
+          {:ok,
+           %{
+             skills: [Yach.Skill.t()],
+             agents: [Yach.Agent.t()],
+             settings: [Yach.Settings.entry()]
+           }}
+          | {:error, :unknown_plugin}
+  def details(cwd, id) do
+    case Enum.find(list(cwd), &(&1.id == id)) do
+      nil ->
+        {:error, :unknown_plugin}
+
+      %{manifest: nil} = plugin ->
+        {:ok, Map.merge(plugin, %{skills: [], agents: [], settings: []})}
+
+      plugin ->
+        settings =
+          Enum.filter(Yach.Settings.list(), &String.starts_with?(&1.key, "plugins.#{id}."))
+
+        {:ok,
+         Map.merge(plugin, %{
+           skills: Yach.Skills.scan(resource_dirs(plugin, "skills", &Build.resource_path/1)),
+           agents:
+             Yach.Agents.scan(resource_dirs(plugin, "agents", &Build.agent_resource_path/1)),
+           settings: settings
+         })}
+    end
+  end
+
+  defp resource_dirs(plugin, kind, path) do
+    for {_dir, index} <- Enum.with_index(plugin.manifest[kind]),
+        do: {:plugin, Path.join(plugin.artifact, path.(index)), plugin.id}
+  end
 
   @doc "Skill directories of ready plugins visible from `cwd`, in effective order."
   @spec skill_dirs(Path.t()) :: [{String.t(), Path.t()}]
@@ -299,9 +359,31 @@ defmodule Yach.Plugins do
 
   @doc "Restarts an installed plugin visible from `cwd`, clearing its failure count; returns `:ok` or an error if it cannot be restarted."
   @spec restart(Path.t(), String.t()) ::
-          :ok | {:error, :unknown_plugin | :needs_install | :catalog_unavailable}
+          :ok | {:error, :unknown_plugin | :needs_install | :stopped | :catalog_unavailable}
   def restart(cwd, id),
     do: call({:restart, ProjectTrust.scope_keys(cwd), id}, {:error, :catalog_unavailable})
+
+  @doc """
+  Stops (`false`) or starts (`true`) a plugin visible from `cwd` and stores
+  the choice in the plugin's own scope, so stopping a global plugin stops it
+  in every project. A started plugin that is not installed is left
+  `:needs_install`; call `install_missing/2` to build it.
+  """
+  @spec set_enabled(Path.t(), String.t(), boolean()) ::
+          :ok | {:error, :unknown_plugin | :catalog_unavailable}
+  def set_enabled(cwd, id, enabled?) do
+    case call({:visible, ProjectTrust.scope_keys(cwd), [id], nil}, :down) do
+      :down ->
+        {:error, :catalog_unavailable}
+
+      [] ->
+        {:error, :unknown_plugin}
+
+      [%{key: {scope_key, _id} = key}] ->
+        Store.set_plugin_enabled(scope_key, id, enabled?)
+        call({:set_enabled, key, enabled?}, {:error, :catalog_unavailable})
+    end
+  end
 
   @doc "Returns the project PubSub topic for plugin changes at `cwd`."
   @spec topic(Path.t()) :: String.t()
@@ -335,13 +417,33 @@ defmodule Yach.Plugins do
   @impl true
   def handle_call(:home, _from, state), do: {:reply, state.home, state}
 
-  def handle_call({:apply, project_key, scopes, rows}, _from, state) do
+  def handle_call({:apply, project_key, scopes, rows, disabled}, _from, state) do
     scopes =
       Enum.reduce(scopes, Map.delete(state.scopes, project_key), fn {key, scope}, acc ->
-        Map.put(acc, key, Map.put(scope, :rows, Enum.filter(rows, &(&1.scope_key == key))))
+        scope =
+          Map.merge(scope, %{
+            rows: Enum.filter(rows, &(&1.scope_key == key)),
+            disabled: for({^key, id} <- disabled, into: MapSet.new(), do: id)
+          })
+
+        Map.put(acc, key, scope)
       end)
 
     {:reply, :ok, reconcile(%{state | scopes: scopes})}
+  end
+
+  def handle_call({:set_enabled, {scope, id} = key, enabled?}, _from, state) do
+    case state.instances do
+      %{^key => instance} ->
+        change = if enabled?, do: &MapSet.delete/2, else: &MapSet.put/2
+        state = update_in(state.scopes[scope].disabled, &change.(&1, id))
+        row = Enum.find(state.scopes[scope].rows, &(&1.plugin_id == id))
+        state = reconcile_instance(state, key, instance.declaration, instance.order, row)
+        {:reply, :ok, publish(state)}
+
+      _gone ->
+        {:reply, {:error, :unknown_plugin}, state}
+    end
   end
 
   def handle_call({:snapshot, scope_keys}, _from, state) do
@@ -359,7 +461,12 @@ defmodule Yach.Plugins do
           id: instance.declaration.id,
           scope: if(elem(instance.key, 0) == @global, do: :global, else: :project),
           status: instance.status,
-          reason: instance.reason
+          reason: instance.reason,
+          manifest: instance.install && instance.install.manifest,
+          artifact:
+            instance.install &&
+              Path.join(Build.artifacts_dir(state.home), instance.install.artifact_digest),
+          disable_hooks: instance.declaration.disable_hooks
         }
       end
 
@@ -420,6 +527,9 @@ defmodule Yach.Plugins do
     case Enum.find(visible(state, scope_keys), &(&1.declaration.id == id)) do
       nil ->
         {:reply, {:error, :unknown_plugin}, state}
+
+      %{status: :stopped} ->
+        {:reply, {:error, :stopped}, state}
 
       %{install: nil} ->
         {:reply, {:error, :needs_install}, state}
@@ -524,12 +634,18 @@ defmodule Yach.Plugins do
 
   defp reconcile_instance(state, key, declaration, order, row) do
     instance = instance_for(state, key, declaration, order)
+    installed? = row != nil and row.source == source(declaration)
 
     cond do
-      is_nil(row) or row.source != source(declaration) ->
+      stopped?(state, key) ->
+        stopped = %{install: if(installed?, do: row), status: :stopped, reason: nil}
+        put_instance(state, instance |> stop_owner() |> Map.merge(stopped))
+
+      not installed? ->
         not_installed(state, instance, row)
 
-      match?(%{artifact_digest: digest} when digest == row.artifact_digest, instance.install) ->
+      instance.status != :stopped and
+          match?(%{artifact_digest: digest} when digest == row.artifact_digest, instance.install) ->
         put_instance(state, instance)
 
       true ->
@@ -579,8 +695,17 @@ defmodule Yach.Plugins do
 
   defp install_result({:error, other}), do: {:error, "install failed: #{inspect(other)}"}
 
-  defp install_failed(state, instance, reason),
-    do: put_instance(state, %{instance | build: nil, status: :needs_install, reason: reason})
+  # A plugin stopped while it was building stays stopped.
+  defp install_failed(state, instance, reason) do
+    failed =
+      if stopped?(state, instance.key),
+        do: %{instance | build: nil},
+        else: %{instance | build: nil, status: :needs_install, reason: reason}
+
+    put_instance(state, failed)
+  end
+
+  defp stopped?(state, {scope, id}), do: id in state.scopes[scope].disabled
 
   defp instance_for(state, key, declaration, order) do
     case Map.fetch(state.instances, key) do
@@ -701,7 +826,7 @@ defmodule Yach.Plugins do
   end
 
   defp build_snapshot(state, scope_keys) do
-    instances = visible(state, scope_keys)
+    instances = Enum.reject(visible(state, scope_keys), &(&1.status == :stopped))
 
     cond do
       Enum.any?(scope_keys, &(not Map.has_key?(state.scopes, &1))) ->
@@ -837,7 +962,21 @@ defmodule Yach.Plugins do
   defp source(declaration), do: %{"dep" => inspect(declaration.dep)}
   defp now, do: System.monotonic_time(:millisecond)
 
+  # Settings of every installed plugin, running or not. When a project and
+  # the global scope install the same id, the project's manifest wins.
+  defp plugin_schema(state) do
+    for(
+      {{_scope, id}, %{install: %{manifest: manifest}}} <- Enum.sort(state.instances, :desc),
+      {:ok, rows} <- [Yach.Plugin.Settings.schema(id, manifest)],
+      row <- rows,
+      do: row
+    )
+    |> Enum.uniq_by(&elem(&1, 0))
+  end
+
   defp publish(state) do
+    Yach.Settings.put_plugin_schema(plugin_schema(state))
+
     for scope_key <- Map.keys(state.scopes) do
       Phoenix.PubSub.broadcast(Yach.PubSub, "plugins:" <> scope_key, {:plugins, :changed})
     end

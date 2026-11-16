@@ -11,7 +11,9 @@ defmodule YachTui.Picker do
   `/logout`, the team for `/agents`, background jobs for `/jobs` and, one
   level down, the output lines of one job (`job`), active panels and
   available structures for `/panels` and, one level down, the fields of one
-  panel (`panel`), and `Yach.Settings.list/0` for `/settings`.
+  panel (`panel`), plugins for `/plugins` and, one level down, what one plugin
+  provides and its settings (`plugin`), and `Yach.Settings.list/0` for
+  `/settings`.
 
   A label is a plain string or a styled `ExRatatui.Text`. Typing narrows
   `items` to labels whose text contains `query` (case-insensitive); `all`
@@ -28,7 +30,18 @@ defmodule YachTui.Picker do
   alias ExRatatui.Text.Span
 
   @enforce_keys [:kind]
-  defstruct [:kind, :server, :tab, :job, :panel, items: [], all: [], query: "", selected: 0]
+  defstruct [
+    :kind,
+    :server,
+    :tab,
+    :job,
+    :panel,
+    :plugin,
+    items: [],
+    all: [],
+    query: "",
+    selected: 0
+  ]
 
   @type label :: String.t() | Text.t()
   @type item :: {label(), term()}
@@ -41,6 +54,7 @@ defmodule YachTui.Picker do
           tab: String.t() | nil,
           job: Yach.Session.Jobs.job() | nil,
           panel: Yach.Panel.t() | nil,
+          plugin: Yach.Plugins.plugin() | nil,
           kind:
             :sessions
             | :project_sessions
@@ -57,6 +71,8 @@ defmodule YachTui.Picker do
             | :job_output
             | :panels
             | :panel
+            | :plugins
+            | :plugin
             | :settings
         }
 
@@ -485,10 +501,12 @@ defmodule YachTui.Picker do
   defp section(%{key: key}), do: key |> String.split(".", parts: 2) |> hd()
 
   # Inside a tab the shared prefix is dropped; search results keep it, dimmed.
-  defp setting_rows(entries, full?) do
+  # A plugin's own view drops `drop`, the whole `plugins.<id>.` prefix.
+  defp setting_rows(entries, full?, drop \\ nil) do
     rows =
       for entry <- entries do
         [prefix, name] = String.split(entry.key, ".", parts: 2)
+        name = if drop, do: String.replace_prefix(entry.key, drop, ""), else: name
         key = if full?, do: [{prefix <> ".", @dim}, {name, @bold}], else: [{name, @bold}]
         {key, value_cells(entry), entry}
       end
@@ -526,6 +544,7 @@ defmodule YachTui.Picker do
   defp value_style(:boolean, false), do: %Style{fg: :red}
   defp value_style({:enum, _values}, _value), do: %Style{fg: :magenta}
   defp value_style(:model, _value), do: %Style{fg: :light_blue}
+  defp value_style(:secret, _value), do: %Style{fg: :yellow}
 
   defp value_style(type, _value) when type in [:duration, :duration_or_zero],
     do: %Style{fg: :cyan}
@@ -554,6 +573,86 @@ defmodule YachTui.Picker do
       end
 
     %__MODULE__{items: items, all: items, kind: kind}
+  end
+
+  @doc """
+  Builds the plugin list from `Yach.Plugins.list/1`: a status icon, the id,
+  scope and status, then how many tools, commands, hooks and listeners the
+  installed plugin declares, or why it is not running. Each value is the row.
+  """
+  @spec plugins([Yach.Plugins.plugin()]) :: t()
+  def plugins(plugins) do
+    items = for plugin <- plugins, do: {Text.new([Line.new(plugin_spans(plugin))]), plugin}
+    %__MODULE__{items: items, all: items, kind: :plugins}
+  end
+
+  @doc "The status icon and style of a plugin."
+  @spec plugin_status(atom()) :: {String.t(), Style.t()}
+  def plugin_status(:ready), do: @status.ready
+  def plugin_status(:failed), do: @status.failed
+  def plugin_status(:stopped), do: {"\u2298", @dim}
+  def plugin_status(_starting), do: @status.starting
+
+  defp plugin_spans(plugin) do
+    {icon, style} = plugin_status(plugin.status)
+    counts = for kind <- ~w(tools commands hooks listeners), do: {kind, plugin.manifest[kind]}
+
+    [
+      Span.new(icon <> " ", style: style),
+      Span.new(plugin.id, style: @bold),
+      Span.new("  #{plugin.scope}", style: @dim),
+      Span.new("  #{plugin.status}", style: style)
+    ] ++
+      for({kind, [_ | _] = entries} <- counts, do: Span.new("  #{kind}: #{length(entries)}")) ++
+      if(plugin.reason, do: [Span.new("  #{plugin.reason}", style: %Style{fg: :red})], else: [])
+  end
+
+  @doc """
+  Builds the view of one plugin from `Yach.Plugins.details/2`: its tools,
+  commands, hooks (those turned off by `disable_hooks` marked `off`),
+  listeners, skills, agents and settings, each under a header and left out
+  when empty. A settings row is laid out as in `settings/2` and its value is
+  the entry; every other row has the value `:info`.
+  """
+  @spec plugin(map()) :: t()
+  def plugin(%{id: id} = plugin) do
+    declared = &List.wrap(plugin.manifest[&1])
+    hook = &info(&1["id"], &1["event"], if(&1["id"] in plugin.disable_hooks, do: "off"))
+
+    items =
+      section("tools", Enum.map(declared.("tools"), &info(&1["name"], &1["description"]))) ++
+        section(
+          "commands",
+          Enum.map(declared.("commands"), &info("/" <> &1["name"], &1["description"]))
+        ) ++
+        section("hooks", Enum.map(declared.("hooks"), hook)) ++
+        section("listeners", Enum.map(declared.("listeners"), &info(&1["id"], &1["event"]))) ++
+        section("skills", Enum.map(plugin.skills, &info(&1.name, &1.description))) ++
+        section("agents", Enum.map(plugin.agents, &info(&1.name, &1.description))) ++
+        section("settings", setting_rows(plugin.settings, false, "plugins.#{id}."))
+
+    %__MODULE__{
+      items: items,
+      all: items,
+      kind: :plugin,
+      plugin: plugin,
+      selected: first_selectable(items)
+    }
+  end
+
+  defp section(_title, []), do: []
+
+  defp section(title, rows) do
+    header = Text.new([Line.new([Span.new("#{title} (#{length(rows)})", style: @bold)])])
+    [{header, :header} | rows]
+  end
+
+  defp info(name, detail, mark \\ nil) do
+    spans =
+      [Span.new("  " <> name), Span.new("  " <> one_line(detail || ""), style: @dim)] ++
+        if(mark, do: [Span.new("  " <> mark, style: %Style{fg: :yellow})], else: [])
+
+    {Text.new([Line.new(spans)]), :info}
   end
 
   @doc "Builds an MCP server list with a status icon, tool counts and warnings; each value is the server row."

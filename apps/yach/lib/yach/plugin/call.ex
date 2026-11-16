@@ -13,7 +13,9 @@ defmodule Yach.Plugin.Call do
   callback are attributed to (and cleared with) that plugin. `:ui_server` and
   `:handle` cross too, so a plugin running for a team member asks the user
   through the root session like built-in tools do. `:deadline_ms` does not:
-  it is this node's monotonic time and means nothing on the peer.
+  it is this node's monotonic time and means nothing on the peer. Every call
+  adds `:settings`, the current values of the plugin's own settings, secrets
+  included, so a change applies on the next call.
   """
 
   alias Yach.Error.Plugin.CallbackFailed
@@ -69,8 +71,13 @@ defmodule Yach.Plugin.Call do
   defp invoke(node, id, payload, context, timeout) do
     metadata = %{event: :call, callback_id: id, node: node}
 
+    context =
+      context
+      |> Map.take(@context_keys)
+      |> Map.put(:settings, Yach.Settings.under("plugins.#{context[:source]}."))
+
     :telemetry.span([:yach, :plugin], metadata, fn ->
-      {run(node, id, payload, Map.take(context, @context_keys), timeout), metadata}
+      {run(node, id, payload, context, timeout), metadata}
     end)
   end
 

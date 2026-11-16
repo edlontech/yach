@@ -346,6 +346,136 @@ defmodule YachTui.PopupCommandsTest do
   end
 
   @tag :tmp_dir
+  test "/plugins lists plugins, stops and starts them, and shows what one provides",
+       %{tmp_dir: cwd} do
+    {_id, pid} = start_app(cwd: cwd)
+    before = state(pid)
+    submit(pid, "/plugins")
+    assert_screen(pid, "no plugins declared")
+    assert state(pid).picker.kind == :plugins
+    assert state(pid).transcript.entries == before.transcript.entries
+    press(pid, "esc")
+
+    notes = %{
+      id: "notes",
+      scope: :global,
+      status: :ready,
+      reason: nil,
+      artifact: "/artifact",
+      disable_hooks: ["slow"],
+      manifest: %{
+        "tools" => [%{"name" => "note_add", "description" => "Adds a note"}],
+        "commands" => [%{"name" => "notes", "description" => "Lists notes"}],
+        "hooks" => [
+          %{"id" => "guard", "event" => "before_tool_call", "timeout" => 5000},
+          %{"id" => "slow", "event" => "before_compact", "timeout" => 5000}
+        ],
+        "listeners" => [%{"id" => "log", "event" => "turn_finished", "timeout" => 5000}],
+        "skills" => ["skills"],
+        "agents" => []
+      }
+    }
+
+    broken = %{notes | id: "broken", scope: :project, status: :failed, reason: "boom"}
+    broken = %{broken | manifest: nil, artifact: nil, disable_hooks: []}
+
+    {model, []} = YachTui.Model.effect_result(before, {:open_picker, :plugins}, [notes, broken])
+    screen = draw(model)
+    assert screen =~ "\u25cf notes  global  ready  tools: 1  commands: 1  hooks: 2  listeners: 1"
+    assert screen =~ "\u2716 broken  project  failed  boom"
+    assert screen =~ "[enter] details  [space] stop/start  [^r] restart"
+
+    assert {:noreply, ^model, [{:command, "plugins", "stop notes"}, {:open_picker, :plugins}]} =
+             YachTui.Model.handle_key(model, %Key{code: " ", kind: "press"})
+
+    assert {:noreply, ^model, [{:command, "plugins", "restart notes"}, {:open_picker, :plugins}]} =
+             YachTui.Model.handle_key(model, %Key{code: "r", kind: "press", modifiers: ["ctrl"]})
+
+    stopped = [%{notes | status: :stopped}]
+    {off, []} = YachTui.Model.effect_result(model, {:open_picker, :plugins}, stopped)
+    assert draw(off) =~ "\u2298 notes  global  stopped"
+
+    assert {:noreply, ^off, [{:command, "plugins", "start notes"}, {:open_picker, :plugins}]} =
+             YachTui.Model.handle_key(off, %Key{code: " ", kind: "press"})
+
+    changed = %Yach.Event{session_id: model.session_id, type: :plugins_changed, data: %{}}
+    assert {_model, [{:open_picker, :plugins}]} = YachTui.Model.apply_event(model, changed)
+
+    assert {:noreply, ^model, [{:open_picker, {:plugin, "notes"}}]} =
+             YachTui.Model.handle_key(model, %Key{code: "enter", kind: "press"})
+
+    setting = %{default: nil, doc: "d", modified?: false, value: nil}
+
+    details =
+      Map.merge(notes, %{
+        skills: [%Yach.Skill{name: "note-taking", description: "How to take notes"}],
+        agents: [],
+        settings: [
+          Map.merge(setting, %{key: "plugins.notes.verbose", type: :boolean, value: false}),
+          Map.merge(setting, %{key: "plugins.notes.token", type: :secret, doc: "API token"})
+        ]
+      })
+
+    {model, []} =
+      YachTui.Model.effect_result(model, {:open_picker, {:plugin, "notes"}}, {:ok, details})
+
+    screen = draw(model)
+    assert screen =~ "notes  global  ready"
+    assert screen =~ "note_add  Adds a note"
+    assert screen =~ "/notes  Lists notes"
+    assert screen =~ "guard  before_tool_call"
+    assert screen =~ "slow  before_compact  off"
+    assert screen =~ "log  turn_finished"
+    assert screen =~ "note-taking  How to take notes"
+    assert screen =~ "[enter] edit setting  [del] reset  [esc] back"
+
+    assert {_model, [{:open_picker, {:plugin, "notes"}}]} =
+             YachTui.Model.apply_event(model, changed)
+
+    assert {:noreply, ^model, [{:open_picker, :plugins}]} =
+             YachTui.Model.handle_key(model, %Key{code: "esc", kind: "press"})
+
+    verbose = type(model, "verbose")
+
+    assert {:noreply, ^verbose,
+            [{:cycle_setting, "plugins.notes.verbose"}, {:open_picker, {:plugin, "notes"}}]} =
+             YachTui.Model.handle_key(verbose, %Key{code: "enter", kind: "press"})
+
+    assert {:noreply, ^verbose,
+            [{:reset_setting, "plugins.notes.verbose"}, {:open_picker, {:plugin, "notes"}}]} =
+             YachTui.Model.handle_key(verbose, %Key{code: "delete", kind: "press"})
+
+    {:noreply, asking, []} =
+      YachTui.Model.handle_key(type(model, "token"), %Key{code: "enter", kind: "press"})
+
+    asking = type(asking, "s3cret")
+    screen = draw(asking)
+    assert screen =~ "plugins.notes.token"
+    refute screen =~ "s3cret"
+
+    assert {:noreply, saved, [{:set_secret, "plugins.notes.token", "s3cret"}]} =
+             YachTui.Model.handle_key(asking, %Key{code: "enter", kind: "press"})
+
+    assert saved.dialogs == []
+
+    assert {gone, [{:open_picker, :plugins}]} =
+             YachTui.Model.effect_result(
+               model,
+               {:open_picker, {:plugin, "notes"}},
+               {:error, :unknown_plugin}
+             )
+
+    assert gone.notice =~ "notes"
+  end
+
+  defp type(model, text) do
+    Enum.reduce(String.graphemes(text), model, fn char, model ->
+      {:noreply, model, []} = YachTui.Model.handle_key(model, %Key{code: char, kind: "press"})
+      model
+    end)
+  end
+
+  @tag :tmp_dir
   test "/settings lists, toggles, resets, pre-fills edits and sets directly", %{tmp_dir: cwd} do
     Yach.SettingsHelper.put_settings([])
     {_id, pid} = start_app(cwd: cwd)

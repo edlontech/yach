@@ -53,16 +53,18 @@ defmodule Yach.Skills do
   @spec list(Path.t(), keyword()) :: [Skill.t()]
   def list(cwd, opts \\ []) do
     home = Keyword.get(opts, :home, System.user_home!())
+    cwd |> dirs(home, opts) |> scan() |> Enum.uniq_by(& &1.name)
+  end
 
-    for(
-      {scope, dir, plugin} <- dirs(cwd, home, opts),
-      skill_dir <- dir |> Path.join("*") |> Path.wildcard() |> Enum.sort(),
-      path = Path.join(skill_dir, "SKILL.md"),
-      File.regular?(path),
-      {:ok, skill} <- [read_skill(path, skill_dir, scope)],
-      do: %{skill | plugin: plugin}
-    )
-    |> Enum.uniq_by(& &1.name)
+  @doc "Reads every skill in `dirs`, entries shaped as those of `dirs/3`, keeping their order."
+  @spec scan([{Skill.scope(), Path.t(), String.t() | nil}]) :: [Skill.t()]
+  def scan(dirs) do
+    for {scope, dir, plugin} <- dirs,
+        skill_dir <- dir |> Path.join("*") |> Path.wildcard() |> Enum.sort(),
+        path = Path.join(skill_dir, "SKILL.md"),
+        File.regular?(path),
+        {:ok, skill} <- [read_skill(path, skill_dir, scope)],
+        do: %{skill | plugin: plugin}
   end
 
   @doc "Finds the skill named `name` visible from `cwd`; same options as `list/2`."

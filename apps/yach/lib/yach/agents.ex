@@ -42,15 +42,17 @@ defmodule Yach.Agents do
   @spec list(Path.t(), keyword()) :: [Agent.t()]
   def list(cwd, opts \\ []) do
     home = Keyword.get(opts, :home, System.user_home!())
+    cwd |> dirs(home, opts) |> scan() |> Enum.uniq_by(& &1.name)
+  end
 
-    for(
-      {scope, dir, plugin} <- dirs(cwd, home, opts),
-      path <- dir |> Path.join("*.md") |> Path.wildcard() |> Enum.sort(),
-      File.regular?(path),
-      {:ok, agent} <- [read_agent(path, scope)],
-      do: %{agent | plugin: plugin}
-    )
-    |> Enum.uniq_by(& &1.name)
+  @doc "Reads every agent in `dirs`, entries shaped as those of `dirs/3`, keeping their order."
+  @spec scan([{Agent.scope(), Path.t(), String.t() | nil}]) :: [Agent.t()]
+  def scan(dirs) do
+    for {scope, dir, plugin} <- dirs,
+        path <- dir |> Path.join("*.md") |> Path.wildcard() |> Enum.sort(),
+        File.regular?(path),
+        {:ok, agent} <- [read_agent(path, scope)],
+        do: %{agent | plugin: plugin}
   end
 
   @doc "Finds the agent named `name` visible from `cwd`; same options as `list/2`."

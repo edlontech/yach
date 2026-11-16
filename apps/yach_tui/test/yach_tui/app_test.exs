@@ -150,6 +150,7 @@ defmodule YachTui.AppTest do
 
     submit(pid, "/plugins")
     assert_screen(pid, "no plugins declared")
+    press(pid, "esc")
 
     submit(pid, "/nope")
     assert_screen(pid, "unknown command /nope")
@@ -163,7 +164,7 @@ defmodule YachTui.AppTest do
     {_id, pid} = start_app()
 
     for char <- String.graphemes("/plu"), do: press(pid, char)
-    assert_screen(pid, "/plugins  list plugins, restart one, or reload configuration")
+    assert_screen(pid, "/plugins  list plugins, stop, start or restart one, or reload")
 
     press(pid, "enter")
     assert_screen(pid, "no plugins declared")

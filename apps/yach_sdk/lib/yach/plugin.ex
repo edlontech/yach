@@ -14,6 +14,13 @@ defmodule Yach.Plugin do
   timeouts default to 5 000 ms. The manifest is static: Yach reads it
   once at install time and refuses a plugin whose manifest differs at boot.
 
+  `settings` are values the user can change from `/plugins` and `/settings`.
+  Each has a `key` of lowercase letters, digits and underscores, a `type`, a
+  `doc` line and an optional `default`, written the way a user would type it
+  (a duration is `"5m"`). A `:secret` is kept in the OS keychain and has no
+  default. Callbacks read the current values from `context.settings`, a map
+  keyed by `key`; an unset setting without a default is `nil`.
+
   A plugin is trusted code: it runs on its own node for crash and dependency
   isolation, with the user's permissions and a connection to the host.
 
@@ -34,13 +41,33 @@ defmodule Yach.Plugin do
           optional(:timeout) => pos_integer()
         }
 
+  @type setting_type ::
+          :boolean
+          | :pos_integer
+          | :non_neg_integer
+          | :fraction
+          | :duration
+          | :duration_or_zero
+          | :model
+          | :string
+          | :secret
+          | {:enum, [String.t()]}
+
+  @type setting :: %{
+          required(:key) => String.t(),
+          required(:type) => setting_type(),
+          required(:doc) => String.t(),
+          optional(:default) => String.t() | number() | boolean() | nil
+        }
+
   @type manifest :: %{
           optional(:tools) => [module()],
           optional(:commands) => [module()],
           optional(:hooks) => [hook()],
           optional(:listeners) => [listener()],
           optional(:skills) => [Path.t()],
-          optional(:agents) => [Path.t()]
+          optional(:agents) => [Path.t()],
+          optional(:settings) => [setting()]
         }
 
   @callback manifest() :: manifest()

@@ -60,7 +60,7 @@ defmodule Yach.Plugin.CallTest do
     }
 
     assert Call.tool(node, "tool:fixture_echo", "yach_fixture", %{"text" => "context"}, ctx) ==
-             {:ok, "cwd,handle,model,server,session_id,source,tool_call_id,ui_server"}
+             {:ok, "cwd,handle,model,server,session_id,settings,source,tool_call_id,ui_server"}
   end
 
   test "listeners return :ok, or the timeout or failure as an error", %{node: node} do
