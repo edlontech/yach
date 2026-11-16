@@ -1,45 +1,64 @@
 defmodule YachTui.PluginCLI do
   @moduledoc """
-  The `yach plugins` command line: `install`, `update <id>` and `list`, each
-  with an optional `--cwd DIR` (default: the current directory). The release
-  runs it as `yach plugins ...` and a checkout as `mix yach plugins ...`.
+  The `yach plugins` command line. The release runs it as `yach plugins ...`
+  and a checkout as `mix yach plugins ...`.
 
-  `install` builds every declared plugin that is not installed yet, `update`
-  rebuilds one against fresh dependencies and `list` prints each plugin's
-  scope and status. Starting the application also boots the installed global
+      yach plugins add NAME [REQUIREMENT] [--github REPO | --git URL | --path DIR]
+                            [--tag TAG | --branch BRANCH | --ref REF] [--project]
+      yach plugins remove NAME [--project]
+      yach plugins install
+      yach plugins update NAME
+      yach plugins list
+
+  `add` builds the plugin and, once the build works, writes it to
+  `~/.yach/plugins.exs` (the project's file with `--project`); `remove` takes
+  it out again. `install` builds every declared plugin that is not installed
+  yet, `update` rebuilds one against fresh dependencies and `list` prints each
+  plugin's scope and status. All take `--cwd DIR` (default: the current
+  directory). Starting the application also boots the installed global
   plugins.
 
-  When `DIR/.yach/plugins.exs` exists and the project is not trusted, it asks
-  on the terminal before granting trust; declining continues with global
-  plugins only. Mix output from builds streams to `into:`.
+  When the project's `plugins.exs` would be read or written and the project
+  is not trusted, it asks on the terminal before granting trust; declining
+  continues with global plugins only. Mix output from builds streams to
+  `into:`.
 
   Options exist for tests: `plugins:` (default `Yach.Plugins`), `trust:`
   (default `Yach.ProjectTrust`), `gets:` (default `IO.gets/1`) and `into:`
   (default `IO.stream()`).
   """
 
-  @usage "usage: yach plugins install | update <id> | list [--cwd DIR]"
+  @usage "usage: yach plugins add <name> [requirement] [--github|--git|--path ...] [--project] | " <>
+           "remove <name> [--project] | install | update <name> | list [--cwd DIR]"
   @wait 10_000
+  @source [:github, :git, :path, :tag, :branch, :ref]
 
   @doc "Runs one subcommand, printing its outcome."
   @spec main([String.t()], keyword()) :: :ok | {:error, String.t()}
   def main(argv, opts \\ []) do
-    {parsed, args} = OptionParser.parse!(argv, strict: [cwd: :string])
+    switches = [cwd: :string, project: :boolean] ++ Enum.map(@source, &{&1, :string})
+    {parsed, args} = OptionParser.parse!(argv, strict: switches)
     cwd = Path.expand(parsed[:cwd] || File.cwd!())
     plugins = Keyword.get(opts, :plugins, Yach.Plugins)
     into = Keyword.get(opts, :into, IO.stream())
+    trust(cwd, parsed[:project] == true, opts)
 
     case args do
+      ["add", name | requirement] when length(requirement) <= 1 ->
+        with {:ok, entry} <- entry(name, List.first(requirement), parsed) do
+          added(name, plugins.add(cwd, entry, into: into, project: parsed[:project]))
+        end
+
+      ["remove", name] ->
+        removed(name, plugins.remove(cwd, name, project: parsed[:project]))
+
       ["install"] ->
-        trust(cwd, opts)
         report(plugins.install(cwd, into: into))
 
       ["update", id] ->
-        trust(cwd, opts)
         report(plugins.update(cwd, id, into: into))
 
       ["list"] ->
-        trust(cwd, opts)
         list(plugins, cwd)
 
       _ ->
@@ -47,13 +66,59 @@ defmodule YachTui.PluginCLI do
     end
   end
 
-  defp trust(cwd, opts) do
+  defp entry(name, requirement, parsed) do
+    source =
+      for {key, value} <- parsed, key in @source do
+        {key, if(key == :path, do: Path.expand(value), else: value)}
+      end
+
+    cond do
+      not (name =~ ~r/\A[a-z][a-z0-9_]*\z/) ->
+        {:error, "plugins: invalid plugin name #{name}; use the plugin's OTP application name"}
+
+      source == [] and is_nil(requirement) ->
+        {:error, "plugins: give a version requirement or one of --github, --git, --path"}
+
+      # The name was checked above; it becomes the Mix dependency name.
+      source == [] ->
+        {:ok, {String.to_atom(name), requirement}}
+
+      is_nil(requirement) ->
+        {:ok, {String.to_atom(name), source}}
+
+      true ->
+        {:ok, {String.to_atom(name), requirement, source}}
+    end
+  end
+
+  defp added(name, {:ok, file}) do
+    IO.puts("#{name}: installed and added to #{file}")
+  end
+
+  defp added(name, {:error, {stage, message}}) when is_atom(stage) and is_binary(message),
+    do: {:error, "#{name}: failed at #{stage}: #{message}"}
+
+  defp added(_name, error), do: failed(error)
+
+  defp removed(name, {:ok, file}), do: IO.puts("#{name}: removed from #{file}")
+
+  defp removed(name, {:error, :not_declared}),
+    do: {:error, "plugins: #{name} is not declared there; try with or without --project"}
+
+  defp removed(_name, error), do: failed(error)
+
+  defp failed({:error, :untrusted_project}), do: {:error, "plugins: the project is not trusted"}
+  defp failed({:error, message}) when is_binary(message), do: {:error, "plugins: #{message}"}
+  defp failed({:error, reason}), do: {:error, "plugins: #{inspect(reason)}"}
+
+  defp trust(cwd, project?, opts) do
     trust = Keyword.get(opts, :trust, Yach.ProjectTrust)
     gets = Keyword.get(opts, :gets, &IO.gets/1)
+    declared? = File.exists?(Path.join(cwd, ".yach/plugins.exs"))
 
-    if File.exists?(Path.join(cwd, ".yach/plugins.exs")) and not trust.trusted?(cwd) do
+    if (declared? or project?) and not trust.trusted?(cwd) do
       prompt =
-        "Trust #{cwd}? Its .yach/plugins.exs will be evaluated and its plugins built. [y/N] "
+        "Trust #{cwd}? Its .yach/plugins.exs will be read and its plugins built. [y/N] "
 
       answer = prompt |> gets.() |> to_string() |> String.trim() |> String.downcase()
 

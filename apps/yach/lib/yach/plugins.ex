@@ -93,7 +93,7 @@ defmodule Yach.Plugins do
     project_key = ProjectTrust.scope_key(cwd)
 
     with home when is_binary(home) <- call(:home, {:error, :catalog_unavailable}),
-         {:ok, global} <- Config.load(Path.join([home, ".yach", "plugins.exs"]), []),
+         {:ok, global} <- Config.load(config_path(home)),
          {:ok, project} <- project_config(cwd) do
       scopes = [{@global, %{root: nil, config: global}}]
 
@@ -105,9 +105,11 @@ defmodule Yach.Plugins do
     end
   end
 
+  defp config_path(dir), do: Path.join([dir, ".yach", "plugins.exs"])
+
   defp project_config(cwd) do
     if ProjectTrust.trusted?(cwd),
-      do: Config.load(Path.join([cwd, ".yach", "plugins.exs"]), []),
+      do: Config.load(config_path(cwd)),
       else: {:ok, nil}
   end
 
@@ -196,6 +198,56 @@ defmodule Yach.Plugins do
       await_installs(cwd, timeout - 100)
     else
       :ok
+    end
+  end
+
+  @doc """
+  Builds `entry`, a Mix dependency tuple, and once the build works declares
+  it in the global `plugins.exs` (the project's with `project: true`), then
+  reloads. An entry of the same plugin is replaced. Returns the file written.
+  Options `:into` and `:build` are those of `install/2`.
+  """
+  @spec add(Path.t(), tuple(), keyword()) :: {:ok, Path.t()} | {:error, term()}
+  def add(cwd, entry, opts) do
+    home = GenServer.call(__MODULE__, :home)
+    builder = Keyword.get(opts, :build, &Build.run/2)
+    build_opts = Keyword.take(opts, [:into]) ++ [home: home]
+
+    with {:ok, scope_key, path} <- config_file(cwd, home, opts[:project]),
+         {:ok, declaration} <- Config.declaration(entry, Path.dirname(path)),
+         instance = %{key: {scope_key, declaration.id}, declaration: declaration},
+         {:ok, _row} <- build_one(instance, builder, build_opts),
+         :ok <- Config.put(path, entry),
+         :ok <- reload(cwd) do
+      Build.prune(home, Store.plugin_artifact_digests())
+      {:ok, path}
+    end
+  end
+
+  @doc """
+  Removes plugin `id` from the global `plugins.exs` (the project's with
+  `project: true`) along with its installation, then reloads. Returns the
+  file written.
+  """
+  @spec remove(Path.t(), String.t(), keyword()) ::
+          {:ok, Path.t()} | {:error, :not_declared | :untrusted_project | term()}
+  def remove(cwd, id, opts) do
+    home = GenServer.call(__MODULE__, :home)
+
+    with {:ok, scope_key, path} <- config_file(cwd, home, opts[:project]),
+         :ok <- Config.delete(path, id),
+         :ok <- Store.delete_plugin_install(scope_key, id),
+         :ok <- reload(cwd) do
+      Build.prune(home, Store.plugin_artifact_digests())
+      {:ok, path}
+    end
+  end
+
+  defp config_file(cwd, home, project?) do
+    cond do
+      !project? -> {:ok, @global, config_path(home)}
+      ProjectTrust.trusted?(cwd) -> {:ok, ProjectTrust.scope_key(cwd), config_path(cwd)}
+      true -> {:error, :untrusted_project}
     end
   end
 

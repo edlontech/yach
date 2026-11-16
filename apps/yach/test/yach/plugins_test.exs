@@ -331,6 +331,36 @@ defmodule Yach.PluginsTest do
     assert await_status(ctx.cwd, :ready) == :ready
   end
 
+  test "add builds first and declares the plugin only when the build works", ctx do
+    entry = {:yach_fixture, path: @dep_dir}
+    file = Path.join(ctx.cwd, ".yach/plugins.exs")
+
+    failing = fn _declaration, _opts -> {:error, {:compile, "boom"}} end
+
+    assert Plugins.add(ctx.cwd, entry, project: true, build: failing) ==
+             {:error, {:compile, "boom"}}
+
+    refute File.exists?(file)
+
+    build = fn %{id: "yach_fixture"}, _opts ->
+      {:ok, %{digest: Path.basename(artifact!()), manifest: manifest!()}}
+    end
+
+    assert Plugins.add(ctx.cwd, entry, project: true, build: build) == {:ok, file}
+    assert await_status(ctx.cwd, :ready) == :ready
+
+    assert Plugins.remove(ctx.cwd, "yach_fixture", project: true) == {:ok, file}
+    assert Plugins.list(ctx.cwd) == []
+    assert Store.list_plugin_installs([ctx.scope]) == []
+    assert Plugins.remove(ctx.cwd, "yach_fixture", project: true) == {:error, :not_declared}
+
+    untrusted = Path.join(ctx.cwd, "untrusted")
+    File.mkdir_p!(untrusted)
+
+    assert Plugins.add(untrusted, entry, project: true, build: build) ==
+             {:error, :untrusted_project}
+  end
+
   test "update of an undeclared plugin is an error", ctx do
     declare(ctx.cwd)
     assert Plugins.update(ctx.cwd, "typo", []) == {:error, :unknown_plugin}

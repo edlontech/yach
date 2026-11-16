@@ -12,14 +12,37 @@ node is connected to Yach's, so it can do anything Yach can. The separate
 node protects you from crashes and dependency conflicts, not from a
 malicious plugin. Install only plugins you trust.
 
-## Declaring plugins
+## Adding and removing plugins
 
-Plugins are declared in `plugins.exs`, in two places:
+One command builds a plugin and declares it:
+
+```sh
+yach plugins add my_plugin "~> 1.0"                              # from Hex
+yach plugins add team_tools --github acme/team_tools --tag v0.3.0
+yach plugins add local_plugin --path ../local_plugin
+yach plugins remove my_plugin
+```
+
+The name is the plugin's OTP application name. `--git URL` works like
+`--github`, and `--tag`, `--branch` or `--ref` pick the revision. The plugin
+is written to `plugins.exs` only when its build works, so a typo never
+leaves a broken declaration behind. Adding a plugin that is already declared
+replaces its entry. From a checkout, the same commands are
+`mix yach plugins ...`.
+
+By default the plugin is added for every session. With `--project` it is
+added for the project in the current directory (or `--cwd DIR`) only. In a
+session that is already open, run `/plugins reload` to pick up the change.
+
+## The `plugins.exs` file
+
+The commands above keep `plugins.exs` for you, and you can also edit it by
+hand. There are two:
 
 - `~/.yach/plugins.exs` for every session.
 - `<project>/.yach/plugins.exs` for one project, read only after you trust it.
 
-The file returns a map. Each entry in `plugins` is a normal Mix dependency, so
+The file holds a map. Each entry in `plugins` is a normal Mix dependency, so
 Hex, git, `github:` and `path:` sources all work as they do in `mix.exs`:
 
 ```elixir
@@ -35,13 +58,16 @@ Hex, git, `github:` and `path:` sources all work as they do in `mix.exs`:
 A relative `path:` is resolved against the directory of the `plugins.exs`
 that declares it. Git URLs with credentials in them are refused.
 
-The file is Elixir code that Yach evaluates. That is why the project file waits
-for trust, and why Yach asks before editing it (see
+The file is data, not code: Yach parses it and never runs it, so function
+calls such as `System.get_env/1` are refused. Comments are lost when
+`yach plugins add` or `remove` rewrites it. Declaring a plugin still means
+running that plugin's code, which is why the project file waits for trust
+and why Yach asks before the model edits it (see
 [Permissions](permissions.md)).
 
 ## Installing
 
-Declaring a plugin is enough. When a session starts, or after
+Declaring a plugin by hand is enough too. When a session starts, or after
 `/plugins reload`, Yach builds every declared plugin that is not installed
 yet in the background and starts it when the build is done. `/plugins` shows
 it as `installing` meanwhile, and a prompt you send during the build waits
@@ -66,7 +92,7 @@ From a checkout, the same commands are `mix yach plugins ...`.
 
 All three accept `--cwd DIR` to work on another project. When that project has
 a `.yach/plugins.exs` and is not trusted yet, the command asks before
-evaluating it. If you decline, only global plugins are used.
+reading it. If you decline, only global plugins are used.
 
 A build runs `deps.get` and `compile` in a private Mix project, boots the
 result once to read its manifest, and stores the artifact under

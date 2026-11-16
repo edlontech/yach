@@ -304,21 +304,20 @@ the user's own: project, then home, then plugins.
 
 ## Try it locally
 
-Declare the plugin by path in `~/.yach/plugins.exs`:
-
-```elixir
-%{plugins: [{:hello_yach, path: "~/code/hello_yach"}]}
-```
-
-Then start a session. Yach builds the plugin in the background on first
-start; run `yach plugins install` first (from a checkout:
-`mix yach plugins install`) if you want to watch the build output:
+Add the plugin by path and start a session (from a checkout, use
+`mix yach plugins ...` and `mix yach`):
 
 ```sh
+yach plugins add hello_yach --path ~/code/hello_yach
 yach
 ```
 
-`/plugins` lists `hello_yach (global): installing` and then `ready`. Try `/hello`, ask the
+`/plugins` lists `hello_yach (global): ready`. The command wrote this to
+`~/.yach/plugins.exs`, which you can also edit by hand:
+
+```elixir
+%{plugins: [{:hello_yach, [path: "/home/you/code/hello_yach"]}]}
+``` Try `/hello`, ask the
 model to count the lines of `mix.exs`, or ask it to force push.
 
 After changing the code, rebuild with `yach plugins update hello_yach`, then

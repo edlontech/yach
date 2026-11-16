@@ -23,8 +23,6 @@ defmodule Yach.MCP.Config do
   wins and a warning is reported.
   """
 
-  alias Yach.Plugin.Config
-
   @type value :: String.t() | {:env, String.t()} | {:env, String.t(), String.t()}
   @type transport ::
           {:stdio,
@@ -90,11 +88,30 @@ defmodule Yach.MCP.Config do
     end
   end
 
+  # `mcp.exs` is trusted code: it runs in a task bounded by `timeout` ms, and
+  # raises, throws, exits and timeouts become `{:error, message}`.
+  defp evaluate(path, timeout) do
+    task = Task.async(fn -> safe_eval(path) end)
+
+    case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} -> result
+      {:exit, reason} -> {:error, "#{path}: #{inspect(reason)}"}
+      nil -> {:error, "timed out evaluating #{path}"}
+    end
+  end
+
+  defp safe_eval(path) do
+    {value, _binding} = Code.eval_file(path)
+    {:ok, value}
+  catch
+    kind, reason -> {:error, "#{path}: #{Exception.format_banner(kind, reason)}"}
+  end
+
   defp load_exs(dir, timeout) do
     path = Path.join([dir, ".yach", "mcp.exs"])
 
     with true <- File.regular?(path) || {:ok, {[], []}},
-         {:ok, value} <- Config.evaluate(path, timeout),
+         {:ok, value} <- evaluate(path, timeout),
          {:ok, entries} <- exs_entries(value, dir) do
       {:ok, split(entries)}
     else
