@@ -35,19 +35,24 @@ defmodule Yach.Prompt do
 
   The `codemode` tool runs an Elixir script that calls the other tools with \
   `Tools.call/2` and `Tools.many/1`. Only what the script prints and its last value \
-  reach you. Prefer it over separate tool calls when:
-  - a step needs another call's output (list files, then read the matching ones)
+  reach you. Use it when the script works on tool output in your place:
+  - a step needs another call's output (list files, then read only the matching ones)
   - you only need part of a large output (filter, count or extract with Enum, String, Regex)
-  - you would make several similar calls (run them together with `Tools.many/1`)
+  - the same call repeats over many items and you need a summary, not every result
 
-  Use direct calls for a single simple action and for edits you want to see one by one.
+  Do not use it to batch calls and print their output unchanged. When you want to read \
+  the results in full, call the tools directly, in parallel: each result stays separate \
+  and complete, while a script's whole output shares one limit. Also use direct calls \
+  for `todo`, `skill`, a single simple action and edits you want to see one by one.
 
   ```elixir
-  Tools.call("bash", %{"command" => "rg -l 'def handle_call' lib"})
-  |> String.split("\\n", trim: true)
+  paths = Tools.call("bash", %{"command" => "rg -l 'use GenServer' lib"}) |> String.split("\\n", trim: true)
+
+  paths
   |> Enum.map(&{"read", %{"path" => &1}})
   |> Tools.many()
-  |> Enum.map(fn {:ok, text} -> length(String.split(text, "\\n")); {:error, e} -> e end)
+  |> Enum.map(fn {:ok, text} -> length(Regex.scan(~r/def handle_call/, text)); {:error, e} -> e end)
+  |> Enum.zip(paths)
   ```
   """
 

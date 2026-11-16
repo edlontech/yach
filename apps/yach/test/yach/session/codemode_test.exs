@@ -129,6 +129,64 @@ defmodule Yach.Session.CodemodeTest do
   end
 
   @tag :tmp_dir
+  test "a skill loaded by a nested call broadcasts skill_loaded", %{tmp_dir: cwd} do
+    :ok = Yach.ProjectTrust.grant(cwd)
+    path = Path.join(cwd, ".yach/skills/demo/SKILL.md")
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, "---\nname: demo\ndescription: Demo skill\n---\n# Demo\n")
+
+    script_turn(
+      ~S"""
+      Tools.call("skill", %{"name" => "demo"}) |> String.length()
+      """,
+      cwd
+    )
+
+    assert_receive %Yach.Event{
+                     type: :skill_loaded,
+                     data: %{name: "demo", path: ^path, source: :model}
+                   },
+                   2_000
+
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+  end
+
+  @tag :tmp_dir
+  test "an image opened by a nested read reaches the model after the script's result", %{
+    tmp_dir: cwd
+  } do
+    png = <<137, 80, 78, 71, 13, 10, 26, 10>>
+    File.write!(Path.join(cwd, "shot.png"), png)
+    code = ~S|Tools.call("read", %{"path" => "shot.png"})|
+    call = %Sycophant.ToolCall{id: "cm-call", name: "codemode", arguments: %{"code" => code}}
+    owner = self()
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
+      if Enum.all?(messages, &(&1.role != :tool_result)) do
+        response(model, messages, nil, [call])
+      else
+        send(owner, {:followup, messages})
+        response(model, messages, "a logo")
+      end
+    end)
+
+    id = start_session(cwd: cwd)
+    assert :ok = Session.prompt(id, "what is in the screenshot?")
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 5_000
+
+    data = Base.encode64(png)
+    assert_receive {:followup, messages}
+
+    assert [:user, :assistant, :tool_result, :user] =
+             messages |> Enum.map(& &1.role) |> Enum.drop_while(&(&1 == :system))
+
+    assert %{
+             content: [_, %Sycophant.Message.Content.Image{data: ^data, media_type: "image/png"}],
+             metadata: %{"read_image" => %{"tool_call_id" => "cm-call/1"}}
+           } = List.last(messages)
+  end
+
+  @tag :tmp_dir
   test "a script cannot start another script", %{tmp_dir: cwd} do
     script_turn(
       ~S"""

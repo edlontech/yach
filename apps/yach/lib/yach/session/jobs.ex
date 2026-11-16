@@ -3,7 +3,7 @@ defmodule Yach.Session.Jobs do
   Runs a session's background jobs and keeps their output.
 
   A shell job runs `sh -c` through a port with stdin closed and stderr merged
-  into stdout. A script job runs `Codemode.run/3` in a session
+  into stdout. A script job runs `Codemode.run/2` in a session
   task, with the job id as the parent of its nested calls. This process sends
   the session server `{:job, :started, id, call_id}` and, when a job ends with
   no live waiter, `{:job, :finished, job}`, so the two arrive in order;
@@ -89,7 +89,6 @@ defmodule Yach.Session.Jobs do
     register(state, context, id, :bash, command, %{port: port, os_pid: os_pid})
   end
 
-  # Dune's own timeout is a second longer, so the job timer ends an overrun.
   def handle_call({:script, context, code}, _from, state) do
     id = announce(state, context)
     deadline = System.monotonic_time(:millisecond) + state.job_timeout
@@ -97,7 +96,7 @@ defmodule Yach.Session.Jobs do
 
     task =
       Task.Supervisor.async_nolink(state.tasks, fn ->
-        Codemode.run(code, target, state.job_timeout + 1_000)
+        Codemode.run(code, target)
       end)
 
     register(state, context, id, :codemode, code, %{task: task})

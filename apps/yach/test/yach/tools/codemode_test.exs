@@ -59,6 +59,25 @@ defmodule Yach.Tools.CodemodeTest do
     assert message =~ "tool exploded"
   end
 
+  test "try_call/2 returns the tool's result or error and the script goes on", %{ctx: ctx} do
+    code = ~S"""
+    {:error, reason} = Tools.try_call("fail", %{})
+    {:ok, text} = Tools.try_call("read", %{"path" => "a"})
+    {reason, text}
+    """
+
+    assert {:ok, out} = Codemode.call(%{"code" => code}, ctx)
+    assert out == ~S|=> {"tool exploded", "read:%{\"path\" => \"a\"}"}|
+  end
+
+  test "allows the Path functions that only handle strings", %{ctx: ctx} do
+    code = ~S|{Path.basename("lib/a.ex", ".ex"), Path.extname("a.ex"), Path.join("lib", "b.ex")}|
+    assert Codemode.call(%{"code" => code}, ctx) == {:ok, ~S|=> {"a", ".ex", "lib/b.ex"}|}
+
+    assert {:error, message} = Codemode.call(%{"code" => ~S|Path.expand("~")|}, ctx)
+    assert message =~ "Path.expand/1 is restricted"
+  end
+
   test "many/1 runs calls concurrently and keeps order and partial results", %{ctx: ctx} do
     code = ~S"""
     Tools.many([{"slow", %{}}, {"fail", %{}}, {"read", %{"path" => "a"}}])
@@ -83,6 +102,12 @@ defmodule Yach.Tools.CodemodeTest do
     assert message =~ "File.read!/1 is restricted"
     assert {:error, message} = Codemode.call(%{"code" => "]["}, ctx)
     assert message =~ "Script failed"
+  end
+
+  test "a compile error names the script's own line", %{ctx: ctx} do
+    assert {:error, message} = Codemode.call(%{"code" => "x = 1\nmissing + x"}, ctx)
+    assert message =~ ~S|undefined variable "missing"|
+    assert message =~ "nofile:2"
   end
 
   test "keeps only the tail of long output", %{ctx: ctx} do

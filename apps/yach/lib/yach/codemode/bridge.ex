@@ -18,11 +18,18 @@ defmodule Yach.Codemode.Bridge do
   @doc "Runs one tool and returns its text output, or raises with the tool's error."
   @spec call(String.t(), String.t(), map()) :: String.t()
   def call(token, name, args) do
-    case run(lookup(token), name, args) do
+    case try_call(token, name, args) do
       {:ok, text} -> text
       {:error, message} -> raise message
     end
   end
+
+  @doc """
+  Runs one tool and returns `{:ok, text}` or `{:error, message}`, so a script,
+  which cannot rescue, can go on after a failed call.
+  """
+  @spec try_call(String.t(), String.t(), map()) :: {:ok, String.t()} | {:error, String.t()}
+  def try_call(token, name, args), do: run(lookup(token), name, args)
 
   @doc """
   Runs several tools at once, at most one per scheduler at a time, and

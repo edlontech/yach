@@ -1,8 +1,8 @@
 defmodule Yach.Tools.Codemode do
   @moduledoc """
   Runs a model-written Elixir script in a `Dune` sandbox where the only way
-  out is `Tools.call/2` and `Tools.many/1`, which run the session's other
-  tools through the normal hook and permission pipeline. The model sees only
+  out is `Tools.call/2`, `Tools.try_call/2` and `Tools.many/1`, which run the
+  session's other tools through the normal hook and permission pipeline. The model sees only
   what the script prints and its last value, so a script can chain calls and
   filter large output before it reaches the context.
 
@@ -19,6 +19,7 @@ defmodule Yach.Tools.Codemode do
   @max_length 50_000
   @max_reductions 500_000_000
   @max_heap_words 4_000_000
+  @grace_ms 1_000
 
   @impl true
   def spec do
@@ -28,8 +29,10 @@ defmodule Yach.Tools.Codemode do
       name: "codemode",
       description: """
       Run an Elixir script that calls other tools, to chain calls or filter large output before it reaches you. \
-      Sandboxed: pure Elixir only (Enum, String, Regex, Map, JSON, IO.puts), no alias, import, try, processes, files or network. \
+      Not for batching: when you want to read results in full, call the tools directly in parallel instead of printing them from a script. \
+      Sandboxed: pure Elixir only (Enum, String, Regex, Map, JSON, Path.basename/dirname/extname/join, IO.puts), no alias, import, try, processes, files or network. \
       `Tools.call("name", %{"arg" => value})` runs a tool and returns its text output; it raises and ends the script if the tool fails. \
+      `Tools.try_call` takes the same arguments and returns `{:ok, text}` or `{:error, message}` instead of raising. \
       `Tools.many([{"name", args}, ...])` runs several at once and returns `[{:ok, text} | {:error, message}]` in order. \
       Arguments must be maps with string keys. Nested calls obey the same permissions as direct calls and cannot run codemode. \
       You receive the script's stdout followed by `=> <last value>`, limited to the last #{max_lines} lines / #{Output.size()}. \
@@ -61,19 +64,24 @@ defmodule Yach.Tools.Codemode do
   def call(%{"code" => code}, context) when is_binary(code) do
     now = System.monotonic_time(:millisecond)
     deadline = Map.get(context, :deadline_ms) || now + 120_000
-    target = %{server: context.server, parent_id: context.tool_call_id, deadline_ms: deadline}
-    run(code, target, max(deadline - now, 1))
+    run(code, %{server: context.server, parent_id: context.tool_call_id, deadline_ms: deadline})
   end
 
   def call(_, _), do: {:error, "missing code"}
 
   @doc """
-  Runs `code` with `target` as the parent of its nested calls, for at most
-  `timeout_ms`, and returns the script's output.
+  Runs `code` with `target` as the parent of its nested calls and returns the
+  script's output.
+
+  The caller's own timer (the session's tool timeout or the job timeout) ends
+  a script at `target.deadline_ms`. The script's timers, Dune's and the wait
+  of each nested call, run a second longer, so they never report an overrun
+  before that timer does.
   """
-  @spec run(String.t(), Yach.Codemode.Bridge.target(), pos_integer()) ::
-          {:ok, String.t()} | {:error, String.t()}
-  def run(code, target, timeout_ms) do
+  @spec run(String.t(), Yach.Codemode.Bridge.target()) :: {:ok, String.t()} | {:error, String.t()}
+  def run(code, target) do
+    target = %{target | deadline_ms: target.deadline_ms + @grace_ms}
+    timeout_ms = max(target.deadline_ms - System.monotonic_time(:millisecond), 1)
     token = Base.url_encode64(:crypto.strong_rand_bytes(12))
     {:ok, _owner} = Registry.register(Yach.Codemode.Registry, token, target)
 
@@ -92,12 +100,13 @@ defmodule Yach.Tools.Codemode do
     end
   end
 
-  # A Dune fake module on one line, so the script calls `Tools.call/2` without
-  # the token and its line numbers are off by one at most.
+  # A Dune fake module on the script's first line, so the script calls
+  # `Tools.call/2` without the token and its line numbers stay its own.
   defp prelude(token) do
     "defmodule Tools do " <>
       "def call(name, args), do: Yach.Codemode.Bridge.call(#{inspect(token)}, name, args); " <>
-      "def many(calls), do: Yach.Codemode.Bridge.many(#{inspect(token)}, calls) end\n"
+      "def try_call(name, args), do: Yach.Codemode.Bridge.try_call(#{inspect(token)}, name, args); " <>
+      "def many(calls), do: Yach.Codemode.Bridge.many(#{inspect(token)}, calls) end; "
   end
 
   defp format(%Dune.Success{stdio: stdio, inspected: inspected}),

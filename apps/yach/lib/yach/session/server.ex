@@ -1620,11 +1620,13 @@ defmodule Yach.Session.Server do
     }
 
     actions = [{{:timeout, call.id}, :cancel}]
+    effective = %{call | arguments: audit_metadata["effective_arguments"] || call.arguments}
 
     if Map.has_key?(data.nested, call.id) do
       data = reply_nested(data, call, result, audit.policy)
       tool_finished(data, call, result)
-      {:keep_state, data, actions}
+      maybe_skill_loaded(data, effective, result)
+      {:keep_state, hold_image(data, effective, result), actions}
     else
       {data, actions} = interrupt_children(data, call.id, actions)
       {nested_calls, nested_audit} = Map.pop(data.nested_audit, call.id, [])
@@ -1640,7 +1642,6 @@ defmodule Yach.Session.Server do
 
       tool_finished(data, call, result)
       broadcast(data, :message, %{message: List.last(data.history)})
-      effective = %{call | arguments: audit_metadata["effective_arguments"] || call.arguments}
       maybe_skill_loaded(data, effective, result)
 
       data |> hold_image(effective, result) |> continue_turn(actions)
