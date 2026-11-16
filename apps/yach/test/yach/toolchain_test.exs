@@ -11,6 +11,7 @@ defmodule Yach.ToolchainTest do
     assert String.starts_with?(root, Path.join(home, ".yach/toolchain/"))
     assert [_] = Path.wildcard(Path.join(root, "lib/elixir*"))
     assert [_] = Path.wildcard(Path.join(root, "lib/mix*"))
+    assert [_] = Path.wildcard(Path.join(root, "lib/ex_unit*"))
     assert File.exists?(Path.join(root, "bin/start_clean.boot"))
     assert [_] = Path.wildcard(Path.join(root, "erts-*"))
     refute File.exists?(Path.join(root, "lib/yach"))

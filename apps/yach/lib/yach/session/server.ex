@@ -19,6 +19,8 @@ defmodule Yach.Session.Server do
   alias Yach.Tool.Output
   alias Yach.Tools.Jobs
 
+  require Logger
+
   defmodule Data do
     @moduledoc "The `gen_statem` data of one session server."
     # The GenStateMachine state of one session lives in a single flat struct on
@@ -1365,7 +1367,8 @@ defmodule Yach.Session.Server do
   end
 
   # Re-raises any provider crash as a generic error so the original reason,
-  # which may carry request contents, never reaches the crash log.
+  # which may carry request contents, never reaches the crash log. Only the
+  # crash's type and its stack, with arguments reduced to arities, are logged.
   defp safe_request(model, system_prompt, history, stream, specs, context, opts) do
     Yach.Provider.request(model, system_prompt, history, stream,
       tools: specs,
@@ -1375,8 +1378,26 @@ defmodule Yach.Session.Server do
       usage: usage_attribution(Keyword.fetch!(opts, :kind), context)
     )
   catch
-    _, _ -> raise request_failed()
+    kind, reason ->
+      stack = Enum.map(__STACKTRACE__, &drop_args/1)
+
+      Logger.error(
+        "model request crashed: #{crash_type(kind, reason, __STACKTRACE__)}\n" <>
+          Exception.format_stacktrace(stack)
+      )
+
+      raise request_failed()
   end
+
+  defp crash_type(:error, reason, stack),
+    do: inspect(Exception.normalize(:error, reason, stack).__struct__)
+
+  defp crash_type(kind, _reason, _stack), do: Atom.to_string(kind)
+
+  defp drop_args({module, fun, args, location}) when is_list(args),
+    do: {module, fun, length(args), location}
+
+  defp drop_args(frame), do: frame
 
   # Agents with `max_turns` see where they stand on every request: a plain
   # step line, a wrap-up instruction from the warning threshold, and on the

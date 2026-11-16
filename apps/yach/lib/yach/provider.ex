@@ -1,6 +1,7 @@
 defmodule Yach.Provider do
   @moduledoc "Sycophant request boundary for streamed session turns."
 
+  alias Quiver.Error.StreamError
   alias Sycophant.Error.Provider.AuthenticationFailed
   alias Sycophant.Error.Provider.RateLimited
   alias Sycophant.Error.Provider.ServerError
@@ -40,6 +41,9 @@ defmodule Yach.Provider do
   `usage:` attributes the call in the usage history: each successful call
   that reports usage is stored through `Yach.Usage.record/3` under the
   requested model spec. Without it nothing is recorded.
+
+  A connection failure while the response streams, which the HTTP client
+  raises as `Quiver.Error.StreamError`, is returned as a request error.
   """
   @spec request(
           String.t(),
@@ -68,7 +72,8 @@ defmodule Yach.Provider do
   The wait in milliseconds before retry `attempt` (1-based) of a request that
   failed with `error`, or nil when the error is not transient.
 
-  Rate limits, server errors, timeouts and connection failures are transient.
+  Rate limits, server errors, timeouts, connection failures and streams cut
+  off mid-response are transient.
   A rate limit's `retry_after` is honored; the rest back off exponentially
   from 2s. Waits are capped at 60s.
   """
@@ -78,7 +83,7 @@ defmodule Yach.Provider do
       do: min(round(seconds * 1000), @max_retry_delay)
 
   def retry_delay(%RequestFailed{cause: %struct{}}, attempt)
-      when struct in [RateLimited, ServerError, Timeout, Unknown],
+      when struct in [RateLimited, ServerError, Timeout, Unknown, StreamError],
       do: min(:timer.seconds(2 ** attempt), @max_retry_delay)
 
   def retry_delay(_error, _attempt), do: nil
@@ -139,7 +144,7 @@ defmodule Yach.Provider do
         tool_choice(opts[:tool_choice]) ++
         cache_key(opts[:session]) ++ effort(model, opts[:reasoning_effort]) ++ extra
 
-    case Sycophant.generate_text(model, messages, opts) do
+    case generate_text(model, messages, opts) do
       {:ok, response} ->
         assistant = response |> Sycophant.Response.messages() |> List.last()
 
@@ -155,6 +160,14 @@ defmodule Yach.Provider do
       {:error, cause} ->
         {:error, %RequestFailed{cause: cause}}
     end
+  end
+
+  # Sycophant reads the response body lazily, so a stream cut off mid-response
+  # raises from inside the call instead of returning an error.
+  defp generate_text(model, messages, opts) do
+    Sycophant.generate_text(model, messages, opts)
+  rescue
+    error in StreamError -> {:error, error}
   end
 
   defp tool_choice(nil), do: []

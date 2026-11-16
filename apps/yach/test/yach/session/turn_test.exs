@@ -359,6 +359,24 @@ defmodule Yach.Session.TurnTest do
     end
   end
 
+  test "an unexpected model crash logs its type and stack, never its arguments" do
+    Mimic.stub(Sycophant, :generate_text, fn _model, _messages, _opts ->
+      String.to_integer("test-sensitive-marker")
+    end)
+
+    id = start_session()
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert :ok = Session.prompt(id, "go")
+        assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :error}}, 1_000
+      end)
+
+    assert log =~ "model request crashed: ArgumentError"
+    assert log =~ "binary_to_integer/1"
+    refute log =~ "test-sensitive-marker"
+  end
+
   test "a provider error ends the turn without preventing a later prompt" do
     Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
       if List.last(messages).content == "fail" do

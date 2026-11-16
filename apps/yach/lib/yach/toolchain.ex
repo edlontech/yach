@@ -13,7 +13,7 @@ defmodule Yach.Toolchain do
   the local toolchain through the same mechanism.
   """
 
-  @apps ~w(kernel stdlib elixir logger compiler mix eex crypto ssl public_key asn1 inets syntax_tools parsetools tools)a
+  @apps ~w(kernel stdlib elixir logger compiler mix eex ex_unit crypto ssl public_key asn1 inets syntax_tools parsetools tools)a
 
   @doc "The toolchain root for this Yach version under `home`."
   @spec root(Path.t()) :: Path.t()

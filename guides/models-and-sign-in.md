@@ -63,6 +63,10 @@ Rate limits, server errors, timeouts and dropped connections are retried
 the provider's `retry-after` says. Each retry shows the error in red. Set it
 to 0 to fail the turn at once.
 
+A response stream counts as dropped after 10 minutes without data. Streams
+can go quiet for minutes while the model writes a large tool argument, such
+as a whole file.
+
 ## Prompt cache
 
 Each session sends a stable cache key, so consecutive turns read the

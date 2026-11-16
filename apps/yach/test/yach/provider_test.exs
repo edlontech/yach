@@ -84,6 +84,16 @@ defmodule Yach.ProviderTest do
     assert_receive {:chunk, %Sycophant.StreamChunk{type: :failed}}
   end
 
+  test "returns a connection failure raised mid-stream as a request error" do
+    cause = %Quiver.Error.StreamError{reason: :idle_timeout}
+    Mimic.expect(Sycophant, :generate_text, fn _model, _messages, _opts -> raise cause end)
+
+    assert {:error, %Yach.Error.Provider.RequestFailed{cause: ^cause} = error} =
+             Yach.Provider.request("fake:m", nil, [], fn _chunk -> :ok end, tools: [])
+
+    assert Exception.message(error) == "stream error: :idle_timeout"
+  end
+
   describe "tool_choice" do
     setup do
       caller = self()
@@ -256,6 +266,11 @@ defmodule Yach.ProviderTest do
       error = %RequestFailed{cause: %Provider.ServerError{status: 503}}
       assert Enum.map(1..3, &Yach.Provider.retry_delay(error, &1)) == [2_000, 4_000, 8_000]
       assert Yach.Provider.retry_delay(error, 10) == 60_000
+    end
+
+    test "a dropped stream is transient" do
+      error = %RequestFailed{cause: %Quiver.Error.StreamError{reason: :closed}}
+      assert Yach.Provider.retry_delay(error, 1) == 2_000
     end
 
     test "a rate limit honors retry_after" do

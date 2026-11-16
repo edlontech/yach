@@ -30,7 +30,11 @@ config :llm_db,
     ]
   }
 
-config :sycophant, :tesla, adapter: {Tesla.Adapter.Quiver, name: Sycophant.Quiver}
+# `receive_timeout` bounds each wait for the response and then for every
+# streamed chunk. Anthropic sends nothing while it buffers a tool argument, so
+# a large file write can leave the stream silent for minutes.
+config :sycophant, :tesla,
+  adapter: {Tesla.Adapter.Quiver, name: Sycophant.Quiver, receive_timeout: :timer.minutes(10)}
 
 # Anubis logs transport details, including resolved MCP headers; secrets must never reach a log.
 config :anubis_mcp, log: false
