@@ -26,12 +26,13 @@ defmodule Yach.Plugin.Call do
 
   @doc "Runs a tool callback; the caller's watchdog bounds it."
   @spec tool(node(), String.t(), String.t(), map(), map()) ::
-          {:ok, String.t()} | {:error, Exception.t()}
+          {:ok, String.t()} | {:ok, String.t(), [Yach.Tool.image()]} | {:error, Exception.t()}
   def tool(node, id, source, arguments, context) do
     context = Map.put(context, :source, source)
 
     case invoke(node, id, %{"arguments" => arguments}, context, :infinity) do
       {:ok, text} when is_binary(text) -> {:ok, text}
+      {:ok, _text, _images} = shown -> shown
       {:error, _} = error -> error
       other -> {:error, failed(id, "bad_return", inspect(other))}
     end

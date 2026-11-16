@@ -17,6 +17,9 @@ defmodule Yach.Plugin.CallTest do
     assert Call.tool(node, "tool:fixture_echo", "yach_fixture", %{"text" => "hi"}, ctx) ==
              {:ok, "hi"}
 
+    assert Call.tool(node, "tool:fixture_echo", "yach_fixture", %{"text" => "image"}, ctx) ==
+             {:ok, "shot", [%{media_type: "image/png", data: "iVBORw0KGgo="}]}
+
     assert Call.command(node, "command:fixture_cmd", "yach_fixture", "", ctx) == :ok
 
     assert {:deny, "fixture policy denies"} =

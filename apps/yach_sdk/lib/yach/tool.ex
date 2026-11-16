@@ -12,10 +12,10 @@ defmodule Yach.Tool do
   with string keys. Yach checks only hook-rewritten arguments against
   `parameters`, not the model's own, so match defensively.
 
-  A host built-in may return `{:ok, text, images}` to also show the model
-  pictures. Tool results are text only, so the pictures follow the turn's
-  tool results in a message of their own. A picture that is not PNG, JPEG,
-  GIF or WebP, or is over 5 MB, is dropped. A plugin tool returns text only.
+  `call/2` returns `{:ok, text}`, or `{:ok, text, images}` to also show the
+  model pictures. Tool results are text only, so the pictures follow the
+  turn's tool results in a message of their own. A picture that is not PNG,
+  JPEG, GIF or WebP, or is over 5 MB, is dropped.
 
   The `context` passed to `call/2` may carry `deadline_ms`, the
   `System.monotonic_time(:millisecond)` by which the call must return; a tool

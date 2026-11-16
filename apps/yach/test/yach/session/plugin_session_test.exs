@@ -103,6 +103,40 @@ defmodule Yach.Session.PluginSessionTest do
     assert Enum.count(Plugins.entries(cwd).tools, &(&1.spec.name == "fixture_echo")) == 1
   end
 
+  test "a picture a plugin tool returns reaches the model after the tool results", %{cwd: cwd} do
+    File.write!(
+      Path.join(cwd, ".yach/plugins.exs"),
+      ~s|%{plugins: [{:yach_fixture, path: "#{@dep_dir}", disable_hooks: ["slow", "policy"]}], safety: false}|
+    )
+
+    :ok = Plugins.reload(cwd)
+    Mimic.set_mimic_global()
+    call = %Sycophant.ToolCall{id: "c1", name: "fixture_echo", arguments: %{"text" => "image"}}
+
+    Mimic.expect(Sycophant, :generate_text, 2, fn model, messages, _opts ->
+      if Enum.any?(messages, &(&1.role == :tool_result)),
+        do: response(model, messages, "done"),
+        else: response(model, messages, nil, [call])
+    end)
+
+    id = start_session(cwd)
+    assert await(fn -> ready?(cwd) end, true) == true
+    assert :ok = Session.prompt(id, "shot")
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 5_000
+
+    assert [_prompt, _call, %{role: :tool_result, content: "shot"}, held, _done] =
+             Enum.map(Session.history(id), & &1.message)
+
+    assert %{
+             role: :user,
+             content: [
+               %Sycophant.Message.Content.Text{text: "[image from fixture_echo]"},
+               %Sycophant.Message.Content.Image{media_type: "image/png", data: "iVBORw0KGgo="}
+             ],
+             metadata: %{"tool_images" => %{"tool_call_id" => "c1"}}
+           } = held
+  end
+
   describe "listeners" do
     setup do
       Process.register(self(), :yach_listener_probe)

@@ -55,6 +55,9 @@ defmodule Yach.SDK.FixturePlugin do
     def call(%{"text" => "context"}, ctx),
       do: {:ok, ctx |> Map.keys() |> Enum.sort() |> Enum.join(",")}
 
+    def call(%{"text" => "image"}, _ctx),
+      do: {:ok, "shot", [%{media_type: "image/png", data: "iVBORw0KGgo="}]}
+
     def call(%{"text" => "greeting"}, ctx), do: {:ok, ctx.settings["greeting"]}
     def call(%{"text" => text}, _ctx), do: {:ok, text}
   end

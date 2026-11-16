@@ -177,9 +177,20 @@ defmodule Yach.SDK.WireTest do
   end
 
   test "results round-trip through encode and decode" do
-    for value <- [:ok, {:ok, "s"}, {:continue, %{"a" => 1}}, {:deny, "no"}] do
+    image = %{media_type: "image/png", data: "QUJD"}
+
+    for value <- [:ok, {:ok, "s"}, {:ok, "s", [image]}, {:continue, %{"a" => 1}}, {:deny, "no"}] do
       assert value |> Wire.encode_result() |> Wire.decode_result() == value
     end
+
+    assert Wire.encode_result({:ok, "s", [Map.put(image, :extra, self())]}) ==
+             %{"ok" => "s", "images" => [%{"media_type" => "image/png", "data" => "QUJD"}]}
+
+    assert %{"error" => %{"code" => "bad_return"}} =
+             Wire.encode_result({:ok, "s", [image, %{media_type: "image/png"}]})
+
+    assert {:error, %{code: "invalid_result"}} =
+             Wire.decode_result(%{"ok" => "s", "images" => [%{"data" => "QUJD"}]})
 
     assert Wire.encode_result({:error, %RuntimeError{message: "x"}}) ==
              %{"error" => %{"code" => "exception", "message" => "x"}}

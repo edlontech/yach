@@ -127,7 +127,9 @@ end
 Arguments arrive as decoded JSON with string keys, exactly as the model sent
 them. Yach does not check them against your schema, so keep a fallback clause.
 Return `{:ok, text}` for the model to read, or `{:error, message}` to report a
-failure. The model sees both.
+failure. The model sees both. To also show the model pictures, return
+`{:ok, text, images}` with each image as `%{media_type: "image/png", data: base64}`.
+PNG, JPEG, GIF and WebP up to 5 MB are sent; others are dropped.
 
 Keep a few things in mind:
 

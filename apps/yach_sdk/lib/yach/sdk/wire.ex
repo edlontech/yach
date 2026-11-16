@@ -60,6 +60,17 @@ defmodule Yach.SDK.Wire do
   @spec encode_result(term()) :: map()
   def encode_result(:ok), do: %{"ok" => nil}
   def encode_result({:ok, value}) when is_binary(value), do: %{"ok" => value}
+
+  def encode_result({:ok, text, images} = result) when is_binary(text) and is_list(images) do
+    encoded =
+      for %{media_type: type, data: data} when is_binary(type) and is_binary(data) <- images,
+          do: %{"media_type" => type, "data" => data}
+
+    if length(encoded) == length(images),
+      do: %{"ok" => text, "images" => encoded},
+      else: %{"error" => %{"code" => "bad_return", "message" => inspect(result)}}
+  end
+
   def encode_result({:continue, %{} = changes}), do: %{"continue" => changes}
   def encode_result({:deny, reason}) when is_binary(reason), do: %{"deny" => reason}
   def encode_result({:error, error}), do: %{"error" => encode_error(error)}
@@ -71,10 +82,24 @@ defmodule Yach.SDK.Wire do
   @spec decode_result(term()) ::
           :ok
           | {:ok, String.t()}
+          | {:ok, String.t(), [Yach.Tool.image()]}
           | {:continue, map()}
           | {:deny, String.t()}
           | {:error, %{code: String.t(), message: String.t()}}
   def decode_result(%{"ok" => nil}), do: :ok
+
+  def decode_result(%{"ok" => text, "images" => images} = wire)
+      when is_binary(text) and is_list(images) do
+    decoded =
+      for %{"media_type" => type, "data" => data} when is_binary(type) and is_binary(data) <-
+            images,
+          do: %{media_type: type, data: data}
+
+    if length(decoded) == length(images),
+      do: {:ok, text, decoded},
+      else: {:error, %{code: "invalid_result", message: inspect(wire)}}
+  end
+
   def decode_result(%{"ok" => value}) when is_binary(value), do: {:ok, value}
   def decode_result(%{"continue" => %{} = changes}), do: {:continue, changes}
   def decode_result(%{"deny" => reason}) when is_binary(reason), do: {:deny, reason}
