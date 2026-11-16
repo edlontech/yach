@@ -19,6 +19,7 @@ defmodule YachTui.Commands do
     {"/settings", :settings, "view or change settings (or /settings <key> <value>)"},
     {"/thinking", :thinking, "show or hide reasoning (Ctrl-T)"},
     {"/agents", :agents, "view or stop the team's agents (Ctrl-O)"},
+    {"/agents-view", :agents_view, "watch and prompt every running agent side by side"},
     {"/jobs", :jobs, "view the output of background jobs or kill them"},
     {"/panels", :panels, "view, activate or deactivate panels"},
     {"/diff", :diff, "show or hide the diff panel"},
@@ -39,6 +40,7 @@ defmodule YachTui.Commands do
           | {:settings, String.t()}
           | :thinking
           | :agents
+          | :agents_view
           | :jobs
           | :panels
           | :diff

@@ -899,6 +899,109 @@ defmodule YachTui.ModelTest do
     end
   end
 
+  describe "agents view" do
+    setup %{m: m} do
+      member = fn handle, id, status ->
+        %{
+          handle: handle,
+          session_id: id,
+          agent: "engineer",
+          color: nil,
+          parent: :root,
+          status: status
+        }
+      end
+
+      loaded = fn member ->
+        %{
+          member: member,
+          status: member.status,
+          history: [row("#{member.session_id}-u1", Message.user("task"))],
+          textarea: ExRatatui.textarea_new()
+        }
+      end
+
+      mate = member.("engineer-1", "mate-1", :idle)
+      {m, [{:watch_agents, [^mate]}]} = Model.effect_result(m, :agents_view, [mate])
+      {m, []} = Model.effect_result(m, {:watch_agents, [mate]}, [loaded.(mate)])
+      %{grid: m, member: member, loaded: loaded}
+    end
+
+    test "/agents-view opens only when an agent is live", %{m: m, member: member} do
+      assert {:noreply, m, [:agents_view]} = submit(m, "/agents-view")
+      stopped = [member.("engineer-2", "mate-2", :stopped)]
+      {m, []} = Model.effect_result(m, :agents_view, stopped)
+      assert {m.agents_view, m.focus, m.notice} == {nil, :input, "no agents running"}
+    end
+
+    test "a tile shows its agent's events and Enter prompts that agent", %{grid: m} do
+      assert m.focus == :agents_view
+      assert [%{handle: "engineer-1", transcript: t}] = m.agents_view.tiles
+      assert [%{text: "task"}] = t.entries
+
+      {m, []} = event(m, "mate-1", :message, %{message: row("t2", Message.user("more"))})
+      assert [%{text: "task"}, %{text: "more"}] = hd(m.agents_view.tiles).transcript.entries
+      assert [%{text: "hi"}] = m.transcript.entries
+
+      Enum.each(String.graphemes("go"), &Model.handle_key(m, key(&1)))
+      assert {:noreply, m, [{:prompt_agent, "mate-1", "go"}]} = Model.handle_key(m, key("enter"))
+      assert ExRatatui.textarea_get_value(hd(m.agents_view.tiles).textarea) == ""
+
+      busy = {:error, %SessionBusy{}}
+      {m, []} = Model.effect_result(m, {:prompt_agent, "mate-1", "go"}, busy)
+      assert m.notice == "queue full"
+      assert ExRatatui.textarea_get_value(hd(m.agents_view.tiles).textarea) == "go"
+    end
+
+    test "the team widget refreshes the tiles from the roster", %{
+      grid: m,
+      member: member,
+      loaded: loaded
+    } do
+      lines = ["engineer-1 idle $-", "engineer-3 generating $-"]
+
+      assert {m, [:agents_view]} =
+               event(m, :ui_widget, %{source: "core", key: "agents", lines: lines})
+
+      new = member.("engineer-3", "mate-3", :generating)
+      roster = [member.("engineer-1", "mate-1", :stopped), new]
+
+      assert {m, [{:unwatch_agents, ["mate-1"]}, {:watch_agents, [^new]}]} =
+               Model.effect_result(m, :agents_view, roster)
+
+      {m, []} = Model.effect_result(m, {:watch_agents, [new]}, [loaded.(new)])
+      assert [%{handle: "engineer-3", status: :generating}] = m.agents_view.tiles
+
+      {m, [{:unwatch_agents, ["mate-3"]}]} = Model.effect_result(m, :agents_view, [])
+      assert {m.agents_view, m.focus} == {nil, :input}
+    end
+
+    test "the grid draws each tile's handle, status and transcript", %{
+      grid: m,
+      member: member,
+      loaded: loaded
+    } do
+      other = member.("engineer-2", "mate-2", :running_tools)
+      {m, []} = Model.effect_result(m, {:watch_agents, [other]}, [loaded.(other)])
+      terminal = ExRatatui.init_test_terminal(80, 24)
+
+      :ok =
+        ExRatatui.draw(terminal, YachTui.View.render(m, %ExRatatui.Frame{width: 80, height: 24}))
+
+      screen = ExRatatui.get_buffer_content(terminal)
+
+      assert screen =~ "engineer-1  idle"
+      assert screen =~ "engineer-2  running tools"
+      assert screen =~ "task"
+      assert screen =~ "[esc] close"
+    end
+
+    test "Esc closes the grid and unwatches its agents", %{grid: m} do
+      assert {:noreply, m, [{:unwatch_agents, ["mate-1"]}]} = Model.handle_key(m, key("esc"))
+      assert {m.agents_view, m.focus} == {nil, :input}
+    end
+  end
+
   describe "diff panel" do
     @files [
       %{path: "a.ex", added: 20, removed: 10, lines: Enum.map(1..30, &"+line #{&1}")}

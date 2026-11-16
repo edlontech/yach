@@ -171,6 +171,15 @@ defmodule YachTui.App do
   defp execute({:open_picker, :models}, _model), do: Yach.Models.available()
   defp execute({:open_picker, :agents}, model), do: Yach.Team.roster(model.root_id)
   defp execute({:stop_agent, handle}, model), do: Yach.Team.stop(model.root_id, handle)
+  defp execute(:agents_view, model), do: Yach.Team.roster(model.root_id)
+  defp execute({:watch_agents, members}, model), do: Enum.flat_map(members, &watch(&1, model))
+
+  defp execute({:unwatch_agents, ids}, model) do
+    for id <- ids, id not in [model.root_id, model.session_id], do: Session.unsubscribe(id)
+    :ok
+  end
+
+  defp execute({:prompt_agent, id, text}, _model), do: Session.prompt(id, text)
   defp execute({:kill_job, id}, model), do: Session.kill_job(model.session_id, id)
 
   defp execute({:open_picker, :jobs}, model), do: Session.jobs(model.session_id)
@@ -281,6 +290,23 @@ defmodule YachTui.App do
     case Session.panels(model.root_id) do
       {:error, _reason} = error -> error
       active -> {active, Yach.Panels.list(model.cwd)}
+    end
+  end
+
+  # Subscribes to a teammate for the agents view, unless the root or viewed
+  # subscription already delivers its events, then loads what its tile shows.
+  # A member gone in between is skipped.
+  defp watch(member, model) do
+    id = member.session_id
+    if id not in [model.root_id, model.session_id], do: :ok = Session.subscribe(id)
+
+    with status when is_atom(status) <- Session.status(id),
+         history when is_list(history) <- Session.history(id) do
+      [%{member: member, status: status, history: history, textarea: ExRatatui.textarea_new()}]
+    else
+      _error ->
+        if id not in [model.root_id, model.session_id], do: Session.unsubscribe(id)
+        []
     end
   end
 

@@ -88,6 +88,7 @@ Type `/` to see completions.
 | `/skills`, `/skill <name>` | toggle skills, or arm one for the next prompt |
 | `/tools` | list the tools the session can call |
 | `/agents` (Ctrl-O), `/agent`, `/team` | work with [agents](agents.md) |
+| `/agents-view` | watch and prompt every running [agent](agents.md#watching-the-team) side by side |
 | `/jobs` | [background jobs](background-jobs.md) |
 | `/panels` | [panels](panels.md) |
 | `/mcp` | [MCP servers](mcp.md) |

@@ -1,6 +1,7 @@
 Mimic.copy(Sycophant)
 Mimic.copy(Yach.Auth.ChatGPT)
 Mimic.copy(Yach.VCS)
+Mimic.copy(Yach.Team)
 Mimic.copy(YachTui.Browser)
 Mimic.copy(YachTui.Alert)
 Mimic.copy(YachTui.Clipboard)

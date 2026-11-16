@@ -117,6 +117,17 @@ nested agents.
 - Ctrl-B returns to the root.
 - Ctrl-X stops an agent and its descendants.
 
+`/agents-view` opens a full-screen grid with one tile per running agent (the
+root excluded). Each tile shows the agent's handle, status and live
+transcript, with an input box below it. Tiles are added and removed as agents
+start and stop, and the grid closes when none are left.
+
+- Tab and Shift-Tab move between tiles.
+- Enter sends the typed text to the focused agent as a prompt, queued if it
+  is busy.
+- PageUp and PageDown scroll the focused tile's transcript.
+- Esc closes the grid.
+
 Questions from any agent reach you wherever you are, labelled `[handle]`.
 
 Leaving the team with `/new`, `/resume` or `/fork` never blocks. If agents are

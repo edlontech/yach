@@ -274,6 +274,30 @@ defmodule YachTui.AppTest do
     assert Yach.UI.confirm(%{server: server}, "Anyone?", timeout: 100) == {:error, :no_client}
   end
 
+  test "/agents-view prompts a teammate in its tile and Esc keeps the root subscribed" do
+    {root, pid} = start_app()
+    mate = start_mate(root)
+
+    Mimic.stub(Yach.Team, :roster, fn ^root ->
+      [%{handle: "engineer-1", session_id: mate, color: nil, status: :idle}]
+    end)
+
+    submit(pid, "/agents-view")
+    assert_screen(pid, "engineer-1  idle")
+    assert ("session:" <> mate) in Registry.keys(Yach.PubSub, pid)
+
+    submit(pid, "hello mate")
+    assert_receive %Yach.Event{session_id: ^mate, type: :turn_finished}, 2_000
+    assert_screen(pid, "> hello mate")
+    assert_screen(pid, "echo step 1")
+
+    press(pid, "esc")
+    eventually(fn -> state(pid).agents_view == nil end)
+    topics = Registry.keys(Yach.PubSub, pid)
+    refute ("session:" <> mate) in topics
+    assert ("session:" <> root) in topics
+  end
+
   defp start_app(opts \\ []) do
     id = start_session(opts)
     :ok = Session.subscribe(id)

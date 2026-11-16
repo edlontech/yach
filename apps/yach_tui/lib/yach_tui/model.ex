@@ -26,6 +26,15 @@ defmodule YachTui.Model do
   the root. `/agents` and Ctrl-O open the team picker, where Enter views a
   member (resuming it first when stopped) and Ctrl-X stops one.
 
+  `/agents-view` opens `agents_view`, a full-screen `YachTui.AgentsView`
+  grid with one tile per live teammate (the root excluded). Events from tile
+  sessions update their tile and still reach the viewed session as usual.
+  Each change to the root's team widget refreshes the tiles from the roster;
+  the grid closes when no agent is live. Tab and Shift-Tab move between
+  tiles, Enter prompts the focused tile's agent, PageUp/PageDown scroll its
+  transcript and Esc closes the grid. While it is open it takes every key
+  but Ctrl-C and dialog answers.
+
   `running_agents` is the number of lines in the root's `core`/`agents`
   widget, which has one line per live (not stopped) member; only lines are
   counted, never their text, and the team re-pushes the widget when the root
@@ -69,6 +78,7 @@ defmodule YachTui.Model do
   alias Yach.Error.Invalid.SessionBusy
   alias Yach.Error.Invalid.SessionNotFound
   alias Yach.Permissions.Mode
+  alias YachTui.AgentsView
   alias YachTui.Commands
   alias YachTui.Completion
   alias YachTui.DiffView
@@ -106,6 +116,7 @@ defmodule YachTui.Model do
             focus: :input,
             picker: nil,
             usage_view: nil,
+            agents_view: nil,
             notice: nil,
             client_id: nil,
             dialogs: [],
@@ -137,7 +148,7 @@ defmodule YachTui.Model do
   @reopenable [:skills, :mcp, :agents, :jobs, :panels, :plugins, :settings]
   @visual [:visual, :visual_line]
 
-  @type focus :: :input | :transcript | :diff | :queue | :picker | :usage_view
+  @type focus :: :input | :transcript | :diff | :queue | :picker | :usage_view | :agents_view
   @type side :: :right | :left | :top | :bottom
   @type vim :: nil | :insert | :normal | :visual | :visual_line
   @typedoc """
@@ -175,6 +186,10 @@ defmodule YachTui.Model do
           | {:cycle_setting, String.t()}
           | {:reset_setting, String.t()}
           | {:stop_agent, String.t()}
+          | :agents_view
+          | {:watch_agents, [map()]}
+          | {:unwatch_agents, [String.t()]}
+          | {:prompt_agent, String.t(), String.t()}
           | {:kill_job, String.t()}
           | {:activate_panel, String.t()}
           | {:deactivate_panel, String.t()}
@@ -253,6 +268,7 @@ defmodule YachTui.Model do
           focus: focus(),
           picker: Picker.t() | nil,
           usage_view: UsageView.t() | nil,
+          agents_view: AgentsView.t() | nil,
           notice: String.t() | nil,
           client_id: String.t() | nil,
           dialogs: [request()],
@@ -307,8 +323,10 @@ defmodule YachTui.Model do
         %Yach.Event{session_id: root, type: :ui_widget, data: %{source: "core", key: "agents"}} =
           e,
         quiet?
-      ),
-      do: route(%{model | running_agents: length(e.data.lines || [])}, e, quiet?)
+      ) do
+    {model, effects} = route(%{model | running_agents: length(e.data.lines || [])}, e, quiet?)
+    {model, effects ++ if(model.agents_view, do: [:agents_view], else: [])}
+  end
 
   def apply_event(
         %__MODULE__{root_id: root} = model,
@@ -316,6 +334,9 @@ defmodule YachTui.Model do
         _quiet?
       ),
       do: {sync(%{model | diff: vcs.files}), []}
+
+  def apply_event(%__MODULE__{agents_view: %AgentsView{} = view} = model, event, quiet?),
+    do: route(%{model | agents_view: AgentsView.apply_event(view, event, quiet?)}, event, quiet?)
 
   def apply_event(model, event, quiet?), do: route(model, event, quiet?)
 
@@ -645,6 +666,40 @@ defmodule YachTui.Model do
 
   defp result(m, {:stop_agent, _handle}, {:error, error}), do: {notice(m, message(error)), []}
 
+  defp result(m, :agents_view, roster) when is_list(roster) do
+    live = Enum.reject(roster, &(&1.status == :stopped))
+    view = m.agents_view || AgentsView.new(m.transcript.reasoning?)
+    shown = AgentsView.session_ids(view)
+    gone = shown -- Enum.map(live, & &1.session_id)
+    new = Enum.reject(live, &(&1.session_id in shown))
+    unwatch = if gone == [], do: [], else: [{:unwatch_agents, gone}]
+
+    if live == [] do
+      {notice(%{m | agents_view: nil, focus: :input}, "no agents running"), unwatch}
+    else
+      m = %{m | agents_view: AgentsView.remove(view, gone), focus: :agents_view}
+      {m, unwatch ++ if(new == [], do: [], else: [{:watch_agents, new}])}
+    end
+  end
+
+  defp result(%__MODULE__{agents_view: %AgentsView{} = view} = m, {:watch_agents, _}, loaded),
+    do: {%{m | agents_view: AgentsView.add(view, loaded, agents_area(m, rows(m)))}, []}
+
+  defp result(m, {:prompt_agent, id, text}, {:error, %SessionBusy{}}) do
+    case m.agents_view && Enum.find(m.agents_view.tiles, &(&1.session_id == id)) do
+      %{textarea: textarea} -> ExRatatui.textarea_set_value(textarea, text)
+      nil -> :ok
+    end
+
+    {notice(m, "queue full"), []}
+  end
+
+  defp result(m, {:prompt_agent, _id, _text}, {:error, %SessionNotFound{}}),
+    do: {notice(m, "agent stopped"), [:agents_view]}
+
+  defp result(m, {:prompt_agent, _id, _text}, {:error, error}),
+    do: {notice(m, message(error)), []}
+
   defp result(m, {:timer, :start}, {:ok, timer}), do: {%{m | timer: timer}, []}
   defp result(m, {:timer, :stop}, _result), do: {%{m | timer: nil}, []}
 
@@ -952,6 +1007,8 @@ defmodule YachTui.Model do
 
   defp key(%__MODULE__{dialogs: [request | _]} = m, %Key{} = key),
     do: dialog_key(m, request, key)
+
+  defp key(%__MODULE__{focus: :agents_view} = m, %Key{} = key), do: agents_view_key(m, key)
 
   defp key(m, %Key{code: "back_tab"}),
     do: {m, [{:set_mode, Mode.next(m.permission_mode)}]}
@@ -1481,6 +1538,7 @@ defmodule YachTui.Model do
   defp submit(m, _text, {:command, :usage}), do: {m, [{:usage_report, :week}]}
   defp submit(m, _text, {:command, :thinking}), do: {toggle_reasoning(m), []}
   defp submit(m, _text, {:command, :agents}), do: {m, [{:open_picker, :agents}]}
+  defp submit(m, _text, {:command, :agents_view}), do: {m, [:agents_view]}
   defp submit(m, _text, {:command, :jobs}), do: {m, [{:open_picker, :jobs}]}
   defp submit(m, _text, {:command, :panels}), do: {m, [{:open_picker, :panels}]}
   defp submit(m, _text, {:command, :diff}), do: {m, [{:cycle_setting, "tui.diff_panel"}]}
@@ -1541,6 +1599,48 @@ defmodule YachTui.Model do
     input_changed(m)
   end
 
+  defp agents_view_key(m, %Key{code: "esc"}) do
+    {%{m | agents_view: nil, focus: :input},
+     [{:unwatch_agents, AgentsView.session_ids(m.agents_view)}]}
+  end
+
+  defp agents_view_key(m, %Key{code: "tab"}),
+    do: {%{m | agents_view: AgentsView.cycle(m.agents_view, 1)}, []}
+
+  defp agents_view_key(m, %Key{code: "back_tab"}),
+    do: {%{m | agents_view: AgentsView.cycle(m.agents_view, -1)}, []}
+
+  defp agents_view_key(m, %Key{code: page}) when page in ["page_up", "page_down"] do
+    view =
+      AgentsView.update_focused(m.agents_view, fn tile ->
+        rows = if page == "page_up", do: -tile.transcript.viewport, else: tile.transcript.viewport
+        %{tile | transcript: Transcript.scroll(tile.transcript, rows)}
+      end)
+
+    {%{m | agents_view: view}, []}
+  end
+
+  defp agents_view_key(m, %Key{code: code, modifiers: modifiers}) do
+    case AgentsView.focused(m.agents_view) do
+      nil ->
+        {m, []}
+
+      %{textarea: textarea, session_id: id} when code == "enter" and modifiers == [] ->
+        case textarea |> ExRatatui.textarea_get_value() |> String.trim() do
+          "" ->
+            {m, []}
+
+          text ->
+            ExRatatui.textarea_set_value(textarea, "")
+            {m, [{:prompt_agent, id, text}]}
+        end
+
+      %{textarea: textarea} ->
+        ExRatatui.textarea_handle_key(textarea, code, modifiers)
+        {m, []}
+    end
+  end
+
   @doc """
   Inserts pasted `content` into an open input dialog, or else into the input
   when it has focus. A paste never reaches a dialog's hidden prompt.
@@ -1555,6 +1655,13 @@ defmodule YachTui.Model do
     ExRatatui.textarea_insert_str(model.textarea, content)
     {model, effects} = input_changed(model)
     {sync(model), effects}
+  end
+
+  def paste(%__MODULE__{focus: :agents_view, agents_view: view} = model, content) do
+    with %{textarea: textarea} <- AgentsView.focused(view),
+         do: ExRatatui.textarea_insert_str(textarea, content)
+
+    {model, []}
   end
 
   def paste(model, _content), do: {model, []}
@@ -1853,13 +1960,22 @@ defmodule YachTui.Model do
 
   defp dock(area, _side), do: {area, nil}
 
+  @doc """
+  The area of the `/agents-view` grid: the whole screen above the inline
+  question panel and the status line; shared with `YachTui.View`.
+  """
+  @spec agents_area(t(), map()) :: Rect.t()
+  def agents_area(model, rows),
+    do: %Rect{x: 0, y: 0, width: model.width, height: max(model.height - 1 - rows.questions, 0)}
+
   defp inside?(nil, _x, _y), do: false
 
   defp inside?(%Rect{} = r, x, y),
     do: x >= r.x and x < r.x + r.width and y >= r.y and y < r.y + r.height
 
   defp sync(m) do
-    panes = panes(m, rows(m))
+    rows = rows(m)
+    panes = panes(m, rows)
     # The rightmost column is reserved for the transcript scrollbar.
     size = {max(panes.transcript.width - 1, 0), panes.transcript.height}
     t = m.transcript
@@ -1872,6 +1988,12 @@ defmodule YachTui.Model do
     m = %{m | queue_selected: min(m.queue_selected, max(length(m.queue) - 1, 0))}
     m = if m.focus == :queue and m.queue == [], do: %{m | focus: :input}, else: m
     m = if m.focus == :diff and panes.diff == nil, do: %{m | focus: :input}, else: m
+
+    m =
+      if m.agents_view,
+        do: %{m | agents_view: AgentsView.resize(m.agents_view, agents_area(m, rows))},
+        else: m
+
     vim_sync(m)
   end
 
@@ -1904,7 +2026,7 @@ defmodule YachTui.Model do
   defp transcript(m, fun), do: %{m | transcript: fun.(m.transcript)}
 
   defp transcript_visible?(m),
-    do: m.dialogs == [] and m.picker == nil and m.usage_view == nil
+    do: m.dialogs == [] and m.picker == nil and m.usage_view == nil and m.agents_view == nil
 
   defp scroll_transcript(m, delta),
     do: sync(%{m | transcript: Transcript.scroll(m.transcript, delta)})

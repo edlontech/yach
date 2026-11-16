@@ -3,7 +3,8 @@ defmodule YachTui.View do
   Turns a `YachTui.Model` into the full frame: transcript with the diff panel
   docked on one of its sides, queued prompts, plugin widgets, input box, the
   inline question panel and status line, with the picker and other dialogs as
-  popups on top.
+  popups on top. While the `/agents-view` grid is open it replaces everything
+  above the question panel and status line.
 
   Pure: it reads the model and returns `{widget, rect}` pairs without I/O.
   """
@@ -23,6 +24,7 @@ defmodule YachTui.View do
   alias ExRatatui.Widgets.Table
   alias ExRatatui.Widgets.Textarea
   alias Yach.Tools.Jobs
+  alias YachTui.AgentsView
   alias YachTui.Completion
   alias YachTui.DiffView
   alias YachTui.Model
@@ -52,45 +54,107 @@ defmodule YachTui.View do
   def render(model, frame) do
     area = %Rect{x: 0, y: 0, width: frame.width, height: frame.height}
 
-    if frame.width < 20 or frame.height < 6 do
-      [{%Paragraph{text: "terminal too small", wrap: true}, area}]
-    else
-      rows = Model.rows(model)
+    cond do
+      frame.width < 20 or frame.height < 6 ->
+        [{%Paragraph{text: "terminal too small", wrap: true}, area}]
 
-      [_panes, queue, widgets, input, questions, status] =
-        Layout.split(area, :vertical, [
-          {:fill, 1},
-          {:length, rows.queue},
-          {:length, rows.widgets},
-          {:length, rows.input},
-          {:length, rows.questions},
-          {:length, 1}
-        ])
+      model.agents_view ->
+        agents_view(model, area)
 
-      panes = Model.panes(model, rows)
-
-      transcript_rows(model, panes.transcript) ++
-        selection_rows(model) ++
-        diff_rows(model, panes.diff) ++
-        [
-          {%Textarea{
-             state: model.textarea,
-             cursor_style:
-               if(model.focus == :input and model.picker == nil and model.dialogs == [],
-                 do: @selected,
-                 else: %Style{}
-               ),
-             wrap_mode: :word_or_glyph,
-             block: %Block{title: model.cwd, borders: [:all]}
-           }, input}
-        ] ++
-        StatusLine.widgets(StatusLine.fit(StatusLine.items(model), status.width), status) ++
-        queue_rows(model, queue) ++
-        widget_rows(model, widgets, rows.panels) ++
-        completion(model, input) ++
-        question_rows(model, questions) ++
-        picker(model, area) ++ usage_view(model, area) ++ dialog(model, area)
+      true ->
+        main(model, area)
     end
+  end
+
+  defp main(model, area) do
+    rows = Model.rows(model)
+
+    [_panes, queue, widgets, input, questions, status] =
+      Layout.split(area, :vertical, [
+        {:fill, 1},
+        {:length, rows.queue},
+        {:length, rows.widgets},
+        {:length, rows.input},
+        {:length, rows.questions},
+        {:length, 1}
+      ])
+
+    panes = Model.panes(model, rows)
+
+    transcript_rows(model, panes.transcript) ++
+      selection_rows(model) ++
+      diff_rows(model, panes.diff) ++
+      [
+        {%Textarea{
+           state: model.textarea,
+           cursor_style:
+             if(model.focus == :input and model.picker == nil and model.dialogs == [],
+               do: @selected,
+               else: %Style{}
+             ),
+           wrap_mode: :word_or_glyph,
+           block: %Block{title: model.cwd, borders: [:all]}
+         }, input}
+      ] ++
+      StatusLine.widgets(StatusLine.fit(StatusLine.items(model), status.width), status) ++
+      queue_rows(model, queue) ++
+      widget_rows(model, widgets, rows.panels) ++
+      completion(model, input) ++
+      question_rows(model, questions) ++
+      picker(model, area) ++ usage_view(model, area) ++ dialog(model, area)
+  end
+
+  # The `/agents-view` grid in place of the transcript, queue, widgets and
+  # input; the inline question panel, status line and dialogs stay.
+  defp agents_view(model, %Rect{} = area) do
+    rows = Model.rows(model)
+    grid = Model.agents_area(model, rows)
+    questions = %Rect{area | y: grid.height, height: rows.questions}
+    status = %Rect{area | y: area.height - 1, height: 1}
+    view = model.agents_view
+    focused = if model.dialogs == [], do: view.focused
+
+    tiles =
+      view.tiles
+      |> Enum.zip(AgentsView.rects(length(view.tiles), grid))
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {{tile, rect}, index} -> tile_rows(tile, rect, index == focused) end)
+
+    tiles ++
+      StatusLine.widgets(StatusLine.fit(StatusLine.items(model), status.width), status) ++
+      question_rows(model, questions) ++ dialog(model, area)
+  end
+
+  defp tile_rows(tile, rect, focused?) do
+    {transcript, input} = AgentsView.parts(rect)
+    status = tile.status |> to_string() |> String.replace("_", " ")
+
+    title =
+      Line.new([Span.new(" #{tile.handle} ", style: chip(tile.color)), Span.new(" " <> status)])
+
+    hint =
+      if focused?,
+        do: [
+          %Title{content: "[tab] next  [enter] send  [esc] close", position: :bottom, style: @dim}
+        ],
+        else: []
+
+    block = %Block{
+      titles: [%Title{content: title} | hint],
+      borders: [:all],
+      border_style: if(focused?, do: %Style{fg: :cyan}, else: @dim)
+    }
+
+    [
+      {block, rect},
+      {Transcript.widget_list(tile.transcript, %Style{}), transcript},
+      {%Textarea{
+         state: tile.textarea,
+         cursor_style: if(focused?, do: @selected, else: %Style{}),
+         wrap_mode: :word_or_glyph,
+         block: %Block{borders: [:top], border_style: @dim}
+       }, input}
+    ]
   end
 
   defp usage_view(%Model{usage_view: nil}, _area), do: []
