@@ -5,8 +5,10 @@ defmodule Yach.Distribution do
   The host becomes a distributed node with a random name and cookie bound to
   127.0.0.1. No epmd daemon is used: `Yach.Distribution.Epmd` lets the host
   listen on an OS-assigned port, and peers dial that port directly with
-  `-dist_listen false`, which also makes them hidden so plugins cannot reach
-  each other. The cookie is set right after `:net_kernel.start/2`; until then
+  `-dist_listen false`, which also makes them hidden, so plugins are not
+  connected to each other. This is isolation against accidents, not a
+  security boundary: a peer shares the cookie and can call into the host. The
+  cookie is set right after `:net_kernel.start/2`; until then
   the node carries the default cookie from `~/.erlang.cookie`, which `erl`
   creates if missing. Peers are started with `:peer` using the bundled
   toolchain, the same cookie, fixed lean VM flags and only the code paths

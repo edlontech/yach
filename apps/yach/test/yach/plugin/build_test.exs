@@ -10,7 +10,8 @@ defmodule Yach.Plugin.BuildTest do
     "commands" => [],
     "hooks" => [],
     "listeners" => [],
-    "skills" => ["priv/skills"]
+    "skills" => ["priv/skills"],
+    "agents" => []
   }
 
   setup %{tmp_dir: tmp} do
@@ -45,7 +46,7 @@ defmodule Yach.Plugin.BuildTest do
     Map.merge(
       %{
         "sdk_version" => "0.1.3",
-        "wire_version" => 2,
+        "wire_version" => 3,
         "manifest" => @manifest
       },
       overrides
@@ -160,6 +161,64 @@ defmodule Yach.Plugin.BuildTest do
                  boot: fn _ -> {:ok, bootstrap(%{"manifest" => manifest})} end
                )
     end
+  end
+
+  test "prune removes an artifact a week after it was first seen unreferenced", ctx do
+    artifacts = Build.artifacts_dir(ctx.home)
+    for name <- ["kept", "replaced"], do: File.mkdir_p!(Path.join(artifacts, name))
+    week = 7 * 24 * 3600
+
+    assert :ok = Build.prune(ctx.home, ["kept"], 1_000)
+    assert :ok = Build.prune(ctx.home, ["kept"], 1_000 + week - 1)
+    assert File.ls!(artifacts) |> Enum.sort() == ["kept", "replaced"]
+
+    # Referred to again in between: the week starts over.
+    assert :ok = Build.prune(ctx.home, ["kept", "replaced"], 1_000 + week)
+    assert :ok = Build.prune(ctx.home, ["kept"], 2_000 + week)
+    assert :ok = Build.prune(ctx.home, ["kept"], 2_000 + 2 * week)
+    assert File.ls!(artifacts) == ["kept"]
+  end
+
+  test "code of path dependencies is part of the digest, code of locked packages is not", ctx do
+    beam = fn body ->
+      {:module, mod, bin, _} =
+        Module.create(Yach.Plugin.BuildTest.Dep, body, Macro.Env.location(__ENV__))
+
+      :code.delete(mod)
+      :code.purge(mod)
+      bin
+    end
+
+    lock = ~s|%{\n  "hexpkg": {:hex, :hexpkg, "1.0.0"},\n}\n|
+
+    mix = fn bin ->
+      fn
+        dir, ["deps.get"] ->
+          File.write!(Path.join(dir, "mix.lock"), lock)
+          {:ok, "deps ok"}
+
+        dir, ["compile"] ->
+          for app <- ["sdk", "hexpkg"] do
+            File.mkdir_p!(Path.join(dir, "_build/prod/lib/#{app}/ebin"))
+            File.write!(Path.join(dir, "_build/prod/lib/#{app}/ebin/dep.beam"), bin.(app))
+          end
+
+          {:ok, "compiled"}
+      end
+    end
+
+    one = beam.(quote(do: def(x, do: 1)))
+    two = beam.(quote(do: def(x, do: 2)))
+    assert {:ok, first} = run(ctx.declaration, ctx.home, mix: mix.(fn _app -> one end))
+
+    # The lock pins a locked package, so its code does not count.
+    locked = fn app -> if app == "hexpkg", do: two, else: one end
+    assert {:ok, same} = run(ctx.declaration, ctx.home, mix: mix.(locked))
+    assert first.digest == same.digest
+
+    path_dep = fn app -> if app == "sdk", do: two, else: one end
+    assert {:ok, changed} = run(ctx.declaration, ctx.home, mix: mix.(path_dep))
+    assert changed.digest != first.digest
   end
 
   test "git housekeeping and a deps ancestor do not disturb the fingerprint", ctx do

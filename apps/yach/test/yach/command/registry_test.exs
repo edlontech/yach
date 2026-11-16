@@ -43,6 +43,14 @@ defmodule Yach.Command.RegistryTest do
     end
   end
 
+  test "reserved client words are refused" do
+    assert Registry.reserved() ==
+             ~w(new sessions resume fork models skills usage settings thinking agents jobs panels diff login logout quit help)
+
+    entry = %Entry{name: "help", description: "d", dispatch: {Echo, :call, []}}
+    assert {:error, {:reserved_name, "help"}} = Registry.register(entry, :test_command_registry)
+  end
+
   test "the application starts a global command registry" do
     assert is_pid(Process.whereis(Registry))
   end

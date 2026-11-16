@@ -179,7 +179,9 @@ defmodule Yach.Session.MCPSessionTest do
 
     :ok = Yach.ProjectTrust.grant(ctx.cwd)
     :ok = Yach.Plugins.reload(ctx.cwd)
-    assert [%{id: "proj", scope: :project}] = Catalog.servers(Yach.Plugins.scope_keys(ctx.cwd))
+
+    assert [%{id: "proj", scope: :project}] =
+             Catalog.servers(Yach.ProjectTrust.scope_keys(ctx.cwd))
   end
 
   test "the session's tool timeout caps a slow MCP call", ctx do

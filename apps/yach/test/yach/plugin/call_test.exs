@@ -46,6 +46,23 @@ defmodule Yach.Plugin.CallTest do
              Call.tool(node, "tool:nope", "yach_fixture", %{}, ctx)
   end
 
+  test "the plugin sees the session and UI keys of the context and nothing else", %{node: node} do
+    ctx = %{
+      session_id: "s",
+      cwd: "/",
+      tool_call_id: "c1",
+      server: self(),
+      ui_server: self(),
+      handle: "helper",
+      model: "m",
+      deadline_ms: 1,
+      secret: "never"
+    }
+
+    assert Call.tool(node, "tool:fixture_echo", "yach_fixture", %{"text" => "context"}, ctx) ==
+             {:ok, "cwd,handle,model,server,session_id,source,tool_call_id,ui_server"}
+  end
+
   test "listeners return :ok, or the timeout or failure as an error", %{node: node} do
     payload = %{"model" => "m"}
 

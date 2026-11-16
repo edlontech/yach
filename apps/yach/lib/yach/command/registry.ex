@@ -1,15 +1,13 @@
 defmodule Yach.Command.Registry do
   @moduledoc """
-  Resolves typed command names to `Yach.Command.Entry` values without creating
-  atoms.
+  Resolves typed command names to the built-in `Yach.Command.Entry` values
+  without creating atoms.
 
-  Backed by an Elixir `Registry` with unique keys. Built-ins register under
-  their plain `name`; plugin node owners register under
-  `{scope_key, plugin_id, name}` so a session sees only the global entries plus
-  those of its own trusted project. Every entry is owned by the process that
-  registered it and disappears when that process exits. The client-local words
-  in `reserved/0` can never be registered because the TUI handles them before
-  the runtime sees them.
+  Backed by an Elixir `Registry` with unique keys. Every entry is owned by the
+  process that registered it and disappears when that process exits. Plugin
+  commands are not registered here: `Yach.Plugins` derives them from the
+  installed manifests. The client-local words in `reserved/0` can never be
+  registered because the TUI handles them before the runtime sees them.
   """
 
   alias Yach.Command.Entry
@@ -27,7 +25,7 @@ defmodule Yach.Command.Registry do
   def reserved, do: @reserved
 
   @doc """
-  Registers a built-in `entry` under the calling process.
+  Registers `entry` under the calling process.
 
   Fails when the name is taken, reserved, or when it is empty, contains a
   slash, or contains whitespace, since no client could route a typed word to it.
@@ -38,19 +36,7 @@ defmodule Yach.Command.Registry do
              {:duplicate_name, String.t()}
              | {:invalid_name, String.t()}
              | {:reserved_name, String.t()}}
-  def register(%Entry{name: name} = entry, registry \\ __MODULE__), do: put(registry, name, entry)
-
-  @doc "Registers `entry` for one scope and plugin under the calling process."
-  @spec register_scoped(Entry.t(), String.t(), String.t(), Registry.registry()) ::
-          :ok
-          | {:error,
-             {:duplicate_name, String.t()}
-             | {:invalid_name, String.t()}
-             | {:reserved_name, String.t()}}
-  def register_scoped(%Entry{name: name} = entry, scope_key, plugin_id, registry \\ __MODULE__),
-    do: put(registry, {scope_key, plugin_id, name}, entry)
-
-  defp put(registry, key, %Entry{name: name} = entry) do
+  def register(%Entry{name: name} = entry, registry \\ __MODULE__) do
     cond do
       name in @reserved ->
         {:error, {:reserved_name, name}}
@@ -59,7 +45,7 @@ defmodule Yach.Command.Registry do
         {:error, {:invalid_name, name}}
 
       true ->
-        case Registry.register(registry, key, entry) do
+        case Registry.register(registry, name, entry) do
           {:ok, _owner} -> :ok
           {:error, {:already_registered, _pid}} -> {:error, {:duplicate_name, name}}
         end
@@ -75,14 +61,8 @@ defmodule Yach.Command.Registry do
     end
   end
 
-  @doc "Built-in entries only."
+  @doc "Every registered entry."
   @spec list(Registry.registry()) :: [Entry.t()]
-  def list(registry \\ __MODULE__) do
-    Registry.select(registry, [{{:"$1", :_, :"$2"}, [{:is_binary, :"$1"}], [:"$2"]}])
-  end
-
-  @doc "The entries one plugin instance registered under `scope_key`."
-  @spec list_owned(String.t(), String.t(), Registry.registry()) :: [Entry.t()]
-  def list_owned(scope_key, plugin_id, registry \\ __MODULE__),
-    do: Registry.select(registry, [{{{scope_key, plugin_id, :_}, :_, :"$1"}, [], [:"$1"]}])
+  def list(registry \\ __MODULE__),
+    do: Registry.select(registry, [{{:_, :_, :"$1"}, [], [:"$1"]}])
 end

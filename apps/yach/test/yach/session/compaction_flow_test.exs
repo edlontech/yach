@@ -9,7 +9,7 @@ defmodule Yach.Session.CompactionFlowTest do
 
   defmodule Summary do
     @moduledoc false
-    def call("before_compact", payload, _ctx), do: {:continue, %{payload | "summary" => "HOOKED"}}
+    def call("before_compact", _payload, _ctx), do: {:continue, %{"summary" => "HOOKED"}}
   end
 
   defmodule Deny do

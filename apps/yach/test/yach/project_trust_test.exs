@@ -24,6 +24,12 @@ defmodule Yach.ProjectTrustTest do
     assert ProjectTrust.scope_key(tmp) == "project:" <> Path.expand(tmp)
   end
 
+  test "scope keys are global, plus the project once it is trusted", %{tmp_dir: tmp} do
+    assert ProjectTrust.scope_keys(tmp) == ["global"]
+    :ok = ProjectTrust.grant(tmp)
+    assert ProjectTrust.scope_keys(tmp) == ["global", ProjectTrust.scope_key(tmp)]
+  end
+
   test "an untrusted project asks for trust when any trust-gated path exists", %{tmp_dir: tmp} do
     refute ProjectTrust.needs_prompt?(tmp)
 
@@ -73,8 +79,7 @@ defmodule Yach.ProjectTrustTest do
     assert [%{artifact_digest: "b", manifest: %{"tools" => []}}] =
              Store.list_plugin_installs(["global"])
 
-    assert :ok = Store.delete_plugin_install("global", "p")
-    assert [] = Store.list_plugin_installs(["global"])
-    assert [_] = Store.list_plugin_installs(["global", "project:/x"])
+    assert [_, _] = Store.list_plugin_installs(["global", "project:/x"])
+    assert Enum.sort(Store.plugin_artifact_digests()) == ["a", "b"]
   end
 end

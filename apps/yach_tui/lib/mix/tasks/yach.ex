@@ -8,6 +8,10 @@ defmodule Mix.Tasks.Yach do
       mix yach --resume SESSION_ID
       mix yach --continue
       mix yach --model openai:gpt-4o-mini --cwd ../other-project
+      mix yach plugins install
+
+  `mix yach plugins install | update ID | list` builds and lists plugins
+  instead of opening the TUI; see `YachTui.PluginCLI`.
 
   Options:
 

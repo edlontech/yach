@@ -1,7 +1,8 @@
 defmodule Yach.Store.PluginInstall do
   @moduledoc """
   One installed plugin for one scope: its normalized source, the immutable
-  artifact digest and the manifest read when it was built.
+  artifact digest and the manifest read when it was built. `yach_version` is
+  diagnostic only; the wire version checked at boot decides compatibility.
   """
   use Ecto.Schema
   import Ecto.Changeset

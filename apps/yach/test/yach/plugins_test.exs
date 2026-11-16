@@ -237,6 +237,105 @@ defmodule Yach.PluginsTest do
     assert await_status(ctx.cwd, :ready) == :ready
   end
 
+  test "an installation made by another Yach version still boots", ctx do
+    declare(ctx.cwd)
+    install_row(ctx.scope, %{yach_version: "0.0.1"})
+    :ok = Plugins.reload(ctx.cwd)
+    assert await_status(ctx.cwd, :ready) == :ready
+  end
+
+  test "a boot that keeps failing ends in failed with the reason", ctx do
+    declare(ctx.cwd)
+    install_row(ctx.scope, %{manifest: Map.put(manifest!(), "skills", ["elsewhere"])})
+    :ok = Plugins.reload(ctx.cwd)
+
+    assert await_status(ctx.cwd, :failed) == :failed
+
+    assert %{reason: "manifest changed; reinstall (3 failures in a row)"} =
+             Enum.find(Plugins.list(ctx.cwd), &(&1.id == "yach_fixture"))
+  end
+
+  test "a plugin without hooks does not block the session while it is down", ctx do
+    declare(ctx.cwd)
+    hookless = Map.merge(manifest!(), %{"hooks" => [], "skills" => ["elsewhere"]})
+    install_row(ctx.scope, %{manifest: hookless})
+    :ok = Plugins.reload(ctx.cwd)
+
+    assert await_status(ctx.cwd, :failed) == :failed
+    assert {:ok, snapshot} = Plugins.snapshot(ctx.cwd)
+    refute Enum.any?(snapshot.tools, &(&1.spec.name == "fixture_echo"))
+  end
+
+  test "a declared plugin that is not installed is built in the background and boots", ctx do
+    test = self()
+
+    build = fn %{id: "yach_fixture"}, _opts ->
+      send(test, {:building, self()})
+
+      receive do
+        :finish -> {:ok, %{digest: Path.basename(artifact!()), manifest: manifest!()}}
+      end
+    end
+
+    declare(ctx.cwd)
+    :ok = Plugins.reload(ctx.cwd)
+    assert :ok = Plugins.install_missing(ctx.cwd, build: build)
+    assert_receive {:building, builder}
+
+    assert status(ctx.cwd) == :installing
+
+    assert {:error, %Unavailable{reason: "yach_fixture is installing"}} =
+             Plugins.snapshot(ctx.cwd)
+
+    # A reload or a second request while it builds starts nothing new.
+    :ok = Plugins.reload(ctx.cwd)
+    :ok = Plugins.install_missing(ctx.cwd, build: build)
+    assert status(ctx.cwd) == :installing
+    refute_receive {:building, _}, 50
+
+    waiter = Task.async(fn -> Plugins.await_installs(ctx.cwd) end)
+    assert Task.yield(waiter, 100) == nil
+    send(builder, :finish)
+    assert Task.await(waiter) == :ok
+
+    assert await_status(ctx.cwd, :ready) == :ready
+    assert [%{plugin_id: "yach_fixture"}] = Store.list_plugin_installs([ctx.scope])
+  end
+
+  test "a failed background build keeps its reason and is tried again on request", ctx do
+    failing = fn _declaration, _opts -> {:error, {:compile, "boom"}} end
+    declare(ctx.cwd)
+    :ok = Plugins.reload(ctx.cwd)
+    :ok = Plugins.install_missing(ctx.cwd, build: failing)
+
+    failed = %{status: :needs_install, reason: "install failed at compile: boom"}
+    entry = fn -> Map.take(hd(Plugins.list(ctx.cwd)), [:status, :reason]) end
+    assert await(entry, failed) == failed
+    assert Plugins.await_installs(ctx.cwd) == :ok
+
+    :ok = Plugins.reload(ctx.cwd)
+    assert entry.() == failed
+
+    crashing = fn _declaration, _opts -> raise "builder bug" end
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      :ok = Plugins.install_missing(ctx.cwd, build: crashing)
+      assert await(fn -> to_string(entry.().reason) =~ "install crashed" end, true) == true
+    end)
+
+    working = fn _declaration, _opts ->
+      {:ok, %{digest: Path.basename(artifact!()), manifest: manifest!()}}
+    end
+
+    :ok = Plugins.install_missing(ctx.cwd, build: working)
+    assert await_status(ctx.cwd, :ready) == :ready
+  end
+
+  test "update of an undeclared plugin is an error", ctx do
+    declare(ctx.cwd)
+    assert Plugins.update(ctx.cwd, "typo", []) == {:error, :unknown_plugin}
+  end
+
   test "listeners of ready plugins are routed to their node", ctx do
     declare(ctx.cwd)
     install_row(ctx.scope)
@@ -373,8 +472,18 @@ defmodule Yach.PluginsTest do
       Catalog.put_catalog("global", "fake", [%{"name" => "echo"}], %{}, digest)
       :sys.get_state(Yach.MCP.Catalog)
 
-      assert GenServer.call(Plugins, {:check_names, {ctx.scope, "other"}, {["fake__echo"], []}}) ==
-               {:error, "tool names already taken: fake__echo"}
+      [tool] = manifest!()["tools"]
+      declare(ctx.cwd)
+
+      install_row(ctx.scope, %{
+        manifest: %{manifest!() | "tools" => [%{tool | "name" => "fake__echo"}]}
+      })
+
+      :ok = Plugins.reload(ctx.cwd)
+
+      # Refused before any node boots, so the status is already final.
+      assert %{status: :failed, reason: "tool names already taken: fake__echo"} =
+               Enum.find(Plugins.list(ctx.cwd), &(&1.id == "yach_fixture"))
     end
   end
 end

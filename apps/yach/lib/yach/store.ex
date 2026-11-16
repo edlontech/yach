@@ -134,6 +134,11 @@ defmodule Yach.Store do
     )
   end
 
+  @doc "The artifact digests that install rows of any scope refer to."
+  @spec plugin_artifact_digests() :: [String.t()]
+  def plugin_artifact_digests,
+    do: Repo.all(from i in PluginInstall, distinct: true, select: i.artifact_digest)
+
   @doc "Inserts or replaces one panel structure in one scope."
   @spec upsert_panel_structure(map()) :: {:ok, PanelStructure.t()} | {:error, Ecto.Changeset.t()}
   def upsert_panel_structure(attrs) do
@@ -288,16 +293,6 @@ defmodule Yach.Store do
 
   def set_skill_enabled(name, false) do
     Repo.insert_all("disabled_skills", [%{name: name}], on_conflict: :nothing)
-    :ok
-  end
-
-  @doc "Drops the install row of one plugin in one scope."
-  @spec delete_plugin_install(String.t(), String.t()) :: :ok
-  def delete_plugin_install(scope_key, plugin_id) do
-    Repo.delete_all(
-      from i in PluginInstall, where: i.scope_key == ^scope_key and i.plugin_id == ^plugin_id
-    )
-
     :ok
   end
 end

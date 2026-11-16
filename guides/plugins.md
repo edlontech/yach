@@ -7,6 +7,11 @@ own BEAM node, so a broken plugin cannot crash your session.
 This guide covers installing and managing plugins. To build one, see
 [Writing Plugins](writing-plugins.md).
 
+Plugins are trusted code. A plugin runs with your user's permissions and its
+node is connected to Yach's, so it can do anything Yach can. The separate
+node protects you from crashes and dependency conflicts, not from a
+malicious plugin. Install only plugins you trust.
+
 ## Declaring plugins
 
 Plugins are declared in `plugins.exs`, in two places:
@@ -36,32 +41,50 @@ for trust, and why Yach asks before editing it (see
 
 ## Installing
 
-Plugins are built ahead of time, never while a session is waiting:
+Declaring a plugin is enough. When a session starts, or after
+`/plugins reload`, Yach builds every declared plugin that is not installed
+yet in the background and starts it when the build is done. `/plugins` shows
+it as `installing` meanwhile, and a prompt you send during the build waits
+for it (up to 5 minutes) instead of failing. If the build fails, the plugin
+goes back to `needs_install` with the reason, and the next session or
+`/plugins reload` tries again.
+
+A build downloads and compiles the plugin and its dependencies, which runs
+their code. For a project's `plugins.exs` this only happens once you trust
+the project.
+
+You can also build ahead of time from the command line, which shows the full
+build output:
 
 ```sh
-mix yach.plugins install          # build every declared plugin not yet installed
-mix yach.plugins update my_plugin # rebuild one against fresh dependencies
-mix yach.plugins list             # show each plugin's scope and status
+yach plugins install          # build every declared plugin not yet installed
+yach plugins update my_plugin # rebuild one against fresh dependencies
+yach plugins list             # show each plugin's scope and status
 ```
 
+From a checkout, the same commands are `mix yach plugins ...`.
+
 All three accept `--cwd DIR` to work on another project. When that project has
-a `.yach/plugins.exs` and is not trusted yet, the task asks before evaluating
-it. If you decline, only global plugins are used.
+a `.yach/plugins.exs` and is not trusted yet, the command asks before
+evaluating it. If you decline, only global plugins are used.
 
 A build runs `deps.get` and `compile` in a private Mix project, boots the
 result once to read its manifest, and stores the artifact under
 `~/.yach/plugins/artifacts/`. Identical inputs reuse the same artifact. Build
 errors name the stage that failed, such as `my_plugin: failed at compile: ...`.
+An artifact that no installation has used for a week is deleted by a later
+`install` or `update`.
 
-`mix yach.plugins` needs a Mix checkout. The standalone release ships only the
-terminal client, but it uses the same `~/.yach`, so plugins installed from the
-checkout work there too.
+The release carries its own Erlang, Elixir and Mix for these builds, so you
+do not need Elixir installed. The first build downloads Hex and rebar3 into
+`~/.yach/mix`.
 
 ## Managing plugins in a session
 
 - `/plugins` lists the plugins the session can see as `id (scope): status`.
 - `/plugins restart <id>` restarts one plugin's node.
-- `/plugins reload` re-reads `plugins.exs` and the installed builds.
+- `/plugins reload` re-reads `plugins.exs` and the installed builds, and
+  builds what is missing.
 
 A status is one of:
 
@@ -69,8 +92,9 @@ A status is one of:
 |---|---|
 | `ready` | running, its tools and hooks are active |
 | `pending`, `booting` | starting up |
-| `needs_install` | not built yet, its declaration changed, or it was built for another Yach version; run `mix yach.plugins install` |
-| `failed` | crashed or failed to boot 3 times within 10 seconds; the reason follows |
+| `installing` | being built in the background |
+| `needs_install` | not built yet, its declaration changed, or its last build failed (the reason follows); Yach builds it at the next session start or `/plugins reload` |
+| `failed` | failed 3 times in a row to boot or to stay up for 10 seconds, or its names clash; the reason follows |
 | `unavailable` | its node stopped |
 
 ## Scopes and precedence
@@ -81,6 +105,12 @@ the global one is hidden in that project.
 
 Plugin names must not clash. A plugin whose tool or command names are already
 taken by a built-in, an MCP tool or another visible plugin does not start.
+A running plugin keeps its names; among plugins that start together, the one
+declared first does.
+
+Upgrading Yach keeps your installed plugins. Only a release that changes the
+plugin protocol makes them `failed` with a reason that asks for
+`yach plugins update <id>`.
 
 Plugin skills and agents come after your own: project folders, then home
 folders, then plugins.
@@ -104,6 +134,10 @@ Two settings in `plugins.exs` control them:
 
 Hooks fail closed. If a plugin with hooks is not ready, or one of its hooks
 crashes or times out, tool calls and model requests fail rather than run
-without the check. Commands and `/plugins` keep working, so you can always
-restart or fix things from the session. Plugins without hooks never block a
-session; their tools are simply missing until they are ready.
+without the check. A declared plugin that is not installed blocks them too,
+since Yach cannot know yet whether it has hooks: while it is `installing`
+your prompt waits, and after a failed build it stays blocked until you fix
+or remove the declaration. Commands and `/plugins` keep
+working, so you can always restart or fix things from the session. An
+installed plugin without hooks never blocks a session; its tools are simply
+missing until it is ready.

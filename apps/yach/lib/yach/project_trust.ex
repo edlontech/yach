@@ -52,6 +52,15 @@ defmodule Yach.ProjectTrust do
     end
   end
 
+  @doc """
+  The catalog scope keys a session at `path` sees: `"global"`, plus the
+  project's own key once it is trusted.
+  """
+  @spec scope_keys(Path.t()) :: [String.t()]
+  def scope_keys(path) do
+    if trusted?(path), do: ["global", scope_key(path)], else: ["global"]
+  end
+
   @doc "Returns whether the canonical project directory is trusted; invalid directories are not trusted."
   @spec trusted?(Path.t()) :: boolean()
   def trusted?(path) do

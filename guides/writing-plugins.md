@@ -8,7 +8,9 @@ bundled skills and agents.
 Plugins never run inside the Yach VM. Yach compiles each one into an artifact
 and boots it on its own BEAM node. Only plain data crosses between the two, so
 a plugin that crashes, hangs or leaks memory takes down its own node and
-nothing else. See [Plugins](plugins.md) for how users install and manage them.
+nothing else, and it can use any version of its own dependencies. The node is
+not a sandbox: a plugin is trusted code with the user's permissions. See
+[Plugins](plugins.md) for how users install and manage them.
 
 This guide builds a small plugin called `hello_yach` with one of each piece.
 
@@ -81,7 +83,7 @@ milliseconds (5000 by default).
 
 The manifest is read once, at install time, and stored. If the manifest your
 plugin reports at boot differs from the stored one, Yach refuses to start it,
-so run `mix yach.plugins update hello_yach` after changing it.
+so run `yach plugins update hello_yach` after changing it.
 
 ## Tools
 
@@ -189,7 +191,7 @@ The return values:
 | Return | Effect |
 |---|---|
 | `:ok` | keep the payload as is |
-| `{:continue, payload}` | replace the mutable fields of the payload |
+| `{:continue, changes}` | replace the fields named in `changes` |
 | `{:deny, reason}` | stop the action; the model sees the reason |
 | `{:error, reason}`, a crash or a timeout | stop the action |
 
@@ -203,9 +205,17 @@ There are three events, and each lets you change only some fields:
 | `before_model_request` | `system_prompt`, `context`, `history`, `model`, `tools` | `system_prompt`, `context` |
 | `before_compact` | `reason`, `model`, `history`, `first_kept_id`, `instructions`, `summary` | `instructions`, `summary` |
 
-A `{:continue, payload}` that touches any other field fails the action. New
-tool arguments must still match the tool's schema. For proxied MCP calls,
-`tool` is the inner `<server>__<tool>` name, not `mcp`.
+Return only the fields you change, not the whole payload:
+
+```elixir
+def call("before_tool_call", %{"tool" => "bash", "arguments" => arguments}, _ctx) do
+  {:continue, %{"arguments" => Map.update!(arguments, "command", &("nice " <> &1))}}
+end
+```
+
+A `changes` map that names any other field fails the action. New tool
+arguments must still match the tool's schema. For proxied MCP calls, `tool`
+is the inner `<server>__<tool>` name, not `mcp`.
 
 Some ideas: rewrite a `bash` command to run through a wrapper, append a
 context block to every model request (`context` is a list of strings), or
@@ -268,10 +278,11 @@ working directory.
 ## The context
 
 Every callback gets a context map. Only these keys cross to your node:
-`session_id`, `cwd`, `tool_call_id` (tools only), `server`, `model` and
-`source` (your plugin id, which `Yach.UI` uses to attribute what you show).
-Pass the whole map to `Yach.UI` and `Yach.SDK.Session` rather than picking it
-apart.
+`session_id`, `cwd`, `tool_call_id` (tools only), `server`, `model`,
+`source` (your plugin id, which `Yach.UI` uses to attribute what you show),
+and for a team member `ui_server` and `handle`, which let `Yach.UI` ask the
+user through the root session. Pass the whole map to `Yach.UI` and
+`Yach.SDK.Session` rather than picking it apart.
 
 ## Skills and agents
 
@@ -299,19 +310,22 @@ Declare the plugin by path in `~/.yach/plugins.exs`:
 %{plugins: [{:hello_yach, path: "~/code/hello_yach"}]}
 ```
 
-Then build it and start a session:
+Then start a session. Yach builds the plugin in the background on first
+start; run `yach plugins install` first (from a checkout:
+`mix yach plugins install`) if you want to watch the build output:
 
 ```sh
-mix yach.plugins install
-mix yach
+yach
 ```
 
-`/plugins` should list `hello_yach (global): ready`. Try `/hello`, ask the
+`/plugins` lists `hello_yach (global): installing` and then `ready`. Try `/hello`, ask the
 model to count the lines of `mix.exs`, or ask it to force push.
 
-After changing the code, rebuild with `mix yach.plugins update hello_yach`.
-Path sources are fingerprinted, so every change produces a fresh artifact.
-`/plugins restart hello_yach` restarts the node without rebuilding.
+After changing the code, rebuild with `yach plugins update hello_yach`, then
+run `/plugins reload` in a running session. Path sources and the compiled
+code of path dependencies are fingerprinted, so every change produces a
+fresh artifact. `/plugins restart hello_yach` restarts the node without
+rebuilding.
 
 ## Testing
 
@@ -339,4 +353,6 @@ do nothing and return `:ok`, and the interactive calls return
 The host checks two versions at install time: the SDK version, which must
 match `~> 0.1.0`, and the wire protocol version (`Yach.SDK.wire_version/0`).
 A plugin built against an SDK the host does not speak is refused with a
-message saying which one.
+message saying which one. The wire version is checked again every time the
+node boots, so a plugin installed by an older Yach keeps working until the
+protocol changes, and then asks for `yach plugins update`.

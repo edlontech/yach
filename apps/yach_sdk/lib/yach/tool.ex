@@ -41,8 +41,8 @@ defmodule Yach.Tool do
   @doc """
   Extracts the fixed spec fields from `map`, accepting atom or string keys.
 
-  Unknown fields are dropped. A callable `function` field is refused so no
-  closure can be smuggled into a registration.
+  Unknown fields are dropped. A callable `function` field is refused, since a
+  tool runs only through its entry's dispatch.
   """
   @spec normalize_spec(map()) :: {:ok, specification()} | {:error, String.t()}
   def normalize_spec(map) when is_map(map) do

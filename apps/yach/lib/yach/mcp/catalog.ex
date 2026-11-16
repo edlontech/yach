@@ -122,7 +122,7 @@ defmodule Yach.MCP.Catalog do
   def auth_target(cwd, server_id),
     do:
       call(
-        {:auth_target, Yach.Plugins.scope_keys(cwd), server_id},
+        {:auth_target, ProjectTrust.scope_keys(cwd), server_id},
         {:error, "MCP catalog unavailable"}
       )
 
@@ -150,7 +150,7 @@ defmodule Yach.MCP.Catalog do
   """
   @spec set_server_enabled(Path.t(), String.t(), boolean()) :: :ok | {:error, term()}
   def set_server_enabled(cwd, server_id, enabled?) do
-    keys = Yach.Plugins.scope_keys(cwd)
+    keys = ProjectTrust.scope_keys(cwd)
     call({:set_server_enabled, keys, server_id, enabled?}, {:error, :catalog_unavailable})
   end
 
@@ -161,7 +161,7 @@ defmodule Yach.MCP.Catalog do
   """
   @spec set_tool_enabled(Path.t(), String.t(), String.t(), boolean()) :: :ok | {:error, term()}
   def set_tool_enabled(cwd, server_id, tool_name, enabled?) do
-    keys = Yach.Plugins.scope_keys(cwd)
+    keys = ProjectTrust.scope_keys(cwd)
 
     call(
       {:set_tool_enabled, keys, server_id, tool_name, enabled?},
@@ -208,7 +208,7 @@ defmodule Yach.MCP.Catalog do
   @spec policy(Path.t(), String.t()) :: :confirm | :pass | :not_mcp
   def policy(cwd, name) do
     if String.contains?(name, "__"),
-      do: call({:policy, Yach.Plugins.scope_keys(cwd), name}, :confirm),
+      do: call({:policy, ProjectTrust.scope_keys(cwd), name}, :confirm),
       else: :not_mcp
   end
 
@@ -228,13 +228,13 @@ defmodule Yach.MCP.Catalog do
   """
   @spec refresh(Path.t(), String.t()) :: :ok | {:error, term()}
   def refresh(cwd, server_id),
-    do: call({:refresh, Yach.Plugins.scope_keys(cwd), server_id}, {:error, :catalog_unavailable})
+    do: call({:refresh, ProjectTrust.scope_keys(cwd), server_id}, {:error, :catalog_unavailable})
 
   @doc "Stops one server visible from `cwd`, drops its cached catalog and probes it again."
   @spec reconnect(Path.t(), String.t()) :: :ok | {:error, term()}
   def reconnect(cwd, server_id),
     do:
-      call({:reconnect, Yach.Plugins.scope_keys(cwd), server_id}, {:error, :catalog_unavailable})
+      call({:reconnect, ProjectTrust.scope_keys(cwd), server_id}, {:error, :catalog_unavailable})
 
   defp call(message, fallback) do
     GenServer.call(__MODULE__, message)

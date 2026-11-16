@@ -30,8 +30,7 @@ defmodule Yach.Hooks.CompactTest do
 
   defmodule Rewrite do
     @behaviour Yach.Hook
-    def call("before_compact", payload, %{changes: changes}),
-      do: {:continue, Map.merge(payload, changes)}
+    def call("before_compact", _payload, %{changes: changes}), do: {:continue, changes}
   end
 
   test "invalid summary or instructions fail closed" do
@@ -51,8 +50,7 @@ defmodule Yach.Hooks.CompactTest do
 
   defmodule Summary do
     @behaviour Yach.Hook
-    def call("before_compact", payload, _context),
-      do: {:continue, %{payload | "summary" => "S"}}
+    def call("before_compact", _payload, _context), do: {:continue, %{"summary" => "S"}}
   end
 
   defmodule Deny do
@@ -85,8 +83,7 @@ defmodule Yach.Hooks.CompactTest do
     payload = Payload.compact_payload(:auto, "m", [], nil, nil)
 
     for changes <- [%{"history" => [%{"role" => "user"}]}, %{"reason" => "manual"}] do
-      assert {:error,
-              %Yach.Error.Hook.Failed{hook_id: "rewrite", reason: "changed immutable field"}} =
+      assert {:error, %Yach.Error.Hook.Failed{hook_id: "rewrite", reason: "cannot change " <> _}} =
                Hooks.before_compact(snapshot([local("rewrite", Rewrite)]), payload, %{
                  changes: changes
                })

@@ -9,7 +9,6 @@ defmodule Yach.Panels do
   """
 
   alias Yach.Panel
-  alias Yach.Plugins
   alias Yach.ProjectTrust
   alias Yach.Store
 
@@ -41,7 +40,7 @@ defmodule Yach.Panels do
   @spec list(Path.t()) :: [entry()]
   def list(cwd) do
     cwd
-    |> Plugins.scope_keys()
+    |> ProjectTrust.scope_keys()
     |> Store.list_panel_structures()
     |> Enum.map(&entry/1)
     # Project entries come last, so they win in the map.

@@ -2,7 +2,8 @@ defmodule Yach.Commands.Plugins do
   @moduledoc """
   `/plugins`: shows each plugin visible to the session as
   `id (scope): status[: reason]`. `/plugins restart ID` restarts one plugin
-  node and `/plugins reload` re-reads configuration and installation rows.
+  node and `/plugins reload` re-reads configuration and installation rows,
+  then builds the plugins that are not installed yet in the background.
   """
   @behaviour Yach.Command
 
@@ -19,7 +20,9 @@ defmodule Yach.Commands.Plugins do
         list(context)
 
       "reload" ->
-        report(context, "reload", Yach.Plugins.reload(context.cwd))
+        result = Yach.Plugins.reload(context.cwd)
+        Yach.Plugins.install_missing(context.cwd)
+        report(context, "reload", result)
 
       "restart " <> id ->
         id = String.trim(id)

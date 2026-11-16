@@ -9,8 +9,8 @@ defmodule Yach.Session.HooksTest do
 
   defmodule Rewrite do
     @moduledoc false
-    def call("before_tool_call", payload, _ctx),
-      do: {:continue, put_in(payload, ["arguments", "path"], "b.txt")}
+    def call("before_tool_call", %{"arguments" => arguments}, _ctx),
+      do: {:continue, %{"arguments" => Map.put(arguments, "path", "b.txt")}}
   end
 
   defmodule Deny do
@@ -25,8 +25,8 @@ defmodule Yach.Session.HooksTest do
 
   defmodule Extra do
     @moduledoc false
-    def call("before_model_request", payload, _ctx),
-      do: {:continue, Map.update!(payload, "context", &(&1 ++ ["EXTRA"]))}
+    def call("before_model_request", %{"context" => context}, _ctx),
+      do: {:continue, %{"context" => context ++ ["EXTRA"]}}
   end
 
   defmodule RecordTool do

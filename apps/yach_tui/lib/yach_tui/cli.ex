@@ -3,7 +3,8 @@ defmodule YachTui.CLI do
   Command entry point for the terminal client.
 
   Starts the runtime, opens or resumes a session and runs the TUI until it
-  exits. `mix yach` and the installed release both call `main/1`, so this
+  exits. `yach plugins ...` runs `YachTui.PluginCLI` instead of opening the
+  TUI. `mix yach` and the installed release both call `main/1`, so this
   module must not depend on Mix.
   """
 
@@ -13,6 +14,21 @@ defmodule YachTui.CLI do
   Runs the client with the given command line arguments.
   """
   @spec main([String.t()]) :: no_return()
+  def main(["plugins" | argv]) do
+    # Only the command's own output belongs on the terminal.
+    YachTui.Logging.redirect_to_file!()
+    {:ok, _apps} = Application.ensure_all_started(:yach_tui)
+
+    case YachTui.PluginCLI.main(argv) do
+      :ok ->
+        System.halt(0)
+
+      {:error, message} ->
+        IO.puts(:stderr, message)
+        System.halt(1)
+    end
+  end
+
   def main(argv) do
     {opts, _rest} =
       OptionParser.parse!(argv,
@@ -48,7 +64,11 @@ defmodule YachTui.CLI do
       {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
     end
 
-    System.stop(0)
+    stop(0)
+  end
+
+  defp stop(status) do
+    System.stop(status)
     Process.sleep(:infinity)
   end
 

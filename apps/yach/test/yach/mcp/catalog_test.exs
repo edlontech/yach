@@ -149,7 +149,7 @@ defmodule Yach.MCP.CatalogTest do
     )
 
     :ok = Catalog.reload(cwd)
-    assert Catalog.servers(Yach.Plugins.scope_keys(cwd)) == []
+    assert Catalog.servers(Yach.ProjectTrust.scope_keys(cwd)) == []
 
     :ok = ProjectTrust.grant(cwd)
     :ok = Catalog.reload(cwd)
@@ -157,7 +157,7 @@ defmodule Yach.MCP.CatalogTest do
     await(fn ->
       match?(
         [%{id: "proj", scope: :project, status: :failed}],
-        Catalog.servers(Yach.Plugins.scope_keys(cwd))
+        Catalog.servers(Yach.ProjectTrust.scope_keys(cwd))
       )
     end)
   end
@@ -171,7 +171,7 @@ defmodule Yach.MCP.CatalogTest do
     put_catalog("global", "same", [%{"name" => "global_only"}], %{})
     put_catalog(ProjectTrust.scope_key(cwd), "same", [%{"name" => "project_only"}], %{})
 
-    assert [%{name: "same__project_only"}] = Catalog.search(Yach.Plugins.scope_keys(cwd), "")
+    assert [%{name: "same__project_only"}] = Catalog.search(Yach.ProjectTrust.scope_keys(cwd), "")
   end
 
   test "direct tools that are missing or not provider-legal are reported, not registered",

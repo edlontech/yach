@@ -16,23 +16,38 @@ defmodule Yach.Umbrella.MixProject do
     ]
   end
 
+  # `yach plugins install` runs Mix in child VMs from the release itself, so
+  # the release ships Mix and the OTP tools a dependency build needs. They are
+  # never loaded into Yach's own VM; `Yach.Toolchain` links them for children.
+  @toolchain_apps [
+    mix: :none,
+    ex_unit: :none,
+    tools: :none,
+    parsetools: :none,
+    syntax_tools: :none
+  ]
+
   defp releases do
     [
       yach: [
         include_executables_for: [:unix],
-        applications: [yach: :permanent, yach_sdk: :permanent, yach_tui: :permanent],
+        applications:
+          [yach: :permanent, yach_sdk: :permanent, yach_tui: :permanent] ++ @toolchain_apps,
         overlays: ["rel/overlays"],
-        steps: [:assemble, &copy_start_clean/1]
+        steps: [:assemble, &copy_boot_files/1]
       ]
     ]
   end
 
   # Plugin peers and builds boot with `-boot start_clean` from the toolchain
-  # root, whose `bin/` links the release's `bin/`. Mix releases do not ship
-  # OTP's kernel+stdlib `bin/start_clean.boot`, so copy it in.
-  defp copy_start_clean(release) do
-    boot = Path.join([to_string(:code.root_dir()), "bin", "start_clean.boot"])
-    File.cp!(boot, Path.join([release.path, "bin", "start_clean.boot"]))
+  # root, whose `bin/` links the release's `bin/`, and rebar3 (an escript)
+  # boots with `no_dot_erlang`. Mix releases ship neither, so copy them in.
+  defp copy_boot_files(release) do
+    for boot <- ["start_clean.boot", "no_dot_erlang.boot"] do
+      source = Path.join([to_string(:code.root_dir()), "bin", boot])
+      File.cp!(source, Path.join([release.path, "bin", boot]))
+    end
+
     release
   end
 

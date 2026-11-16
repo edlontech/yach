@@ -2,9 +2,9 @@ defmodule Yach.Plugin.Payload do
   @moduledoc """
   Plain, string-keyed data for hook payloads.
 
-  Host history and tool specs are converted by fixed field extraction so no
-  provider or Ecto struct, and nothing plugin-controlled, is fed to a generic
-  decoder on either side of the node boundary.
+  Host history and tool specs are converted by fixed field extraction, so a
+  plugin never depends on the shape of a provider or Ecto struct and keeps
+  working when those change.
   """
 
   alias Yach.SDK.Wire

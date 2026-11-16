@@ -149,7 +149,9 @@ defmodule YachTui.App do
   defp execute({:check_trust, cwd}, _model), do: Yach.ProjectTrust.needs_prompt?(cwd)
 
   defp execute({:trust, cwd}, _model) do
-    with :ok <- Yach.ProjectTrust.grant(cwd), do: Yach.Plugins.reload(cwd)
+    with :ok <- Yach.ProjectTrust.grant(cwd),
+         :ok <- Yach.Plugins.reload(cwd),
+         do: Yach.Plugins.install_missing(cwd)
   end
 
   defp execute({:prompt, text}, model), do: Session.prompt(model.session_id, text)
@@ -185,10 +187,10 @@ defmodule YachTui.App do
   defp execute({:open_picker, :tools}, model), do: Yach.Plugins.entries(model.cwd).tools
 
   defp execute({:open_picker, :mcp}, model),
-    do: Catalog.servers(Yach.Plugins.scope_keys(model.cwd))
+    do: Catalog.servers(Yach.ProjectTrust.scope_keys(model.cwd))
 
   defp execute({:open_picker, {:mcp_tools, server}}, model),
-    do: Catalog.tools(Yach.Plugins.scope_keys(model.cwd), server)
+    do: Catalog.tools(Yach.ProjectTrust.scope_keys(model.cwd), server)
 
   defp execute({:mcp_server, server, enabled?}, model),
     do: Catalog.set_server_enabled(model.cwd, server, enabled?)

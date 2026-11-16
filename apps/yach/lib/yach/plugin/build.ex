@@ -11,17 +11,18 @@ defmodule Yach.Plugin.Build do
   artifact built by another run is reused as is. The manifest is kept exactly
   as reported; skill and agent directories at index `i` are copied to
   `resource_path(i)` and `agent_resource_path(i)` inside the artifact.
+  `prune/2` deletes artifacts no installation refers to any more.
 
   Options for `run/2`: `home:` (required), `into:` (streams Mix output), and
   the test seams `mix:` and `boot:`.
   """
 
   alias Yach.Distribution
-  alias Yach.SDK.Wire
   alias Yach.Toolchain
 
   @sdk_requirement "~> 0.1.0"
   @bootstrap_timeout 30_000
+  @prune_after_s 7 * 24 * 3600
 
   @type result :: %{digest: String.t(), manifest: map()}
 
@@ -49,7 +50,7 @@ defmodule Yach.Plugin.Build do
              {:ok, bootstrap} <- boot_stage(boot.(ebins(workspace))),
              :ok <- validate(bootstrap, declaration, workspace),
              :ok <- resources(bootstrap["manifest"], declaration, workspace),
-             digest = digest(declaration, lock),
+             digest = digest(declaration, lock, workspace),
              :ok <- publish(workspace, Path.join(artifacts_dir(home), digest)) do
           {:ok, %{digest: digest, manifest: bootstrap["manifest"]}}
         end
@@ -125,9 +126,9 @@ defmodule Yach.Plugin.Build do
 
     with :ok <- sdk_version(bootstrap["sdk_version"]),
          :ok <- wire_version(bootstrap["wire_version"]),
-         {:ok, manifest} <- manifest(bootstrap["manifest"]),
+         manifest = bootstrap["manifest"],
          :ok <- paths_inside(manifest["skills"], source, "skill"),
-         :ok <- paths_inside(Map.get(manifest, "agents", []), source, "agent") do
+         :ok <- paths_inside(manifest["agents"], source, "agent") do
       :ok
     else
       {:error, message} -> {:error, {:validate, message}}
@@ -149,13 +150,6 @@ defmodule Yach.Plugin.Build do
     if wire == Yach.SDK.wire_version(),
       do: :ok,
       else: {:error, "wire version #{inspect(wire)} is not supported"}
-  end
-
-  defp manifest(manifest) do
-    case Wire.validate_manifest(manifest) do
-      {:ok, manifest} -> {:ok, manifest}
-      {:error, errors} -> {:error, Enum.join(errors, "; ")}
-    end
   end
 
   defp paths_inside(paths, source, kind) do
@@ -197,7 +191,7 @@ defmodule Yach.Plugin.Build do
           do: {path, resource_path(index)}
 
     agents =
-      for {path, index} <- Enum.with_index(Map.get(manifest, "agents", [])),
+      for {path, index} <- Enum.with_index(manifest["agents"]),
           do: {path, agent_resource_path(index)}
 
     Enum.find_value(skills ++ agents, :ok, fn {path, destination} ->
@@ -221,17 +215,32 @@ defmodule Yach.Plugin.Build do
   @spec agent_resource_path(non_neg_integer()) :: Path.t()
   def agent_resource_path(index), do: Path.join(["resources", "agents", Integer.to_string(index)])
 
-  defp digest(declaration, lock) do
+  defp digest(declaration, lock, workspace) do
     inputs = %{
       yach: :yach |> Application.spec(:vsn) |> to_string(),
       otp: System.otp_release(),
       elixir: System.version(),
       arch: to_string(:erlang.system_info(:system_architecture)),
       lock: lock,
-      source: fingerprint(declaration)
+      source: fingerprint(declaration),
+      code: code(workspace, lock)
     }
 
     Base.encode16(:crypto.hash(:sha256, :erlang.term_to_binary(inputs)), case: :lower)
+  end
+
+  # The lock and the source fingerprint say nothing about path dependencies of
+  # the plugin (a local `yach_sdk`, say), so their compiled code is hashed.
+  # Locked packages are left out: the lock pins them, and their code can embed
+  # the workspace path, which differs on every build.
+  defp code(workspace, lock) do
+    locked = List.flatten(Regex.scan(~r/^\s*"([^"]+)": \{/m, lock, capture: :all_but_first))
+
+    for ebin <- ebins(workspace),
+        Path.basename(Path.dirname(ebin)) not in locked,
+        beam <- Path.wildcard(Path.join(ebin, "*.beam")),
+        {:ok, module_md5} <- [:beam_lib.md5(String.to_charlist(beam))],
+        do: module_md5
   end
 
   # NOTE: hex and git identities are already pinned by mix.lock; only path
@@ -254,6 +263,30 @@ defmodule Yach.Plugin.Build do
         end)
         |> :crypto.hash_final()
     end
+  end
+
+  @doc """
+  Deletes the artifacts under `home` that no installation has referred to for
+  a week. `keep` holds the digests still referred to. The first call that
+  finds an artifact unreferenced marks it; a call a week later removes it.
+  """
+  # NOTE: a node in another running Yach may still load code from an artifact
+  # its installation no longer names, hence the week of grace. Track live
+  # users instead if a week of replaced builds takes too much disk.
+  @spec prune(Path.t(), [String.t()], integer()) :: :ok
+  def prune(home, keep, now \\ System.os_time(:second)) do
+    for dir <- Path.wildcard(Path.join(artifacts_dir(home), "*")) do
+      marker = Path.join(dir, ".replaced")
+
+      cond do
+        Path.basename(dir) in keep -> File.rm(marker)
+        not File.exists?(marker) -> File.touch(marker, now)
+        now - File.stat!(marker, time: :posix).mtime >= @prune_after_s -> File.rm_rf(dir)
+        true -> :ok
+      end
+    end
+
+    :ok
   end
 
   defp publish(workspace, artifact_dir) do

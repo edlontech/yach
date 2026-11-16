@@ -9,8 +9,10 @@ defmodule Yach.Hook do
   `%{"reason", "model", "history", "first_kept_id", "instructions", "summary"}`.
   Setting `"summary"` replaces the built-in summary; `"instructions"` steers it,
   and `{:deny, reason}` skips the compaction.
-  Every other field is read-only; a
-  `{:continue, payload}` that changes one fails the action.
+
+  `{:continue, changes}` returns only the fields to replace, for example
+  `{:continue, %{"arguments" => new_arguments}}`. Every other field is
+  read-only; a `changes` map that names one fails the action.
 
   `:ok` keeps the payload, `{:deny, reason}` stops the action, and `{:error,
   reason}`, a crash or a timeout also stop it. Hooks fail closed.
@@ -29,7 +31,7 @@ defmodule Yach.Hook do
   @spec events() :: [String.t()]
   def events, do: Enum.map(@events, &elem(&1, 0))
 
-  @doc "The payload fields a `{:continue, payload}` may change for `event`."
+  @doc "The payload fields a `{:continue, changes}` may hold for `event`."
   @spec mutable_fields(String.t()) :: [String.t()]
   def mutable_fields(event), do: @events |> List.keyfind!(event, 0) |> elem(1)
 end

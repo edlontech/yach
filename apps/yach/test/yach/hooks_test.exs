@@ -8,14 +8,14 @@ defmodule Yach.HooksTest do
 
   defmodule Upcase do
     @behaviour Yach.Hook
-    def call(_e, %{"arguments" => %{"text" => t}} = p, _c),
-      do: {:continue, put_in(p, ["arguments", "text"], String.upcase(t))}
+    def call(_e, %{"arguments" => %{"text" => t}}, _c),
+      do: {:continue, %{"arguments" => %{"text" => String.upcase(t)}}}
   end
 
   defmodule Bang do
     @behaviour Yach.Hook
-    def call(_e, %{"arguments" => %{"text" => t}} = p, _c),
-      do: {:continue, put_in(p, ["arguments", "text"], t <> "!")}
+    def call(_e, %{"arguments" => %{"text" => t}}, _c),
+      do: {:continue, %{"arguments" => %{"text" => t <> "!"}}}
   end
 
   defmodule Deny do
@@ -33,12 +33,12 @@ defmodule Yach.HooksTest do
 
   defmodule Immutable do
     @behaviour Yach.Hook
-    def call(_e, p, _c), do: {:continue, Map.put(p, "tool", "other")}
+    def call(_e, p, _c), do: {:continue, p}
   end
 
   defmodule BadArgs do
     @behaviour Yach.Hook
-    def call(_e, p, _c), do: {:continue, Map.put(p, "arguments", %{"text" => 1})}
+    def call(_e, _p, _c), do: {:continue, %{"arguments" => %{"text" => 1}}}
   end
 
   defmodule Slow do
@@ -58,12 +58,12 @@ defmodule Yach.HooksTest do
 
   defmodule Context do
     @behaviour Yach.Hook
-    def call(_e, p, _c), do: {:continue, Map.update!(p, "context", &(&1 ++ ["EXTRA"]))}
+    def call(_e, p, _c), do: {:continue, %{"context" => p["context"] ++ ["EXTRA"]}}
   end
 
   defmodule History do
     @behaviour Yach.Hook
-    def call(_e, p, _c), do: {:continue, Map.put(p, "history", [])}
+    def call(_e, _p, _c), do: {:continue, %{"history" => []}}
   end
 
   @tool %Yach.Tool.Entry{
@@ -111,7 +111,8 @@ defmodule Yach.HooksTest do
   end
 
   test "immutable fields, schema violations, timeouts and crashes fail closed" do
-    assert {:error, %Failed{hook_id: "imm", reason: "changed immutable field"}} =
+    # Returning the whole payload names read-only fields, even unchanged ones.
+    assert {:error, %Failed{hook_id: "imm", reason: "cannot change call_id, tool"}} =
              Hooks.before_tool(snapshot([local("imm", Immutable)]), @tool, @call, %{})
 
     assert {:error, %Failed{hook_id: "bad", reason: "arguments do not satisfy schema: " <> _}} =
@@ -142,7 +143,8 @@ defmodule Yach.HooksTest do
     assert Hooks.before_model(snapshot([ctx]), payload, %{}) ==
              {:ok, %{system_prompt: "base", context: ["EXTRA"]}}
 
-    assert {:error, %Failed{hook_id: "hist"}} = Hooks.before_model(snapshot([hist]), payload, %{})
+    assert {:error, %Failed{hook_id: "hist", reason: "cannot change history"}} =
+             Hooks.before_model(snapshot([hist]), payload, %{})
 
     assert Hooks.before_model(snapshot([local("tool_only", Deny)]), payload, %{}) ==
              {:ok, %{system_prompt: "base", context: []}}

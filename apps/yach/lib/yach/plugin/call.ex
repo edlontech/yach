@@ -10,14 +10,17 @@ defmodule Yach.Plugin.Call do
   `{Yach.Plugin.Call, :tool | :command, [node, callback_id, plugin_id]}`; hooks
   and listeners are called directly by `Yach.Hooks` and `Yach.Listeners`. The
   plugin id becomes the context's `:source`, so `Yach.UI` calls made by the
-  callback are attributed to (and cleared with) that plugin.
+  callback are attributed to (and cleared with) that plugin. `:ui_server` and
+  `:handle` cross too, so a plugin running for a team member asks the user
+  through the root session like built-in tools do. `:deadline_ms` does not:
+  it is this node's monotonic time and means nothing on the peer.
   """
 
   alias Yach.Error.Plugin.CallbackFailed
   alias Yach.Error.Plugin.CallbackTimeout
   alias Yach.SDK.Wire
 
-  @context_keys [:session_id, :cwd, :tool_call_id, :server, :model, :source]
+  @context_keys [:session_id, :cwd, :tool_call_id, :server, :ui_server, :handle, :model, :source]
 
   @doc "Runs a tool callback; the caller's watchdog bounds it."
   @spec tool(node(), String.t(), String.t(), map(), map()) ::

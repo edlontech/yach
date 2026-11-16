@@ -48,8 +48,8 @@ Run the same two commands to upgrade. Commands and MCP servers started by
 Yach inherit your own toolchain paths, not the release's bundled Erlang.
 
 The release and `mix yach` share everything under `~/.yach`: sessions,
-settings, skills and plugins. Plugins are still installed with
-`mix yach.plugins` from the checkout, since the release ships only the client.
+settings, skills and plugins. The release builds the plugins you declare by
+itself; see [Plugins](plugins.md).
 
 ## Starting options
 

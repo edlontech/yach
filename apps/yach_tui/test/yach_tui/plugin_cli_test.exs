@@ -10,7 +10,7 @@ defmodule YachTui.PluginCLITest do
     def reload(_cwd), do: :ok
     def subscribe(_cwd), do: :ok
     def install(_cwd, _opts), do: Process.get(:install)
-    def update(_cwd, id, _opts), do: {:ok, [{id, :ok}]}
+    def update(_cwd, id, _opts), do: Process.get(:update, {:ok, [{id, :ok}]})
     def list(_cwd), do: Process.get(:list, [])
   end
 
@@ -37,6 +37,11 @@ defmodule YachTui.PluginCLITest do
 
   test "update builds one plugin", %{tmp_dir: cwd} do
     assert {:ok, "a: installed\n"} == run(["update", "a"], cwd)
+  end
+
+  test "update of an undeclared plugin fails", %{tmp_dir: cwd} do
+    Process.put(:update, {:error, :unknown_plugin})
+    assert {{:error, "plugins: no such plugin is declared"}, ""} = run(["update", "typo"], cwd)
   end
 
   test "list prints each plugin with its scope and status", %{tmp_dir: cwd} do

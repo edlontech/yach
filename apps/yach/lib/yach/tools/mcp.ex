@@ -47,7 +47,7 @@ defmodule Yach.Tools.MCP do
   @impl true
   def call(arguments, context) do
     case Enum.filter(@actions, &Map.has_key?(arguments, &1)) do
-      [action] -> run(action, arguments[action], Yach.Plugins.scope_keys(context.cwd))
+      [action] -> run(action, arguments[action], Yach.ProjectTrust.scope_keys(context.cwd))
       _other -> {:error, "exactly one of search, describe, call or servers is required"}
     end
   end

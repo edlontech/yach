@@ -4,16 +4,33 @@ defmodule Yach.Plugins do
 
   One instance exists per declaration per scope (`"global"` or
   `"project:<root>"`). An instance with a matching installation row gets a
-  `Yach.Plugin.Node` owner; without one it is `:needs_install`. Readiness is
-  one predicate per session scope list: every declaration installed and
-  every plugin that declares a hook `:ready`, otherwise tools and model
-  requests fail closed while commands and diagnostics keep working.
+  `Yach.Plugin.Node` owner; without one it is `:needs_install`. Everything a
+  plugin contributes (tools, commands, hooks and listeners) is derived here
+  from its installed manifest while its node is `:ready`.
+
+  Names are checked before a node boots, against built-ins, MCP tools and the
+  plugins already running or booting, so among plugins that start together
+  the earlier declaration keeps a contested name and the later one is
+  `:failed` without booting.
+
+  `install_missing/2` builds `:needs_install` plugins in background tasks.
+  While one builds it is `:installing`; a failed build leaves it
+  `:needs_install` with the reason, and the next request tries again.
+
+  Readiness is one predicate per session scope list: every declaration
+  installed and every plugin that declares a hook `:ready`, otherwise tools
+  and model requests fail closed while commands and diagnostics keep working.
   Listeners never gate readiness: `listeners/1` returns those of ready
   plugins only.
 
+  A node that fails to boot, or dies within 10 s of becoming ready, is started
+  again; the third such failure in a row leaves the plugin `:failed` until
+  `restart/2` or a new installation.
+
   Configuration and installation rows are read in the caller of `reload/1`,
   never inside this server, which keeps every handler in memory;
-  builds run in the caller of `install/2` and `update/3`. Owners are stopped
+  builds run in the caller of `install/2` and `update/3` or in the tasks of
+  `install_missing/2`, which hand the new row back. Owners are stopped
   from a task so a slow bootstrap never blocks the catalog, and every message
   from an owner carries its pid so a stale message cannot touch a newer owner.
   Status changes are published on `topic/1` as `{:plugins, :changed}` and
@@ -23,13 +40,15 @@ defmodule Yach.Plugins do
 
   alias Yach.MCP.Catalog
   alias Yach.Plugin.Build
+  alias Yach.Plugin.Call
   alias Yach.Plugin.Config
   alias Yach.ProjectTrust
   alias Yach.Store
 
   @global "global"
-  @max_attempts 3
-  @attempt_window_ms 10_000
+  @max_failures 3
+  @stable_ms 10_000
+  @install_wait_ms 300_000
 
   @type hook_ref :: %{
           plugin_id: String.t(),
@@ -92,28 +111,26 @@ defmodule Yach.Plugins do
       else: {:ok, nil}
   end
 
-  @doc "The scope keys a session at `cwd` sees."
-  @spec scope_keys(Path.t()) :: [String.t()]
-  def scope_keys(cwd) do
-    if ProjectTrust.trusted?(cwd), do: [@global, ProjectTrust.scope_key(cwd)], else: [@global]
-  end
-
   @doc "The effective hooks, tools and commands for an action in `cwd`, or why policy is unavailable."
   @spec snapshot(Path.t()) ::
           {:ok, snapshot()} | {:error, Yach.Error.Plugin.Unavailable.t()}
-  def snapshot(cwd),
-    do: call({:snapshot, scope_keys(cwd)}, {:error, unavailable("plugin catalog unavailable")})
+  def snapshot(cwd) do
+    call(
+      {:snapshot, ProjectTrust.scope_keys(cwd)},
+      {:error, unavailable("plugin catalog unavailable")}
+    )
+  end
 
   @doc """
-  Built-in tools and commands followed by those of the plugins visible from
-  `cwd`, in effective order. A project declaration hides the global plugin
-  with the same id, so its entries are not listed. MCP tools come last,
+  Built-in tools and commands followed by those of the ready plugins visible
+  from `cwd`, in effective order. A project declaration hides the global
+  plugin with the same id, so its entries are not listed. MCP tools come last,
   project scope first and one per name, since the `mcp` proxy is registered
   in every scope that declares a server.
   """
   @spec entries(Path.t()) :: %{tools: [Yach.Tool.Entry.t()], commands: [Yach.Command.Entry.t()]}
   def entries(cwd) do
-    call({:entries, scope_keys(cwd)}, %{
+    call({:entries, ProjectTrust.scope_keys(cwd)}, %{
       tools: Yach.Tool.Registry.list(),
       commands: Yach.Command.Registry.list()
     })
@@ -123,19 +140,19 @@ defmodule Yach.Plugins do
   @spec list(Path.t()) :: [
           %{id: String.t(), scope: :global | :project, status: atom(), reason: String.t() | nil}
         ]
-  def list(cwd), do: call({:list, scope_keys(cwd)}, [])
+  def list(cwd), do: call({:list, ProjectTrust.scope_keys(cwd)}, [])
 
   @doc "Skill directories of ready plugins visible from `cwd`, in effective order."
   @spec skill_dirs(Path.t()) :: [{String.t(), Path.t()}]
-  def skill_dirs(cwd), do: call({:skill_dirs, scope_keys(cwd)}, [])
+  def skill_dirs(cwd), do: call({:skill_dirs, ProjectTrust.scope_keys(cwd)}, [])
 
   @doc "Agent directories of ready plugins visible from `cwd`, in effective order."
   @spec agent_dirs(Path.t()) :: [{String.t(), Path.t()}]
-  def agent_dirs(cwd), do: call({:agent_dirs, scope_keys(cwd)}, [])
+  def agent_dirs(cwd), do: call({:agent_dirs, ProjectTrust.scope_keys(cwd)}, [])
 
   @doc "Listeners of ready plugins visible from `cwd`, in effective order."
   @spec listeners(Path.t()) :: [listener_ref()]
-  def listeners(cwd), do: call({:listeners, scope_keys(cwd)}, [])
+  def listeners(cwd), do: call({:listeners, ProjectTrust.scope_keys(cwd)}, [])
 
   # The catalog restarts with its supervisor; callers then fail closed rather
   # than crash with it.
@@ -150,19 +167,47 @@ defmodule Yach.Plugins do
           {:ok, [{String.t(), :ok | {:error, term()}}]} | {:error, term()}
   def install(cwd, opts) do
     with :ok <- reload(cwd) do
-      pending = GenServer.call(__MODULE__, {:visible, scope_keys(cwd), nil, :needs_install})
+      scope_keys = ProjectTrust.scope_keys(cwd)
+      build(cwd, GenServer.call(__MODULE__, {:visible, scope_keys, nil, :needs_install}), opts)
+    end
+  end
 
-      build(cwd, pending, opts)
+  @doc """
+  Starts a background build of every `:needs_install` plugin visible from
+  `cwd` and returns at once. Each plugin boots when its build is done. Call
+  it after `reload/1`; a plugin that is already building is left alone.
+  Option `build:` replaces `Yach.Plugin.Build.run/2`.
+  """
+  @spec install_missing(Path.t(), keyword()) :: :ok
+  def install_missing(cwd, opts \\ []) do
+    builder = Keyword.get(opts, :build, &Build.run/2)
+    call({:install_missing, ProjectTrust.scope_keys(cwd), builder}, :ok)
+  end
+
+  @doc """
+  Waits until no plugin visible from `cwd` is `:installing`, at most
+  `timeout` ms (5 minutes by default). Model requests call it so a prompt
+  sent during a build waits for the plugin rather than failing.
+  """
+  @spec await_installs(Path.t(), non_neg_integer()) :: :ok
+  def await_installs(cwd, timeout \\ @install_wait_ms) do
+    if timeout > 0 and Enum.any?(list(cwd), &(&1.status == :installing)) do
+      Process.sleep(100)
+      await_installs(cwd, timeout - 100)
+    else
+      :ok
     end
   end
 
   @doc "Re-resolves and rebuilds one plugin visible from `cwd`, then reloads."
   @spec update(Path.t(), String.t(), keyword()) ::
-          {:ok, [{String.t(), :ok | {:error, term()}}]} | {:error, term()}
+          {:ok, [{String.t(), :ok | {:error, term()}}]} | {:error, :unknown_plugin | term()}
   def update(cwd, id, opts) do
     with :ok <- reload(cwd) do
-      targets = GenServer.call(__MODULE__, {:visible, scope_keys(cwd), [id], nil})
-      build(cwd, targets, opts)
+      case GenServer.call(__MODULE__, {:visible, ProjectTrust.scope_keys(cwd), [id], nil}) do
+        [] -> {:error, :unknown_plugin}
+        targets -> build(cwd, targets, opts)
+      end
     end
   end
 
@@ -174,16 +219,19 @@ defmodule Yach.Plugins do
       for instance <- instances do
         build_opts = Keyword.take(opts, [:into]) ++ [home: home]
 
-        result =
-          with {:ok, built} <- builder.(instance.declaration, build_opts),
-               {:ok, _row} <- Store.upsert_plugin_install(row(instance, built)) do
-            :ok
-          end
-
+        result = with {:ok, _row} <- build_one(instance, builder, build_opts), do: :ok
         {instance.declaration.id, result}
       end
 
-    with :ok <- reload(cwd), do: {:ok, results}
+    with :ok <- reload(cwd) do
+      Build.prune(home, Store.plugin_artifact_digests())
+      {:ok, results}
+    end
+  end
+
+  defp build_one(instance, builder, build_opts) do
+    with {:ok, built} <- builder.(instance.declaration, build_opts),
+         do: Store.upsert_plugin_install(row(instance, built))
   end
 
   defp row(instance, built) do
@@ -193,14 +241,15 @@ defmodule Yach.Plugins do
       source: source(instance.declaration),
       artifact_digest: built.digest,
       manifest: built.manifest,
-      yach_version: yach_version()
+      yach_version: :yach |> Application.spec(:vsn) |> to_string()
     }
   end
 
-  @doc "Restarts an installed plugin visible from `cwd`, clearing its retry history; returns `:ok` or an error if it cannot be restarted."
+  @doc "Restarts an installed plugin visible from `cwd`, clearing its failure count; returns `:ok` or an error if it cannot be restarted."
   @spec restart(Path.t(), String.t()) ::
           :ok | {:error, :unknown_plugin | :needs_install | :catalog_unavailable}
-  def restart(cwd, id), do: call({:restart, scope_keys(cwd), id}, {:error, :catalog_unavailable})
+  def restart(cwd, id),
+    do: call({:restart, ProjectTrust.scope_keys(cwd), id}, {:error, :catalog_unavailable})
 
   @doc "Returns the project PubSub topic for plugin changes at `cwd`."
   @spec topic(Path.t()) :: String.t()
@@ -267,8 +316,8 @@ defmodule Yach.Plugins do
 
   def handle_call({:listeners, scope_keys}, _from, state) do
     listeners =
-      for %{status: :ready, listeners: listeners} <- visible(state, scope_keys),
-          listener <- listeners,
+      for %{status: :ready} = instance <- visible(state, scope_keys),
+          listener <- refs(instance, "listeners", :listener_id),
           do: listener
 
     {:reply, listeners, state}
@@ -290,7 +339,7 @@ defmodule Yach.Plugins do
       for %{status: :ready, install: install, declaration: %{id: id}} <-
             visible(state, scope_keys),
           artifact = Path.join(Build.artifacts_dir(state.home), install.artifact_digest),
-          {_agent, index} <- Enum.with_index(Map.get(install.manifest, "agents", [])),
+          {_agent, index} <- Enum.with_index(install.manifest["agents"]),
           do: {id, Path.join(artifact, Build.agent_resource_path(index))}
 
     {:reply, dirs, state}
@@ -306,6 +355,15 @@ defmodule Yach.Plugins do
     {:reply, instances, state}
   end
 
+  def handle_call({:install_missing, scope_keys, builder}, _from, state) do
+    state =
+      for %{status: :needs_install} = instance <- visible(state, scope_keys), reduce: state do
+        acc -> start_build(acc, instance, builder)
+      end
+
+    {:reply, :ok, publish(state)}
+  end
+
   def handle_call({:restart, scope_keys, id}, _from, state) do
     case Enum.find(visible(state, scope_keys), &(&1.declaration.id == id)) do
       nil ->
@@ -315,21 +373,35 @@ defmodule Yach.Plugins do
         {:reply, {:error, :needs_install}, state}
 
       instance ->
-        {:reply, :ok, instance |> stop_owner() |> Map.put(:attempts, []) |> start(state)}
+        {:reply, :ok, instance |> stop_owner() |> Map.put(:failures, 0) |> start(state)}
     end
   end
 
-  def handle_call({:check_names, key, {tools, commands}}, _from, state) do
-    {:reply, check_names(state, key, tools, commands), state}
-  end
-
   @impl true
-  def handle_cast({:node_ready, key, owner, node, hooks, listeners}, state) do
+  def handle_cast({:node_ready, key, owner, node}, state) do
     from_owner(state, key, owner, fn instance ->
       telemetry(:register, instance)
-      ready = %{status: :ready, reason: nil, node: node, hooks: hooks, listeners: listeners}
+      ready = %{status: :ready, reason: nil, node: node, ready_at: now()}
       publish(put_instance(state, Map.merge(instance, ready)))
     end)
+  end
+
+  def handle_cast({:installed, key, build, result}, state) do
+    case {Map.fetch(state.instances, key), result} do
+      {{:ok, %{build: ^build} = instance}, {:ok, row}} ->
+        scope = elem(key, 0)
+        rows = [row | Enum.reject(state.scopes[scope].rows, &(&1.plugin_id == row.plugin_id))]
+        state = put_in(state.scopes[scope].rows, rows)
+        state = put_instance(state, %{instance | build: nil})
+        state = reconcile_instance(state, key, instance.declaration, instance.order, row)
+        {:noreply, publish(state)}
+
+      {{:ok, %{build: ^build} = instance}, {:error, reason}} ->
+        {:noreply, publish(install_failed(state, instance, reason))}
+
+      _stale ->
+        {:noreply, state}
+    end
   end
 
   def handle_cast({:node_failed, key, owner, reason}, state) do
@@ -343,9 +415,13 @@ defmodule Yach.Plugins do
   end
 
   @impl true
-  def handle_info({:DOWN, _ref, :process, pid, _reason}, state) do
-    case Enum.find(state.instances, fn {_key, inst} -> inst.owner == pid end) do
-      {_key, instance} ->
+  def handle_info({:DOWN, _ref, :process, pid, reason}, state) do
+    case Enum.find(Map.values(state.instances), &(pid in [&1.owner, &1.build])) do
+      %{build: ^pid} = instance ->
+        reason = "install crashed: #{Exception.format_exit(reason)}"
+        {:noreply, publish(install_failed(state, instance, reason))}
+
+      %{} = instance ->
         {:noreply, state |> publish_down(instance) |> retry(%{instance | reason: "owner exited"})}
 
       nil ->
@@ -396,21 +472,63 @@ defmodule Yach.Plugins do
 
   defp reconcile_instance(state, key, declaration, order, row) do
     instance = instance_for(state, key, declaration, order)
-    matching = row && row.source == source(declaration) && row.yach_version == yach_version()
 
     cond do
-      matching && unchanged?(instance, declaration, row) ->
+      is_nil(row) or row.source != source(declaration) ->
+        not_installed(state, instance, row)
+
+      match?(%{artifact_digest: digest} when digest == row.artifact_digest, instance.install) ->
         put_instance(state, instance)
 
-      matching ->
-        instance |> stop_owner() |> Map.merge(%{install: row, attempts: []}) |> start(state)
-
       true ->
-        instance = stop_owner(instance)
-        reason = needs_install_reason(row, declaration)
-        put_instance(state, %{instance | install: nil, status: :needs_install, reason: reason})
+        instance |> stop_owner() |> Map.merge(%{install: row, failures: 0}) |> start(state)
     end
   end
+
+  # Without a row, an instance that is building, or waiting for the next try
+  # after a failed build, stays as it is.
+  defp not_installed(state, %{status: status} = instance, nil)
+       when status in [:installing, :needs_install],
+       do: put_instance(state, instance)
+
+  defp not_installed(state, instance, row) do
+    instance = stop_owner(instance)
+    reason = if row, do: "declaration changed; reinstall", else: "not installed"
+    put_instance(state, %{instance | install: nil, status: :needs_install, reason: reason})
+  end
+
+  # The task builds and stores the row, then hands it over: this server never
+  # touches the database. A crash reaches `handle_info/2` through the monitor.
+  defp start_build(state, instance, builder) do
+    catalog = self()
+    home = state.home
+
+    {:ok, build} =
+      Task.Supervisor.start_child(Yach.Plugin.Tasks, fn ->
+        result =
+          with {:ok, row} <- build_one(instance, builder, home: home) do
+            Build.prune(home, Store.plugin_artifact_digests())
+            {:ok, row}
+          end
+
+        GenServer.cast(catalog, {:installed, instance.key, self(), install_result(result)})
+      end)
+
+    Process.monitor(build)
+    put_instance(state, %{instance | status: :installing, reason: nil, build: build})
+  end
+
+  defp install_result({:ok, row}), do: {:ok, row}
+
+  defp install_result({:error, {stage, output}}) when is_atom(stage) and is_binary(output),
+    do:
+      {:error,
+       "install failed at #{stage}: #{output |> String.trim() |> String.slice(-500..-1//1)}"}
+
+  defp install_result({:error, other}), do: {:error, "install failed: #{inspect(other)}"}
+
+  defp install_failed(state, instance, reason),
+    do: put_instance(state, %{instance | build: nil, status: :needs_install, reason: reason})
 
   defp instance_for(state, key, declaration, order) do
     case Map.fetch(state.instances, key) do
@@ -428,29 +546,24 @@ defmodule Yach.Plugins do
           reason: nil,
           node: nil,
           owner: nil,
-          hooks: [],
-          listeners: [],
-          attempts: []
+          failures: 0,
+          ready_at: nil,
+          build: nil
         }
     end
   end
 
-  defp unchanged?(%{install: install, declaration: current}, declaration, row) do
-    install != nil and install.artifact_digest == row.artifact_digest and current == declaration
+  defp start(instance, state) do
+    case check_names(state, instance) do
+      :ok -> boot(instance, state)
+      {:error, reason} -> fail(state, instance, reason)
+    end
   end
 
-  defp needs_install_reason(nil, _declaration), do: "not installed"
-
-  defp needs_install_reason(row, declaration) do
-    if row.source != source(declaration),
-      do: "declaration changed; reinstall",
-      else: "built for Yach #{row.yach_version}; reinstall"
-  end
-
-  # NOTE: every start gets a fresh node number. Owners are stopped
+  # NOTE: every boot gets a fresh node number. Owners are stopped
   # asynchronously, so reusing the old name could collide with a peer that is
   # still shutting down.
-  defp start(instance, state) do
+  defp boot(instance, state) do
     instance = %{instance | number: state.next_number}
     state = %{state | next_number: state.next_number + 1}
 
@@ -467,37 +580,32 @@ defmodule Yach.Plugins do
       DynamicSupervisor.start_child(Yach.Plugin.Nodes, {Yach.Plugin.Node, instance: spec})
 
     Process.monitor(owner)
-
-    instance = %{
-      instance
-      | status: :booting,
-        reason: nil,
-        owner: owner,
-        node: nil,
-        hooks: [],
-        listeners: []
-    }
-
+    instance = %{instance | status: :booting, reason: nil, owner: owner, node: nil, ready_at: nil}
     telemetry(:boot, instance)
     put_instance(state, instance)
   end
 
+  # A failure counts as one in a row unless the node had been ready for
+  # `@stable_ms`. Counting by time alone would never stop a plugin whose boot
+  # takes longer to fail than the window.
   defp retry(state, instance) do
-    now = System.monotonic_time(:millisecond)
-    attempts = [now | Enum.filter(instance.attempts, &(now - &1 < @attempt_window_ms))]
-    instance = %{instance | attempts: attempts, owner: nil, node: nil, hooks: [], listeners: []}
+    stable? = instance.ready_at != nil and now() - instance.ready_at >= @stable_ms
+    failures = if stable?, do: 1, else: instance.failures + 1
+    instance = %{instance | failures: failures, ready_at: nil, owner: nil, node: nil}
 
-    if length(attempts) < @max_attempts do
+    if failures < @max_failures do
       telemetry(:restart, instance)
       instance |> start(state) |> publish()
     else
-      reason =
-        "#{instance.reason} (#{@max_attempts} attempts in #{div(@attempt_window_ms, 1000)} s)"
-
-      failed = %{instance | status: :failed, reason: reason}
-      telemetry(:failed, failed)
-      publish(put_instance(state, failed))
+      reason = "#{instance.reason} (#{@max_failures} failures in a row)"
+      state |> fail(instance, reason) |> publish()
     end
+  end
+
+  defp fail(state, instance, reason) do
+    failed = %{instance | status: :failed, reason: reason}
+    telemetry(:failed, failed)
+    put_instance(state, failed)
   end
 
   # NOTE: the owner may sit in a 30 s bootstrap; stopping it from a task keeps
@@ -515,7 +623,7 @@ defmodule Yach.Plugins do
       {:plugins, :node_down, instance.declaration.id}
     )
 
-    %{instance | owner: nil, node: nil, hooks: [], listeners: [], status: :unavailable}
+    %{instance | owner: nil, node: nil, status: :unavailable}
   end
 
   defp stop_owner(instance), do: instance
@@ -547,6 +655,9 @@ defmodule Yach.Plugins do
       Enum.any?(scope_keys, &(not Map.has_key?(state.scopes, &1))) ->
         {:error, unavailable("plugins loading for #{Enum.join(scope_keys, ", ")}")}
 
+      inst = Enum.find(instances, &(&1.status == :installing)) ->
+        {:error, unavailable("#{inst.declaration.id} is installing")}
+
       inst = Enum.find(instances, &(&1.status == :needs_install)) ->
         {:error, unavailable("#{inst.declaration.id} needs install")}
 
@@ -572,18 +683,53 @@ defmodule Yach.Plugins do
       |> Enum.uniq_by(& &1.spec.name)
 
     %{
-      tools:
-        Yach.Tool.Registry.list() ++ owned(instances, &Yach.Tool.Registry.list_owned/2) ++ mcp,
-      commands:
-        Yach.Command.Registry.list() ++ owned(instances, &Yach.Command.Registry.list_owned/2)
+      tools: Yach.Tool.Registry.list() ++ Enum.flat_map(instances, &tool_entries/1) ++ mcp,
+      commands: Yach.Command.Registry.list() ++ Enum.flat_map(instances, &command_entries/1)
     }
   end
 
-  defp owned(instances, list_owned),
-    do: Enum.flat_map(instances, fn %{key: {scope, id}} -> list_owned.(scope, id) end)
+  ## What a ready plugin contributes, derived from its installed manifest
 
-  defp enabled_hooks(%{hooks: hooks, declaration: %{disable_hooks: disabled}}),
-    do: Enum.reject(hooks, &(&1.hook_id in disabled))
+  defp tool_entries(%{status: :ready, node: node, declaration: %{id: id}} = instance) do
+    for tool <- instance.install.manifest["tools"] do
+      %Yach.Tool.Entry{
+        spec: Yach.Tool.normalize_spec!(tool),
+        dispatch: {Call, :tool, [node, "tool:" <> tool["name"], id]}
+      }
+    end
+  end
+
+  defp tool_entries(_instance), do: []
+
+  defp command_entries(%{status: :ready, node: node, declaration: %{id: id}} = instance) do
+    for command <- instance.install.manifest["commands"] do
+      %Yach.Command.Entry{
+        name: command["name"],
+        description: command["description"],
+        dispatch: {Call, :command, [node, "command:" <> command["name"], id]}
+      }
+    end
+  end
+
+  defp command_entries(_instance), do: []
+
+  defp enabled_hooks(%{status: :ready, declaration: %{disable_hooks: disabled}} = instance),
+    do: instance |> refs("hooks", :hook_id) |> Enum.reject(&(&1.hook_id in disabled))
+
+  defp enabled_hooks(_instance), do: []
+
+  # Hook and listener refs share one shape; `id_key` names the id field.
+  defp refs(%{node: node, declaration: %{id: id}, install: %{manifest: manifest}}, kind, id_key) do
+    for entry <- manifest[kind] do
+      %{
+        id_key => entry["id"],
+        plugin_id: id,
+        event: entry["event"],
+        timeout: entry["timeout"],
+        node: node
+      }
+    end
+  end
 
   defp safety(state, scope_keys) do
     project = Enum.find(scope_keys, &(&1 != @global))
@@ -599,19 +745,19 @@ defmodule Yach.Plugins do
   # Names must not collide with built-ins, reserved words, or any plugin some
   # session would see alongside this one: a global plugin is visible in every
   # project, a project plugin sees the globals and its own project.
-  defp check_names(state, {scope, id}, tools, commands) do
+  defp check_names(state, %{key: {scope, id}, install: %{manifest: manifest}}) do
     builtin_tools = Enum.map(Yach.Tool.Registry.list(), & &1.spec.name)
 
     builtin_commands =
       Enum.map(Yach.Command.Registry.list(), & &1.name) ++ Yach.Command.Registry.reserved()
 
     others =
-      for {{other_scope, other_id}, %{install: %{manifest: manifest}, status: status}} <-
+      for {{other_scope, other_id}, %{install: %{manifest: other}, status: status}} <-
             state.instances,
           other_id != id,
           status in [:ready, :booting],
           scope == @global or other_scope in [@global, scope],
-          do: manifest
+          do: other
 
     mcp_tools =
       for {key, name} <-
@@ -621,25 +767,23 @@ defmodule Yach.Plugins do
           scope == @global or key in [@global, scope],
           do: name
 
-    taken_tools =
-      builtin_tools ++
-        mcp_tools ++ Enum.flat_map(others, &Enum.map(&1["tools"], fn t -> t["name"] end))
+    taken_tools = builtin_tools ++ mcp_tools ++ Enum.flat_map(others, &names(&1["tools"]))
+    taken_commands = builtin_commands ++ Enum.flat_map(others, &names(&1["commands"]))
 
-    taken_commands =
-      builtin_commands ++ Enum.flat_map(others, &Enum.map(&1["commands"], fn c -> c["name"] end))
-
-    case {Enum.filter(tools, &(&1 in taken_tools)),
-          Enum.filter(commands, &(&1 in taken_commands))} do
+    case {Enum.filter(names(manifest["tools"]), &(&1 in taken_tools)),
+          Enum.filter(names(manifest["commands"]), &(&1 in taken_commands))} do
       {[], []} -> :ok
       {tools, []} -> {:error, "tool names already taken: #{Enum.join(tools, ", ")}"}
       {_, commands} -> {:error, "command names already taken: #{Enum.join(commands, ", ")}"}
     end
   end
 
+  defp names(entries), do: Enum.map(entries, & &1["name"])
+
   ## Helpers
 
   defp source(declaration), do: %{"dep" => inspect(declaration.dep)}
-  defp yach_version, do: :yach |> Application.spec(:vsn) |> to_string()
+  defp now, do: System.monotonic_time(:millisecond)
 
   defp publish(state) do
     for scope_key <- Map.keys(state.scopes) do

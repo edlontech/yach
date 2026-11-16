@@ -6,10 +6,10 @@ defmodule Yach.Hooks do
   `Yach.Permissions` is appended last for `before_tool_call` when the
   snapshot enables safety. Every hook runs in its own linked task with its
   declared timeout: remote hooks through `Yach.Plugin.Call`, local ones
-  through `Task.async`. A `{:continue, payload}` may change only the event's
-  mutable fields and, for tools, the new arguments must satisfy the tool's
-  schema. Veto, error, crash, bad return or timeout stops the chain and the
-  action fails closed.
+  through `Task.async`. A `{:continue, changes}` holds only the fields to
+  replace, which must be among the event's mutable fields, and for tools the
+  new arguments must satisfy the tool's schema. Veto, error, crash, bad
+  return or timeout stops the chain and the action fails closed.
   """
 
   alias Yach.Error.Hook.Denied
@@ -107,8 +107,8 @@ defmodule Yach.Hooks do
         :ok ->
           {:cont, {:ok, payload, last}}
 
-        {:continue, next} ->
-          continue(hook, payload, next, mutable, validate)
+        {:continue, changes} when is_map(changes) ->
+          continue(hook, payload, changes, mutable, validate)
 
         {:deny, reason} when is_binary(reason) ->
           {:halt, {:error, %Denied{hook_id: hook.hook_id, reason: reason}}}
@@ -126,10 +126,13 @@ defmodule Yach.Hooks do
     end)
   end
 
-  defp continue(hook, payload, next, mutable, validate) do
+  defp continue(hook, payload, changes, mutable, validate) do
+    next = Map.merge(payload, changes)
+
     cond do
-      not is_map(next) or Map.drop(next, mutable) != Map.drop(payload, mutable) ->
-        {:halt, {:error, %Failed{hook_id: hook.hook_id, reason: "changed immutable field"}}}
+      (fixed = Map.keys(changes) -- mutable) != [] ->
+        reason = "cannot change #{Enum.map_join(fixed, ", ", &to_string/1)}"
+        {:halt, {:error, %Failed{hook_id: hook.hook_id, reason: reason}}}
 
       (reason = validate.(next)) != :ok ->
         {:halt, {:error, %Failed{hook_id: hook.hook_id, reason: reason}}}

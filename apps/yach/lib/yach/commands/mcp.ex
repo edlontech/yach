@@ -100,7 +100,7 @@ defmodule Yach.Commands.MCP do
   defp outcome_text(id, {:login_failed, message}), do: "sign-in to #{id} failed: #{message}"
 
   defp list(context) do
-    case Catalog.servers(Yach.Plugins.scope_keys(context.cwd)) do
+    case Catalog.servers(Yach.ProjectTrust.scope_keys(context.cwd)) do
       [] -> Yach.UI.notify(context, "no MCP servers declared")
       servers -> Yach.UI.notify(context, Enum.map_join(servers, "\n", &line/1))
     end

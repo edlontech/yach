@@ -1,7 +1,13 @@
 defmodule YachTui.PluginCLI do
   @moduledoc """
   The `yach plugins` command line: `install`, `update <id>` and `list`, each
-  with an optional `--cwd DIR` (default: the current directory).
+  with an optional `--cwd DIR` (default: the current directory). The release
+  runs it as `yach plugins ...` and a checkout as `mix yach plugins ...`.
+
+  `install` builds every declared plugin that is not installed yet, `update`
+  rebuilds one against fresh dependencies and `list` prints each plugin's
+  scope and status. Starting the application also boots the installed global
+  plugins.
 
   When `DIR/.yach/plugins.exs` exists and the project is not trusted, it asks
   on the terminal before granting trust; declining continues with global
@@ -65,6 +71,7 @@ defmodule YachTui.PluginCLI do
       else: {:error, "some plugins failed to build"}
   end
 
+  defp report({:error, :unknown_plugin}), do: {:error, "plugins: no such plugin is declared"}
   defp report({:error, reason}), do: {:error, "plugins: #{inspect(reason)}"}
 
   defp result_line(id, :ok), do: "#{id}: installed"

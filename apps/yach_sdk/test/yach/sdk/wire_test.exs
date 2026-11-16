@@ -36,7 +36,8 @@ defmodule Yach.SDK.WireTest do
                },
                %{"id" => "slow_listener", "event" => "turn_finished", "timeout" => 100}
              ],
-             "skills" => ["test/support/skills"]
+             "skills" => ["test/support/skills"],
+             "agents" => []
            }
 
     assert callbacks == %{
@@ -61,16 +62,16 @@ defmodule Yach.SDK.WireTest do
     Wire.export_manifest(Bad)
   end
 
-  test "exports optional agent directories and validates their wire shape" do
+  test "exports agent directories, and every key even from an empty manifest" do
     assert {:ok, wire, %{}} = export(%{agents: ["agents"]})
     assert wire["agents"] == ["agents"]
-    assert Wire.validate_manifest(wire) == {:ok, wire}
+
+    assert {:ok, empty, %{}} = export(%{})
+    assert Map.keys(empty) == ~w(agents commands hooks listeners skills tools)
+    assert Enum.all?(Map.values(empty), &(&1 == []))
 
     assert {:error, ["manifest agents must be a list"]} = export(%{agents: "agents"})
     assert {:error, ["manifest agents must be strings"]} = export(%{agents: [1]})
-    assert {:error, [_]} = Wire.validate_manifest(Map.put(wire, "agents", "agents"))
-    assert {:error, [_]} = Wire.validate_manifest(Map.put(wire, "agents", [1]))
-    assert {:error, [_]} = Wire.validate_manifest(Map.put(wire, "agents", nil))
   end
 
   test "rejects duplicate hook ids, unknown events and unknown keys" do
@@ -115,42 +116,23 @@ defmodule Yach.SDK.WireTest do
     assert Yach.Hook.mutable_fields("before_compact") == ["summary", "instructions"]
   end
 
-  test "validate_manifest/1 accepts the exported shape and rejects atoms and closures" do
-    {:ok, wire, _} = Wire.export_manifest(FixturePlugin)
-    assert Wire.validate_manifest(wire) == {:ok, wire}
-
-    assert {:error, [_ | _]} =
-             Wire.validate_manifest(put_in(wire, ["hooks"], [%{"id" => :policy}]))
-
-    assert {:error, [_ | _]} = Wire.validate_manifest(Map.put(wire, "extra", 1))
-    assert {:error, [_ | _]} = Wire.validate_manifest(put_in(wire, ["skills"], [fn -> 1 end]))
-    assert {:error, [_ | _]} = Wire.validate_manifest("nope")
+  defmodule AtomParams do
+    def spec, do: %{name: "t", description: "d", parameters: %{type: "object"}}
+    def call(_arguments, _context), do: {:ok, ""}
   end
 
-  test "validate_manifest/1 rejects missing manifest keys and entry fields" do
-    {:ok, wire, _} = Wire.export_manifest(FixturePlugin)
+  defmodule SpacedCommand do
+    def name, do: "two words"
+    def description, do: "d"
+    def call(_args, _context), do: :ok
+  end
 
-    for key <- ["tools", "commands", "hooks", "listeners", "skills"] do
-      assert {:error, ["manifest #{key} is missing"]} ==
-               Wire.validate_manifest(Map.delete(wire, key))
-    end
+  test "rejects tool parameters that are not JSON data and unroutable command names" do
+    assert {:error, ["tool t parameters must be JSON data with string keys"]} =
+             export(%{tools: [AtomParams]})
 
-    [tool] = wire["tools"]
-    [hook | hooks] = wire["hooks"]
-
-    assert {:error, ["entry strict must be boolean"]} =
-             Wire.validate_manifest(%{wire | "tools" => [Map.delete(tool, "strict")]})
-
-    assert {:error, ["entry timeout must be integer"]} =
-             Wire.validate_manifest(%{wire | "hooks" => [Map.delete(hook, "timeout") | hooks]})
-
-    [listener | listeners] = wire["listeners"]
-
-    assert {:error, ["unknown listener event"]} =
-             Wire.validate_manifest(%{
-               wire
-               | "listeners" => [%{listener | "event" => "before_tool_call"} | listeners]
-             })
+    assert {:error, ["command name \"two words\" must be one word" <> _]} =
+             export(%{commands: [SpacedCommand]})
   end
 
   test "results round-trip through encode and decode" do

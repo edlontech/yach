@@ -48,6 +48,10 @@ defmodule Yach.SDK.FixturePlugin do
     @impl true
     def call(%{"text" => "raise"}, _ctx), do: raise("fixture boom")
     def call(%{"text" => "sleep"}, _ctx), do: Process.sleep(:infinity)
+
+    def call(%{"text" => "context"}, ctx),
+      do: {:ok, ctx |> Map.keys() |> Enum.sort() |> Enum.join(",")}
+
     def call(%{"text" => text}, _ctx), do: {:ok, text}
   end
 
@@ -105,8 +109,8 @@ defmodule Yach.SDK.FixturePlugin do
     def call("before_tool_call", %{"arguments" => %{"text" => "deny"}}, _ctx),
       do: {:deny, "fixture policy denies"}
 
-    def call("before_tool_call", %{"arguments" => %{"text" => text}} = payload, _ctx),
-      do: {:continue, put_in(payload, ["arguments", "text"], String.upcase(text))}
+    def call("before_tool_call", %{"arguments" => %{"text" => text} = arguments}, _ctx),
+      do: {:continue, %{"arguments" => %{arguments | "text" => String.upcase(text)}}}
 
     def call(_event, _payload, _ctx), do: :ok
   end

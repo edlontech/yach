@@ -152,7 +152,7 @@ defmodule Yach.Session.Server do
       }
     )
 
-    if is_nil(session.parent_session_id), do: Yach.Plugins.reload(session.cwd)
+    if is_nil(session.parent_session_id), do: reload_plugins(session.cwd)
     Yach.Plugins.subscribe(session.cwd)
     data = refresh_listeners(data)
 
@@ -1174,7 +1174,7 @@ defmodule Yach.Session.Server do
 
   defp handle_common(_state, :info, {:plugins, :restarted}, data) do
     cwd = data.session.cwd
-    Task.Supervisor.start_child(data.tasks, fn -> Yach.Plugins.reload(cwd) end)
+    Task.Supervisor.start_child(data.tasks, fn -> reload_plugins(cwd) end)
     {:keep_state, data}
   end
 
@@ -1318,7 +1318,8 @@ defmodule Yach.Session.Server do
   # `opts` holds `:kind`, `:effort`, `:extra` (messages appended to the
   # outgoing history only, never persisted) and `:tool_choice`.
   defp prepare_request(session, rows, model, stream, context, opts) do
-    with {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
+    with :ok <- Yach.Plugins.await_installs(context.cwd),
+         {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
          specs =
            snapshot.tools |> Enum.map(& &1.spec) |> Enum.filter(&allowed_tool?(session, &1.name)),
          system_prompt =
@@ -1928,6 +1929,12 @@ defmodule Yach.Session.Server do
 
   # Panels belong to the root session, which teammates reach as their
   # `ui_server`; a teammate's own server only sees them when the root is down.
+  # Declared plugins that are not built yet are built in the background.
+  defp reload_plugins(cwd) do
+    Yach.Plugins.reload(cwd)
+    Yach.Plugins.install_missing(cwd)
+  end
+
   defp panel_action(%{session: %{parent_session_id: parent}} = data, _args, _by)
        when not is_nil(parent),
        do: {data, {:error, "panels unavailable: root session not running"}}

@@ -17,9 +17,11 @@ defmodule Yach.SDK.Bootstrap do
     with true <-
            app =~ ~r/\A[a-z][a-z0-9_]*\z/ ||
              {:error, error("unknown_app", "invalid application name")},
-         {:ok, app_atom} <- find_app(app),
-         {:ok, _started} <- start(app_atom),
-         {:ok, module} <- manifest_module(app_atom),
+         # The name was checked above and this is the plugin's own node.
+         atom = String.to_atom(app),
+         :ok <- load(atom),
+         {:ok, _started} <- start(atom),
+         {:ok, module} <- manifest_module(atom),
          {:ok, wire, callbacks} <- export(module) do
       :persistent_term.put(@callbacks_key, callbacks)
 
@@ -36,25 +38,11 @@ defmodule Yach.SDK.Bootstrap do
   @spec callbacks() :: %{String.t() => module()}
   def callbacks, do: :persistent_term.get(@callbacks_key, %{})
 
-  defp find_app(app) do
-    loaded = Application.loaded_applications() |> Enum.map(&elem(&1, 0))
-
-    case Enum.find(loaded, &(Atom.to_string(&1) == app)) || code_path_app(app) do
-      nil -> {:error, error("unknown_app", "no application named #{app} on this node")}
-      atom -> {:ok, atom}
-    end
-  end
-
-  defp code_path_app(app) do
-    files = Enum.map(:code.get_path(), &Path.join(to_string(&1), app <> ".app"))
-
-    with file when is_binary(file) <- Enum.find(files, &File.regular?/1),
-         {:ok, [{:application, atom, _}]} <- :file.consult(String.to_charlist(file)),
-         true <- Atom.to_string(atom) == app do
-      Application.load(atom)
-      atom
-    else
-      _ -> nil
+  defp load(app) do
+    case Application.load(app) do
+      :ok -> :ok
+      {:error, {:already_loaded, ^app}} -> :ok
+      {:error, _} -> {:error, error("unknown_app", "no application named #{app} on this node")}
     end
   end
 
