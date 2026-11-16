@@ -21,9 +21,19 @@ defmodule Yach.Umbrella.MixProject do
       yach: [
         include_executables_for: [:unix],
         applications: [yach: :permanent, yach_sdk: :permanent, yach_tui: :permanent],
-        overlays: ["rel/overlays"]
+        overlays: ["rel/overlays"],
+        steps: [:assemble, &copy_start_clean/1]
       ]
     ]
+  end
+
+  # Plugin peers and builds boot with `-boot start_clean` from the toolchain
+  # root, whose `bin/` links the release's `bin/`. Mix releases do not ship
+  # OTP's kernel+stdlib `bin/start_clean.boot`, so copy it in.
+  defp copy_start_clean(release) do
+    boot = Path.join([to_string(:code.root_dir()), "bin", "start_clean.boot"])
+    File.cp!(boot, Path.join([release.path, "bin", "start_clean.boot"]))
+    release
   end
 
   defp deps do
