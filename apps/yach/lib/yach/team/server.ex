@@ -84,6 +84,7 @@ defmodule Yach.Team.Server do
 
   @statuses %{completed: :done, budget_exhausted: :partial, error: :failed, cancelled: :cancelled}
 
+  @doc "Starts the team server, registered under `team_id`."
   def start_link(team_id),
     do: GenServer.start_link(__MODULE__, team_id, name: Registry.via({:team, team_id}))
 

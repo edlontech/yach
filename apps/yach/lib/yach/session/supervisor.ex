@@ -4,11 +4,13 @@ defmodule Yach.Session.Supervisor do
 
   alias Yach.Session.Registry
 
+  @doc "Starts the session supervision tree, registered under the session id."
   def start_link(opts) do
     session = Keyword.fetch!(opts, :session)
     Supervisor.start_link(__MODULE__, opts, name: Registry.via({:supervisor, session.id}))
   end
 
+  @doc "Returns a temporary child specification so a stopped session tree is not restarted by its parent."
   def child_spec(opts), do: super(opts) |> Map.put(:restart, :temporary)
 
   @impl true

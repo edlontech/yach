@@ -1,6 +1,6 @@
 defmodule YachTui.UsageView do
   @moduledoc """
-  State of the `/usage` popup: the active tab over a `Yach.Usage.report/0`,
+  State of the `/usage` popup: the active tab over a `t:Yach.Usage.report/0`,
   plus the label and number formatting the view renders. Changing the period
   fetches a new report; the tab survives the reload.
   """

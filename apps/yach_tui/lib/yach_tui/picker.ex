@@ -1,6 +1,8 @@
 defmodule YachTui.Picker do
   @moduledoc """
-  A modal list of `{label, value}` items: sessions for `/resume` and, only
+  A filterable modal list of `{label, value}` items for terminal client commands.
+
+  Shows sessions for `/resume` and, only
   those of the current project, `/sessions` (`project_sessions`), persisted
   messages for `/fork`, models for `/models`, skills for `/skills` (showing
   and toggling their enabled state), the session's tools for `/tools`, MCP
@@ -644,6 +646,7 @@ defmodule YachTui.Picker do
   def plain(%Text{lines: lines}),
     do: Enum.map_join(lines, "\n", fn line -> Enum.map_join(line.spans, & &1.content) end)
 
+  @doc "Returns the picker with its selection moved up or down, skipping headers and stopping at the ends."
   @spec move(t(), :up | :down) :: t()
   def move(picker, :up), do: %{picker | selected: step(picker, -1) || picker.selected}
   def move(picker, :down), do: %{picker | selected: step(picker, 1) || picker.selected}
@@ -724,6 +727,7 @@ defmodule YachTui.Picker do
     %{picker | items: items, selected: 0}
   end
 
+  @doc "Returns the value of the selected row, or `nil` when no row exists at the selection."
   @spec selected_value(t()) :: term() | nil
   def selected_value(picker) do
     case Enum.at(picker.items, picker.selected) do

@@ -63,9 +63,9 @@ defmodule Yach.Event do
   an armed skill is applied to a starting turn.
 
   `:compaction_started` has `%{reason: :auto | :manual | :overflow}`.
-  `:compaction_finished` has `%{reason: :auto | :manual | :overflow,
-  outcome: :ok | :cancelled | {:error, Exception.t()},
-  tokens_before: non_neg_integer() | nil}`. A successful compaction's marker
+  `:compaction_finished` has `reason` (as above), `outcome` (`:ok`,
+  `:cancelled` or `{:error, Exception.t()}`) and `tokens_before`
+  (`non_neg_integer() | nil`). A successful compaction's marker
   row arrives as a `:message` event before `:compaction_finished`.
   """
 

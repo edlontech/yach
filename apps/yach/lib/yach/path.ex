@@ -12,6 +12,7 @@ defmodule Yach.Path do
 
   @max_links 40
 
+  @doc "Resolves `path` relative to `cwd` through symlinks, allowing missing components; returns `{:ok, path}` or a filesystem or symlink-loop error."
   @spec resolve(Path.t(), Path.t()) :: {:ok, Path.t()} | {:error, :loop | File.posix()}
   def resolve(path, cwd) do
     [root | components] = path |> Path.absname(cwd) |> Path.split()

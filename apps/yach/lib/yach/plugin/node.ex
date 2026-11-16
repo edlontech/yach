@@ -25,6 +25,7 @@ defmodule Yach.Plugin.Node do
           catalog: pid() | atom()
         }
 
+  @doc "Starts the owner for the required `:instance`, booting its plugin peer asynchronously."
   def start_link(opts), do: GenServer.start_link(__MODULE__, Keyword.fetch!(opts, :instance))
 
   @impl true

@@ -65,7 +65,7 @@ defmodule Yach.Auth.Claude.OAuth do
   request.
   """
   @spec exchange(session(), %{String.t() => String.t()}) ::
-          {:ok, Credential.t()} | {:error, OAuthFailed.t()}
+          {:ok, Credential.t()} | {:error, %OAuthFailed{}}
   def exchange(_session, %{"error" => code} = params),
     do: {:error, OAuthFailed.exception(reason: params["error_description"] || code, code: code)}
 
@@ -92,7 +92,7 @@ defmodule Yach.Auth.Claude.OAuth do
     do: {:error, OAuthFailed.exception(reason: "callback is missing the code or state")}
 
   @doc "Refreshes a credential; a response without a new refresh token keeps the old one."
-  @spec refresh(Credential.t()) :: {:ok, Credential.t()} | {:error, OAuthFailed.t()}
+  @spec refresh(Credential.t()) :: {:ok, Credential.t()} | {:error, %OAuthFailed{}}
   def refresh(%Credential{} = credential) do
     grant(
       %{

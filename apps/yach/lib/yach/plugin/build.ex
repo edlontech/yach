@@ -25,6 +25,7 @@ defmodule Yach.Plugin.Build do
 
   @type result :: %{digest: String.t(), manifest: map()}
 
+  @doc "Returns the plugin artifact directory under `home` without creating it."
   @spec artifacts_dir(Path.t()) :: Path.t()
   def artifacts_dir(home), do: Path.join([home, ".yach", "plugins", "artifacts"])
 

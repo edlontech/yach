@@ -64,6 +64,7 @@ defmodule Yach.Session.History do
     |> with_cte("chain", as: ^union_all(chain, ^recursion))
   end
 
+  @doc "Returns tool calls without matching results in the supplied chronological message history."
   @spec orphaned_tool_calls([Message.t()]) :: [Sycophant.ToolCall.t()]
   def orphaned_tool_calls(rows) do
     {open, orphans} =

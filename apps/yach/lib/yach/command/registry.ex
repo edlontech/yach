@@ -16,6 +16,7 @@ defmodule Yach.Command.Registry do
 
   @reserved ~w(new sessions resume fork models skills usage settings thinking agents jobs panels diff login logout quit help)
 
+  @doc "Returns the unique-key command registry child specification, using `:name` when supplied."
   @spec child_spec(keyword()) :: Supervisor.child_spec()
   def child_spec(opts) do
     Registry.child_spec(keys: :unique, name: Keyword.get(opts, :name, __MODULE__))

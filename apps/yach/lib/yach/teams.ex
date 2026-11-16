@@ -12,6 +12,7 @@ defmodule Yach.Teams do
 
   alias Yach.Session.Registry
 
+  @doc "Starts the dynamic supervisor for team supervision trees, registered under its module name."
   def start_link(opts), do: DynamicSupervisor.start_link(__MODULE__, opts, name: __MODULE__)
 
   @impl true

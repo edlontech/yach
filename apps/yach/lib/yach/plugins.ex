@@ -1,6 +1,6 @@
 defmodule Yach.Plugins do
   @moduledoc """
-  The plugin catalog: expected manifests, instance readiness and routing.
+  Tracks expected plugin manifests, instance readiness and routing.
 
   One instance exists per declaration per scope (`"global"` or
   `"project:<root>"`). An instance with a matching installation row gets a
@@ -55,6 +55,7 @@ defmodule Yach.Plugins do
           commands: [Yach.Command.Entry.t()]
         }
 
+  @doc "Starts the plugin catalog, registered under its module name."
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
   @doc """
@@ -118,6 +119,7 @@ defmodule Yach.Plugins do
     })
   end
 
+  @doc "Lists plugins visible from `cwd` with their scope, status and failure reason; returns `[]` when the catalog is unavailable."
   @spec list(Path.t()) :: [
           %{id: String.t(), scope: :global | :project, status: atom(), reason: String.t() | nil}
         ]
@@ -195,10 +197,12 @@ defmodule Yach.Plugins do
     }
   end
 
+  @doc "Restarts an installed plugin visible from `cwd`, clearing its retry history; returns `:ok` or an error if it cannot be restarted."
   @spec restart(Path.t(), String.t()) ::
           :ok | {:error, :unknown_plugin | :needs_install | :catalog_unavailable}
   def restart(cwd, id), do: call({:restart, scope_keys(cwd), id}, {:error, :catalog_unavailable})
 
+  @doc "Returns the project PubSub topic for plugin changes at `cwd`."
   @spec topic(Path.t()) :: String.t()
   def topic(cwd), do: "plugins:" <> ProjectTrust.scope_key(cwd)
 

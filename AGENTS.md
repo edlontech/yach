@@ -28,6 +28,7 @@ mix deps.get                 # Install dependencies
 mix format                   # Format umbrella source files
 mix format --check-formatted # Check formatting
 mix test                     # Run the default, non-integration suite
+mix docs                     # Build API docs and guides into doc/
 mix yach                     # Start the terminal client
 ```
 
@@ -41,5 +42,5 @@ Integration tests run with `mix test --only integration` and configured provider
 - Preserve supervision, session recovery, and runtime/client separation when changing execution flows.
 - Keep permission and project-trust checks intact. Tool dispatch guards are not an OS sandbox.
 - Add focused regression tests for bug fixes and behavior changes. Report which checks ran and which were skipped.
-- Update `README.md` when changing user-facing commands, configuration, or behavior.
+- Update the relevant guide in `guides/` when changing user-facing commands, configuration, or behavior. Keep `README.md` short: an overview, quick start and links to the guides. New guides must be added to `docs/0` in the root `mix.exs`.
 - This checkout uses colocated Jujutsu and Git. Prefer `jj` for history changes; do not commit or push unless requested.

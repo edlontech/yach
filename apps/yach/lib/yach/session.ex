@@ -20,9 +20,11 @@ defmodule Yach.Session do
   @spec parse_effort(String.t() | nil) :: reasoning_effort() | nil
   def parse_effort(text), do: Enum.find(@efforts, &(Atom.to_string(&1) == text))
 
+  @doc "Subscribes the caller to events for session `id`, returning `:ok`."
   @spec subscribe(String.t()) :: :ok
   def subscribe(id), do: PubSub.subscribe(id)
 
+  @doc "Unsubscribes the caller from events for session `id`, returning `:ok`."
   @spec unsubscribe(String.t()) :: :ok
   def unsubscribe(id), do: PubSub.unsubscribe(id)
 
@@ -118,6 +120,7 @@ defmodule Yach.Session do
   @spec attach_client(String.t()) :: {:ok, String.t()} | {:error, SessionNotFound.t()}
   def attach_client(id), do: call(id, :attach_client)
 
+  @doc "Detaches the calling client and cancels its open UI requests, returning `:ok` or a session-not-found error."
   @spec detach_client(String.t()) :: :ok | {:error, SessionNotFound.t()}
   def detach_client(id), do: call(id, :detach_client)
 
@@ -134,15 +137,19 @@ defmodule Yach.Session do
           :ok | {:error, :unknown_request | SessionNotFound.t()}
   def ui_reply(id, request_id, result), do: call(id, {:ui_reply, request_id, result})
 
+  @doc "Cancels the current turn or compaction and descendant turns, returning `:ok` or a session-not-found error."
   @spec cancel(String.t()) :: :ok | {:error, SessionNotFound.t()}
   def cancel(id), do: call(id, :cancel)
 
+  @doc "Returns the session's current message history, oldest first, or a session-not-found error."
   @spec history(String.t()) :: [Yach.Store.Message.t()] | {:error, SessionNotFound.t()}
   def history(id), do: call(id, :history)
 
+  @doc "Returns the session state atom or a session-not-found error."
   @spec status(String.t()) :: atom() | {:error, SessionNotFound.t()}
   def status(id), do: call(id, :status)
 
+  @doc "Returns session identity, team membership, model, working directory and permission and reasoning settings, or a session-not-found error."
   @spec info(String.t()) ::
           %{
             id: String.t(),

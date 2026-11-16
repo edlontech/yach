@@ -1,6 +1,6 @@
 defmodule Yach.MCP.Catalog do
   @moduledoc """
-  The MCP catalog: declared servers per scope, their cached tool catalogs and
+  Tracks declared MCP servers per scope, their cached tool catalogs and
   the registry entries that make them callable.
 
   `reload/1` reads the global config (`<home>/.yach/mcp.exs`,
@@ -71,6 +71,7 @@ defmodule Yach.MCP.Catalog do
         }
   @type tool_row :: %{name: String.t(), description: String.t(), enabled: boolean()}
 
+  @doc "Starts the MCP catalog, registered under `:name` or its module name."
   def start_link(opts),
     do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
@@ -177,6 +178,7 @@ defmodule Yach.MCP.Catalog do
         ]
   def search(scope_keys, query), do: call({:search, scope_keys, query}, [])
 
+  @doc "Returns the cached specification and annotations for `<server>__<tool>` visible from `scope_keys`, or `:error` when not found or unavailable."
   @spec describe([scope_key()], String.t()) ::
           {:ok, %{spec: Yach.Tool.specification(), annotations: map()}} | :error
   def describe(scope_keys, name), do: call({:describe, scope_keys, name}, :error)

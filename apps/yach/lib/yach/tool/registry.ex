@@ -16,6 +16,7 @@ defmodule Yach.Tool.Registry do
 
   alias Yach.Tool.Entry
 
+  @doc "Returns the unique-key tool registry child specification, using `:name` when supplied."
   @spec child_spec(keyword()) :: Supervisor.child_spec()
   def child_spec(opts) do
     Registry.child_spec(keys: :unique, name: Keyword.get(opts, :name, __MODULE__))

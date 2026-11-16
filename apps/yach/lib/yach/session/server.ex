@@ -20,7 +20,7 @@ defmodule Yach.Session.Server do
   alias Yach.Tools.Jobs
 
   defmodule Data do
-    @moduledoc false
+    @moduledoc "The `gen_statem` data of one session server."
     # The GenStateMachine state of one session lives in a single flat struct on
     # purpose: every handler matches it directly, so grouping the fields would
     # add indirection without removing any state.

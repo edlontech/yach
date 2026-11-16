@@ -9,7 +9,10 @@ defmodule Yach.Umbrella.MixProject do
       start_permanent: Mix.env() == :prod,
       dialyzer: [plt_add_apps: [:mix]],
       releases: releases(),
-      deps: deps()
+      deps: deps(),
+      name: "Yach",
+      source_url: "https://github.com/edlontech/yach",
+      docs: docs()
     ]
   end
 
@@ -29,9 +32,110 @@ defmodule Yach.Umbrella.MixProject do
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:doctor, "~> 0.22", only: :dev},
       {:ex_check, "~> 0.16", only: [:dev, :test], runtime: false},
+      {:ex_doc, "~> 0.40", only: :dev, runtime: false},
       {:mix_audit, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:oeditus_credo, "~> 0.8", only: [:dev], runtime: false},
       {:recode, "~> 0.8", only: [:dev, :test], runtime: false}
+    ]
+  end
+
+  @guides [
+    introduction: [
+      {"guides/getting-started.md", title: "Getting Started"},
+      {"guides/using-the-tui.md", title: "Using the TUI"},
+      {"guides/configuration.md", title: "Configuration"},
+      {"guides/models-and-sign-in.md", title: "Models and Sign-in"}
+    ],
+    features: [
+      {"guides/permissions.md", title: "Permissions"},
+      {"guides/agents.md", title: "Agents"},
+      {"guides/panels.md", title: "Panels"},
+      {"guides/background-jobs.md", title: "Background Jobs"},
+      {"guides/codemode.md", title: "Codemode"},
+      {"guides/mcp.md", title: "MCP Servers"}
+    ],
+    plugins: [
+      {"guides/plugins.md", title: "Plugins"},
+      {"guides/writing-plugins.md", title: "Writing Plugins"}
+    ]
+  ]
+
+  defp docs do
+    guides = Enum.flat_map(@guides, &elem(&1, 1))
+    group = fn key -> Enum.map(@guides[key], &elem(&1, 0)) end
+
+    [
+      main: "readme",
+      extras: [{"README.md", title: "Overview"} | guides],
+      groups_for_extras: [
+        Introduction: group.(:introduction),
+        Features: group.(:features),
+        Plugins: group.(:plugins)
+      ],
+      groups_for_modules: [
+        "Plugin SDK": [
+          Yach.Plugin,
+          Yach.Tool,
+          Yach.Command,
+          Yach.Hook,
+          Yach.Listener,
+          Yach.UI,
+          Yach.SDK,
+          Yach.SDK.Session
+        ],
+        Sessions: [
+          Yach.Sessions,
+          Yach.Session,
+          Yach.Event,
+          ~r/^Yach\.Session\./,
+          Yach.Instructions,
+          Yach.Todo,
+          Yach.Usage,
+          Yach.VCS
+        ],
+        "Agents and Teams": [Yach.Agent, Yach.Agents, Yach.Team, Yach.Teams, Yach.Team.Server],
+        Tools: [
+          Yach.Tools,
+          ~r/^Yach\.Tools\./,
+          ~r/^Yach\.Tool\./,
+          ~r/^Yach\.Codemode/,
+          Yach.Panel,
+          Yach.Panels
+        ],
+        Commands: [Yach.Commands, ~r/^Yach\.Commands\./, ~r/^Yach\.Command\./],
+        Hooks: [Yach.Hooks, Yach.Listeners],
+        "Permissions and Trust": [~r/^Yach\.Permissions/, Yach.ProjectTrust, Yach.Path],
+        "Models and Auth": [
+          Yach.Provider,
+          Yach.Models,
+          Yach.Prompt,
+          Yach.Prompt.Images,
+          Yach.PromptCache,
+          ~r/^Yach\.Auth\./
+        ],
+        MCP: [~r/^Yach\.MCP/],
+        Plugins: [
+          Yach.Plugins,
+          ~r/^Yach\.Plugin\./,
+          ~r/^Yach\.SDK\./,
+          Yach.Distribution,
+          Yach.Distribution.Epmd,
+          Yach.Toolchain
+        ],
+        Configuration: [Yach.Settings, Yach.Skill, Yach.Skills, Yach.Frontmatter],
+        Infrastructure: [Yach.Application, Yach.Repo, Yach.Store, ~r/^Yach\.Store\./],
+        "Terminal Client": [~r/^YachTui/],
+        Errors: [Yach.Error, ~r/^Yach\.Error\./]
+      ],
+      nest_modules_by_prefix: [
+        Yach.Error,
+        Yach.Tools,
+        Yach.Commands,
+        Yach.Store,
+        Yach.Auth,
+        Yach.Permissions,
+        YachTui
+      ]
     ]
   end
 end

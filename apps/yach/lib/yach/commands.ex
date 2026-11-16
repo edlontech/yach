@@ -13,6 +13,7 @@ defmodule Yach.Commands do
   alias Yach.Command.Entry
   alias Yach.Command.Registry
 
+  @doc "Starts the built-in command registration process, registered under its module name."
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 

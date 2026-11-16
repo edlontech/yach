@@ -26,6 +26,7 @@ defmodule YachTui.Completion do
 
   def match(_commands, _input), do: nil
 
+  @doc "Returns the completion menu with its selection moved up or down, without wrapping."
   @spec move(t(), :up | :down) :: t()
   def move(completion, :up), do: %{completion | selected: max(completion.selected - 1, 0)}
 

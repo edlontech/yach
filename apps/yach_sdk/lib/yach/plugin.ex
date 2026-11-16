@@ -13,6 +13,8 @@ defmodule Yach.Plugin do
   skill and agent directories relative to the plugin source root. Hook and listener
   timeouts default to 5 000 ms. The manifest is static: Yach reads it
   once at install time and refuses a plugin whose manifest differs at boot.
+
+  See the [Writing Plugins](writing-plugins.md) guide for a complete example.
   """
 
   @type hook :: %{

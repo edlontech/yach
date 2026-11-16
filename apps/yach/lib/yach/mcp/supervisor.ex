@@ -1,5 +1,7 @@
 defmodule Yach.MCP.Supervisor do
   @moduledoc """
+  Supervises MCP clients, server owners, HTTP pools and the catalog.
+
   The MCP subtree: the Finch pool streamable HTTP clients and OAuth discovery
   use (Anubis does not start one), the Quiver pool for OAuth token and
   registration requests (`Yach.MCP.OAuth.HTTP`), the registry naming owners and clients, one dynamic supervisor
@@ -11,6 +13,7 @@ defmodule Yach.MCP.Supervisor do
   """
   use Supervisor
 
+  @doc "Starts the MCP supervision tree, registered under its module name."
   def start_link(opts), do: Supervisor.start_link(__MODULE__, opts, name: __MODULE__)
 
   @impl true

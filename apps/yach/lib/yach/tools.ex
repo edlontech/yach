@@ -19,6 +19,7 @@ defmodule Yach.Tools do
 
   @codemode Yach.Tools.Codemode
 
+  @doc "Starts the built-in tool registration process, registered under its module name."
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 

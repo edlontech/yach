@@ -52,6 +52,7 @@ defmodule Yach.ProjectTrust do
     end
   end
 
+  @doc "Returns whether the canonical project directory is trusted; invalid directories are not trusted."
   @spec trusted?(Path.t()) :: boolean()
   def trusted?(path) do
     case canonical_root(path) do
@@ -60,11 +61,13 @@ defmodule Yach.ProjectTrust do
     end
   end
 
+  @doc "Persists trust for the canonical project directory, returning `:ok` or a path or storage error."
   @spec grant(Path.t()) :: :ok | {:error, term()}
   def grant(path) do
     with {:ok, root} <- canonical_root(path), do: Store.trust(root)
   end
 
+  @doc "Removes trust for the canonical project directory, returning `:ok` or a path or storage error."
   @spec revoke(Path.t()) :: :ok | {:error, term()}
   def revoke(path) do
     with {:ok, root} <- canonical_root(path), do: Store.untrust(root)

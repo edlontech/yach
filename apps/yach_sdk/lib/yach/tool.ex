@@ -8,6 +8,10 @@ defmodule Yach.Tool do
   ordinary map and never depends on the host's LLM library. The runtime
   converts specs for its provider.
 
+  `call/2` receives the arguments as the model sent them, decoded from JSON
+  with string keys. Yach checks only hook-rewritten arguments against
+  `parameters`, not the model's own, so match defensively.
+
   The `context` passed to `call/2` may carry `deadline_ms`, the
   `System.monotonic_time(:millisecond)` by which the call must return; a tool
   that sets its own timeouts keeps them inside it.

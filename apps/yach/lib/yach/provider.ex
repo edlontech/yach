@@ -188,7 +188,7 @@ defmodule Yach.Provider do
   defp chat_gpt_credentials(token, nil), do: %{access_token: token}
   defp chat_gpt_credentials(token, session), do: %{access_token: token, session_id: session}
 
-  @doc "Converts a plain `Yach.Tool.specification/0` into the provider's tool struct."
+  @doc "Converts a plain `t:Yach.Tool.specification/0` into the provider's tool struct."
   @spec to_sycophant(Yach.Tool.specification()) :: Sycophant.Tool.t()
   def to_sycophant(spec), do: struct(Sycophant.Tool, Map.put(spec, :function, nil))
 

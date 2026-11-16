@@ -33,6 +33,7 @@ defmodule Yach.Session.Jobs do
   @buffer_limit 100_000
   @buffer_keep 50_000
 
+  @doc "Starts the background job manager, registered under the session id."
   def start_link(opts) do
     session = Keyword.fetch!(opts, :session)
     GenServer.start_link(__MODULE__, opts, name: Registry.via({:jobs, session.id}))
@@ -48,9 +49,11 @@ defmodule Yach.Session.Jobs do
   def start_script(context, code),
     do: GenServer.call(via(context.session_id), {:script, context, code})
 
+  @doc "Returns running and retained finished jobs with their buffered output, oldest first."
   @spec list(String.t()) :: [job()]
   def list(session_id), do: GenServer.call(via(session_id), :list)
 
+  @doc "Returns `{:ok, job}` with buffered output, or `{:error, :unknown}` if the job is not retained."
   @spec output(String.t(), String.t()) :: {:ok, job()} | {:error, :unknown}
   def output(session_id, id), do: GenServer.call(via(session_id), {:output, id})
 
@@ -59,6 +62,7 @@ defmodule Yach.Session.Jobs do
   def wait(session_id, id, timeout_ms),
     do: GenServer.call(via(session_id), {:wait, id, timeout_ms}, :infinity)
 
+  @doc "Stops a running job and returns `:ok`, or an error if the job is unknown or already finished."
   @spec kill(String.t(), String.t()) :: :ok | {:error, :unknown | :finished}
   def kill(session_id, id), do: GenServer.call(via(session_id), {:kill, id})
 
