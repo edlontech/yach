@@ -138,6 +138,26 @@ defmodule Yach.Permissions.ReviewerTest do
              )
   end
 
+  @tag :tmp_dir
+  test "project review notes are appended to the reviewer policy", %{tmp_dir: cwd} do
+    :ok = Yach.Permissions.Notes.append(cwd, "allowed bash `rm -rf _build`")
+    on_exit(fn -> File.rm(Yach.Permissions.Notes.path(cwd)) end)
+
+    Mimic.stub(Yach.Provider, :request, fn _, system, _, _, _ ->
+      assert system =~ "You are Yach's read-only permission reviewer"
+      assert system =~ "## Project decisions"
+      assert system =~ "allowed bash `rm -rf _build`"
+      {:ok, Sycophant.Message.assistant(~s|{"outcome":"allow"}|)}
+    end)
+
+    assert {:ok, _} =
+             Reviewer.review(
+               %{tool: "bash", arguments: %{}},
+               %{cwd: cwd, model: "fake:m", history: []},
+               1_000
+             )
+  end
+
   test "parses strict and wrapped verdicts while rejecting unknown outcomes" do
     assert {:ok, %{outcome: :allow, risk_level: "low", rationale: rationale}} =
              Reviewer.parse_verdict(~s|{"outcome":"allow"}|)

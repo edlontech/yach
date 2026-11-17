@@ -1,6 +1,7 @@
 defmodule Yach.Permissions do
   @moduledoc "Final tool hook: yolo bypasses checks; Cedar forbids deny, permits allow, and other calls need approval. Protected writes always need a human."
   @behaviour Yach.Hook
+  alias Yach.Permissions.Notes
   alias Yach.Permissions.Policies
   alias Yach.Permissions.Request
   alias Yach.Permissions.Reviewer
@@ -88,9 +89,7 @@ defmodule Yach.Permissions do
         {:ok, "reviewer", ids, verdict.rationale}
 
       {:ok, %{outcome: :deny} = verdict} ->
-        note = "Auto-review flagged this (risk: #{verdict.risk_level}): #{verdict.rationale}"
-
-        case ask_user(request, args, context, ids, broken, note) do
+        case ask_user(request, args, context, ids, broken, verdict) do
           {{:error, :no_client}, _, _, _} ->
             reason =
               "auto-review denied (risk: #{verdict.risk_level}): #{verdict.rationale}\n" <>
@@ -108,22 +107,37 @@ defmodule Yach.Permissions do
     end
   end
 
-  defp ask_user(request, args, context, ids, broken, note \\ nil) do
-    rule = Rule.for_request(request)
+  # In auto mode decisions become review notes for the reviewer; ask mode saves exact Cedar rules.
+  defp ask_user(request, args, context, ids, broken, verdict \\ nil) do
+    notes? = context[:mode] == :auto and not Request.protected?(request)
+    rule = if notes?, do: :none, else: Rule.for_request(request)
+
+    note =
+      if verdict,
+        do: "Auto-review flagged this (risk: #{verdict.risk_level}): #{verdict.rationale}"
+
     prompt = prompt_text(request, args, note, broken)
 
     result =
-      case Yach.UI.select(context, prompt, options_for(rule), timeout: remaining(context)) do
+      case Yach.UI.select(context, prompt, options_for(rule, notes?), timeout: remaining(context)) do
         {:ok, ["Allow once"]} ->
           :ok
 
         {:ok, ["Always allow"]} when elem(rule, 0) == :ok ->
           allow_always(rule, context)
 
+        {:ok, ["Remember for this project"]} when notes? ->
+          flagged = if verdict, do: " (reviewer flagged: #{clip(verdict.rationale)})", else: ""
+          remember(context, "allowed #{action_text(request, args)}" <> flagged)
+          :ok
+
         {:ok, ["Deny"]} ->
           {:deny, "user declined"}
 
         {:ok, [text]} when is_binary(text) ->
+          if notes?,
+            do: remember(context, "denied #{action_text(request, args)}: \"#{clip(text)}\"")
+
           {:deny, "user declined: " <> text}
 
         {:error, reason} ->
@@ -136,14 +150,42 @@ defmodule Yach.Permissions do
     {result, "user", ids, nil}
   end
 
-  defp options_for(rule) do
+  defp options_for(rule, notes?) do
     always =
-      if match?({:ok, _}, rule),
-        do: [%{label: "Always allow", description: "add a rule to ~/.yach/permissions.cedar"}],
-        else: []
+      cond do
+        notes? ->
+          [
+            %{
+              label: "Remember for this project",
+              description: "add a note for the reviewer in ~/.yach/review_notes"
+            }
+          ]
+
+        match?({:ok, _}, rule) ->
+          [%{label: "Always allow", description: "add a rule to ~/.yach/permissions.cedar"}]
+
+        true ->
+          []
+      end
 
     [%{label: "Allow once"}] ++ always ++ [%{label: "Deny"}]
   end
+
+  defp remember(context, entry) do
+    case Notes.append(context.cwd, entry) do
+      :ok -> :ok
+      {:error, error} -> Yach.UI.notify(context, "could not save review note: " <> message(error))
+    end
+  end
+
+  defp action_text(%{context: %{"command" => command}}, _), do: "bash `#{clip(command)}`"
+
+  defp action_text(%{resource: %{id: tool}, context: %{"path" => path}}, _),
+    do: "#{tool} `#{clip(path)}`"
+
+  defp action_text(%{resource: %{id: tool}}, args), do: "#{tool} `#{clip(JSON.encode!(args))}`"
+
+  defp clip(text), do: text |> String.replace(~r/\s+/, " ") |> String.slice(0, 300)
 
   defp allow_always(rule, context) do
     {:ok, text} = rule

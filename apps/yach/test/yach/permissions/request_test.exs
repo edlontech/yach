@@ -88,6 +88,14 @@ defmodule Yach.Permissions.RequestTest do
     assert request.context["inside_project"]
   end
 
+  test "review notes are protected control files", %{tmp_dir: cwd} do
+    path = Yach.Permissions.Notes.path("/elsewhere/project")
+
+    assert Request.protected?(
+             Request.build("write", %{"path" => path}, %{cwd: cwd, session_id: "s"})
+           )
+  end
+
   test "classification and generated contexts validate against the shipped schema", %{
     tmp_dir: cwd
   } do

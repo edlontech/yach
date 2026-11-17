@@ -91,11 +91,18 @@ defmodule Yach.Permissions.Request do
     paths =
       global ++ project ++ [Path.join(home, ".config/mcp/mcp.json"), Path.join(cwd, ".mcp.json")]
 
-    Enum.any?(paths, fn path ->
-      case Yach.Path.resolve(path, cwd) do
-        {:ok, target} -> String.downcase(target) == String.downcase(resolved)
+    notes =
+      case Yach.Path.resolve(Yach.Permissions.Notes.dir(), cwd) do
+        {:ok, dir} -> Yach.Path.within?(String.downcase(resolved), String.downcase(dir))
         {:error, _} -> false
       end
-    end)
+
+    notes or
+      Enum.any?(paths, fn path ->
+        case Yach.Path.resolve(path, cwd) do
+          {:ok, target} -> String.downcase(target) == String.downcase(resolved)
+          {:error, _} -> false
+        end
+      end)
   end
 end

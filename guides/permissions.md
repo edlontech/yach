@@ -91,7 +91,8 @@ when { context has agent && context.agent == "researcher" };
 current project: the exact shell command, the resolved write path, or the MCP
 tool name. Generated rules never use prefixes. Compound commands and
 protected writes cannot be saved. If saving fails, the call is allowed once
-and a notice tells you why.
+and a notice tells you why. In auto mode the dialog offers **Remember for this
+project** instead; see [Review notes](#review-notes).
 
 ## Protected files
 
@@ -100,6 +101,7 @@ human, even when a rule permits them:
 
 - `permissions.cedar`, `plugins.exs`, `mcp.exs`, `auto_review.md` and
   `AGENTS.md` under `~/.yach` or a project's `.yach`,
+- anything under `~/.yach/review_notes`,
 - `~/.config/mcp/mcp.json` and `<project>/.mcp.json`.
 
 Case variants count too. This does not catch writes made through `bash`;
@@ -115,9 +117,8 @@ to work around it.
 
 Three denials in a row, or ten in the last fifty reviews, stop the turn with
 `review_breaker`; a new prompt resets the count. If the reviewer fails, you
-get the normal dialog instead, within the same 120-second budget. In auto
-mode, **Always allow** appears when the reviewer hands a call to you, but the
-reviewer's own approvals are never saved as rules.
+get the normal dialog instead, within the same 120-second budget. The
+reviewer's own approvals are never saved.
 
 The reviewer model is `defaults.reviewer_model` if set, otherwise
 `chatgpt:codex-auto-review` with a signed-in ChatGPT plan, otherwise the
@@ -125,10 +126,32 @@ session's model.
 
 You can replace its policy with `~/.yach/auto_review.md`. That replaces the
 whole prompt, so keep the shipped policy's instructions about the untrusted
-transcript and its JSON output format.
+transcript and its JSON output format. Review notes are appended to either
+policy.
 
 The reviewer can read any file the main agent can, and its provider receives
 that content. It can be misled by untrusted content like any model.
+
+### Review notes
+
+When the reviewer hands a call to you in auto mode, the dialog offers **Allow
+once**, **Remember for this project** and **Deny**. Instead of an exact-match
+Cedar rule, your decision becomes a note the reviewer reads as precedent for
+similar calls:
+
+- **Remember for this project** allows the call and appends an `allowed`
+  line with the command, path or MCP arguments and the reviewer's concern.
+- Typing an answer denies the call and appends a `denied` line with your
+  reason.
+- **Allow once** and **Deny** record nothing.
+
+Notes live in `~/.yach/review_notes/<project>-<hash>.md`, one file per
+project root, outside the project so a cloned repository cannot ship its own
+approvals. The reviewer sees the last 100 lines. Edit or prune the file by
+hand whenever you like; `edit` and `write` on it always need a human.
+Notes cannot override the control-file or critical-risk denials, and protected
+writes cannot be remembered. If saving a note fails, the call is still
+allowed once and a notice tells you why.
 
 ## Auditing decisions
 

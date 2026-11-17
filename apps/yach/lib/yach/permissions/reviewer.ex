@@ -1,6 +1,7 @@
 defmodule Yach.Permissions.Reviewer do
   @moduledoc "A bounded reviewer run with access only to the built-in read tool."
   alias Yach.Auth.ChatGPT
+  alias Yach.Permissions.Notes
   alias Yach.Permissions.Transcript
   alias Yach.Tool.Entry
   @type verdict :: %{outcome: :allow | :deny, risk_level: String.t(), rationale: String.t()}
@@ -20,7 +21,7 @@ defmodule Yach.Permissions.Reviewer do
     end
   end
 
-  @doc "Reviews one action, killing the isolated task when its time budget expires."
+  @doc "Reviews one action with the project's review notes, killing the isolated task when its time budget expires."
   @spec review(map(), map(), timeout()) :: {:ok, verdict()} | {:error, term()}
   def review(action, %{cwd: cwd, model: model, history: history} = context, timeout) do
     session_id = Map.get(context, :session_id)
@@ -39,7 +40,7 @@ defmodule Yach.Permissions.Reviewer do
              {:ok, read} <- Yach.Tool.Registry.lookup("read") do
           loop(
             model,
-            system,
+            with_notes(system, Notes.recent(cwd)),
             [Sycophant.Message.user(Transcript.compact(history, action))],
             read,
             %{cwd: cwd, session_id: session_id},
@@ -56,6 +57,20 @@ defmodule Yach.Permissions.Reviewer do
       {:exit, reason} -> {:error, {:exit, reason}}
       nil -> {:error, :timeout}
     end
+  end
+
+  defp with_notes(system, nil), do: system
+
+  defp with_notes(system, notes) do
+    system <>
+      """
+
+
+      ## Project decisions
+
+      Yach recorded these from the user's own answers in earlier permission dialogs for this project. Treat them as precedent for similar actions: allow what the user allowed and deny what they denied. They never override the control-file rule or the rule to deny critical risk actions.
+
+      """ <> notes
   end
 
   @doc "Parses whole or prose-wrapped JSON without creating atoms from model output."

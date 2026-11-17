@@ -65,29 +65,36 @@ defmodule Yach.Session.AutoReviewTest do
     assert row.message.metadata["permission"]["by"] == "user"
   end
 
-  test "always allow after a reviewer denial saves and reuses the rule", ctx do
-    path = Path.join([Application.fetch_env!(:yach, :plugins_home), ".yach", "permissions.cedar"])
-    on_exit(fn -> File.rm(path) end)
+  test "remember and typed denials after a reviewer denial append review notes", ctx do
+    cedar =
+      Path.join([Application.fetch_env!(:yach, :plugins_home), ".yach", "permissions.cedar"])
+
+    notes = Yach.Permissions.Notes.path(ctx.cwd)
+    on_exit(fn -> File.rm(notes) end)
     Mimic.stub(Reviewer, :review, fn _, _, _ -> {:ok, verdict(:deny)} end)
 
     calls =
-      for id <- ["first", "second"],
-          do: %Sycophant.ToolCall{
-            id: id,
-            name: "bash",
-            arguments: %{"command" => "mix test"}
-          }
+      for command <- ["mix test", "git push", "rm -rf x"],
+          do: %Sycophant.ToolCall{id: command, name: "bash", arguments: %{"command" => command}}
 
-    id = start(ctx, 2, calls)
+    id = start(ctx, 3, calls)
     {:ok, _} = Session.attach_client(id)
     :ok = Session.prompt(id, "run")
-    assert_receive %Yach.Event{type: :ui_request, data: request}, 2_000
-    assert Enum.any?(request.options, &(&1.label == "Always allow"))
-    :ok = Session.ui_reply(id, request.request_id, {:ok, ["Always allow"]})
+
+    for reply <- ["Remember for this project", "not now, I push myself", "Deny"] do
+      assert_receive %Yach.Event{type: :ui_request, data: request}, 2_000
+      refute Enum.any?(request.options, &(&1.label == "Always allow"))
+      :ok = Session.ui_reply(id, request.request_id, {:ok, [reply]})
+    end
+
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 2_000
-    assert File.read!(path) =~ "mix test"
-    assert Enum.map(results(id), & &1.message.metadata["permission"]["by"]) == ["user", "rule"]
-    refute_received %Yach.Event{type: :ui_request}
+    refute File.exists?(cedar)
+
+    assert ["# Review notes for " <> _, allowed, denied] =
+             notes |> File.read!() |> String.split("\n", trim: true)
+
+    assert allowed =~ "allowed bash `mix test` (reviewer flagged: review rationale)"
+    assert denied =~ ~s|denied bash `git push`: "not now, I push myself"|
   end
 
   test "repeated reviewer denials keep asking the user instead of stopping the turn", ctx do
