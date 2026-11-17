@@ -1,10 +1,16 @@
 defmodule Yach.Permissions.Transcript do
-  @moduledoc "Bounds reviewer history and marks it as untrusted data, omitting reasoning."
+  @moduledoc """
+  Bounds reviewer history and marks it as untrusted data, omitting reasoning.
+
+  Each entry starts a line with its role and has its later lines indented, so
+  tool output cannot forge a `user:` entry, which the reviewer reads as the
+  user's request.
+  """
   @item_limit 2_048
-  @budget 40_960
+  @budget 131_072
   @marker "[truncated]"
 
-  @doc "Keeps the newest text, calls and results within a 40 KB history budget."
+  @doc "Keeps the newest text, calls and results within a 128 KB history budget."
   @spec compact([map()], %{tool: String.t(), arguments: map()}) :: String.t()
   def compact(history, action) do
     {items, _} =
@@ -30,15 +36,17 @@ defmodule Yach.Permissions.Transcript do
 
     text =
       if message.role in [:user, :assistant, :tool_result] and content != "",
-        do: [truncate("#{message.role}: #{content}")],
+        do: [entry("#{message.role}: #{content}")],
         else: []
 
     calls =
       for call <- Map.get(message, :tool_calls) || [],
-          do: truncate("tool_call: #{call.name} #{JSON.encode!(call.arguments)}")
+          do: entry("tool_call: #{call.name} #{JSON.encode!(call.arguments)}")
 
     text ++ calls
   end
+
+  defp entry(text), do: text |> String.replace(~r/\R/u, "\n  ") |> truncate()
 
   defp text_content(text) when is_binary(text), do: text
 

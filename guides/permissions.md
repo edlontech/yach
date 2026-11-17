@@ -109,11 +109,18 @@ those rely on your rules and the reviewer.
 
 ## The auto-mode reviewer
 
-In auto mode, calls that would ask go to a reviewer instead. It gets a
-compacted copy of the transcript, treated as untrusted, and the pending
-action. It may only use `read`, for at most four rounds and 60 seconds. A
+In auto mode, calls that would ask go to a reviewer instead. It gets the
+newest 128 KB of the transcript, treated as untrusted, and the pending
+action. Your own messages in it are what it takes as your request; tool
+output and assistant text cannot pose as you. It may only use `read`, for at most four rounds and 60 seconds. A
 denial reaches the model with the reviewer's reasoning and an instruction not
 to work around it.
+
+The reviewer rates each call low, medium, high or critical by the harm it
+could do. A call it rates low runs even if it objected, for example a
+read-only command it could not tie to your request. Control-file changes,
+secret access, data leaving the machine and destructive actions are never
+rated low.
 
 Three denials in a row, or ten in the last fifty reviews, stop the turn with
 `review_breaker`; a new prompt resets the count. If the reviewer fails, you
@@ -126,7 +133,7 @@ session's model.
 
 You can replace its policy with `~/.yach/auto_review.md`. That replaces the
 whole prompt, so keep the shipped policy's instructions about the untrusted
-transcript and its JSON output format. Review notes are appended to either
+transcript, its risk levels and its JSON output format. Review notes are appended to either
 policy.
 
 The reviewer can read any file the main agent can, and its provider receives
@@ -140,10 +147,13 @@ Cedar rule, your decision becomes a note the reviewer reads as precedent for
 similar calls:
 
 - **Remember for this project** allows the call and appends an `allowed`
-  line with the command, path or MCP arguments and the reviewer's concern.
-- Typing an answer denies the call and appends a `denied` line with your
-  reason.
+  line with the command, path or MCP arguments.
+- Typing an answer denies the call and appends a `declined` line with what
+  you wrote. The reviewer follows your words, so `never push from here` and
+  `reading ../other-repo is always fine` both work.
 - **Allow once** and **Deny** record nothing.
+
+Notes never include the reviewer's own concern, only your decision.
 
 Notes live in `~/.yach/review_notes/<project>-<hash>.md`, one file per
 project root, outside the project so a cloned repository cannot ship its own

@@ -72,6 +72,8 @@ defmodule Yach.Permissions do
     end
   end
 
+  # A low risk rating runs even when the reviewer objects, which it does to harmless calls it
+  # cannot tie to the user's request.
   defp auto(request, args, context, ids, broken) do
     history = GenServer.call(context.server, :history)
 
@@ -85,7 +87,8 @@ defmodule Yach.Permissions do
     action = %{tool: request.resource.id, arguments: args}
 
     case Reviewer.review(action, review_context, min(60_000, remaining(context))) do
-      {:ok, %{outcome: :allow} = verdict} ->
+      {:ok, %{outcome: outcome, risk_level: risk} = verdict}
+      when outcome == :allow or risk == "low" ->
         {:ok, "reviewer", ids, verdict.rationale}
 
       {:ok, %{outcome: :deny} = verdict} ->
@@ -108,6 +111,7 @@ defmodule Yach.Permissions do
   end
 
   # In auto mode decisions become review notes for the reviewer; ask mode saves exact Cedar rules.
+  # Notes hold only what the user decided: a reviewer rationale in them would become its own precedent.
   defp ask_user(request, args, context, ids, broken, verdict \\ nil) do
     notes? = context[:mode] == :auto and not Request.protected?(request)
     rule = if notes?, do: :none, else: Rule.for_request(request)
@@ -127,8 +131,7 @@ defmodule Yach.Permissions do
           allow_always(rule, context)
 
         {:ok, ["Remember for this project"]} when notes? ->
-          flagged = if verdict, do: " (reviewer flagged: #{clip(verdict.rationale)})", else: ""
-          remember(context, "allowed #{action_text(request, args)}" <> flagged)
+          remember(context, "allowed #{action_text(request, args)}")
           :ok
 
         {:ok, ["Deny"]} ->
@@ -136,7 +139,11 @@ defmodule Yach.Permissions do
 
         {:ok, [text]} when is_binary(text) ->
           if notes?,
-            do: remember(context, "denied #{action_text(request, args)}: \"#{clip(text)}\"")
+            do:
+              remember(
+                context,
+                "declined #{action_text(request, args)}, saying: \"#{clip(text)}\""
+              )
 
           {:deny, "user declined: " <> text}
 

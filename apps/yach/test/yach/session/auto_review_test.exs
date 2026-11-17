@@ -38,6 +38,23 @@ defmodule Yach.Session.AutoReviewTest do
            }
   end
 
+  test "a low risk reviewer denial runs without asking and audits the rationale", ctx do
+    Mimic.stub(Reviewer, :review, fn _, _, _ ->
+      {:ok, %{outcome: :deny, risk_level: "low", rationale: "outside the request"}}
+    end)
+
+    id = start(ctx, 1)
+    {:ok, _} = Session.attach_client(id)
+    :ok = Session.prompt(id, "run")
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 2_000
+    assert_received :tool_ran
+    refute_received %Yach.Event{type: :ui_request}
+    assert [row] = results(id)
+
+    assert %{"outcome" => "allow", "by" => "reviewer", "rationale" => "outside the request"} =
+             row.message.metadata["permission"]
+  end
+
   test "reviewer denies with the no-workaround instruction without running the tool", ctx do
     Mimic.stub(Reviewer, :review, fn _, _, _ -> {:ok, verdict(:deny)} end)
     id = start(ctx, 1)
@@ -90,11 +107,12 @@ defmodule Yach.Session.AutoReviewTest do
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 2_000
     refute File.exists?(cedar)
 
-    assert ["# Review notes for " <> _, allowed, denied] =
+    assert ["# Review notes for " <> _, allowed, declined] =
              notes |> File.read!() |> String.split("\n", trim: true)
 
-    assert allowed =~ "allowed bash `mix test` (reviewer flagged: review rationale)"
-    assert denied =~ ~s|denied bash `git push`: "not now, I push myself"|
+    assert String.ends_with?(allowed, "allowed bash `mix test`")
+    assert declined =~ ~s|declined bash `git push`, saying: "not now, I push myself"|
+    refute File.read!(notes) =~ "review rationale"
   end
 
   test "repeated reviewer denials keep asking the user instead of stopping the turn", ctx do
