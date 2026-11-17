@@ -154,6 +154,14 @@ defmodule Yach.PanelTest do
     assert length(String.split(text, "</active_panels>")) == 2
   end
 
+  test "prompt leaves out panels only their plugin writes" do
+    plugin_only = put_in(panel()["structure"]["writers"], "plugin")
+    shared = put_in(panel()["structure"]["writers"], "both")
+
+    assert Panel.prompt([plugin_only]) == ""
+    assert Panel.prompt([plugin_only, shared]) =~ "- test-board"
+  end
+
   test "describe and widget_line render set and unset fields" do
     {:ok, panel} =
       Panel.set(

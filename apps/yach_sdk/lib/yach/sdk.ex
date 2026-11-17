@@ -13,6 +13,6 @@ defmodule Yach.SDK do
   def version, do: :yach_sdk |> Application.spec(:vsn) |> to_string()
 
   @doc "The wire protocol version the host and plugin must agree on."
-  @spec wire_version() :: 4
-  def wire_version, do: 4
+  @spec wire_version() :: 5
+  def wire_version, do: 5
 end

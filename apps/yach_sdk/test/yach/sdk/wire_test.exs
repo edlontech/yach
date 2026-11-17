@@ -45,6 +45,15 @@ defmodule Yach.SDK.WireTest do
                  "default" => "hello",
                  "doc" => "what the fixture says"
                }
+             ],
+             "panels" => [
+               %{
+                 "name" => "board",
+                 "title" => "Fixture board",
+                 "instruction" => "",
+                 "writers" => "both",
+                 "fields" => [%{"name" => "state", "type" => "status"}]
+               }
              ]
            }
 
@@ -75,7 +84,7 @@ defmodule Yach.SDK.WireTest do
     assert wire["agents"] == ["agents"]
 
     assert {:ok, empty, %{}} = export(%{})
-    assert Map.keys(empty) == ~w(agents commands hooks listeners settings skills tools)
+    assert Map.keys(empty) == ~w(agents commands hooks listeners panels settings skills tools)
     assert Enum.all?(Map.values(empty), &(&1 == []))
 
     assert {:error, ["manifest agents must be a list"]} = export(%{agents: "agents"})
@@ -121,6 +130,41 @@ defmodule Yach.SDK.WireTest do
 
     assert {:error, ["setting token is a secret" <> _]} =
              export(%{settings: [Map.put(token, :default, "x")]})
+  end
+
+  test "exports panels with string keys and writers, and rejects malformed ones" do
+    panel = %{
+      name: "build",
+      title: "Build",
+      fields: [%{name: "state", type: :status}, %{name: "took", type: :number, unit: "s"}]
+    }
+
+    assert {:ok, %{"panels" => [exported]}, %{}} = export(%{panels: [panel]})
+
+    assert exported == %{
+             "name" => "build",
+             "title" => "Build",
+             "instruction" => "",
+             "writers" => "plugin",
+             "fields" => [
+               %{"name" => "state", "type" => "status"},
+               %{"name" => "took", "type" => "number", "unit" => "s"}
+             ]
+           }
+
+    assert {:ok, %{"panels" => [%{"writers" => "both"}]}, %{}} =
+             export(%{panels: [Map.put(panel, :writers, :both)]})
+
+    assert {:error, ["duplicate panel name"]} = export(%{panels: [panel, panel]})
+
+    assert {:error, ["panel build writers" <> _]} =
+             export(%{panels: [Map.put(panel, :writers, :anyone)]})
+
+    assert {:error, ["panel build has unknown keys " <> _]} =
+             export(%{panels: [Map.put(panel, :color, :red)]})
+
+    assert {:error, ["panel build field has unknown keys " <> _]} =
+             export(%{panels: [%{panel | fields: [%{name: "x", type: :text, size: 1}]}]})
   end
 
   test "rejects duplicate listener ids, unknown events, non-modules and unknown keys" do

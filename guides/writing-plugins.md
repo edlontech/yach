@@ -270,7 +270,7 @@ the session is running, for example after a restart.
 - `Yach.UI.notify/2` shows a one-off notice in the transcript.
 - `Yach.UI.segment/4` sets a piece of the status line. Segments are keyed per
   plugin, so you cannot overwrite another plugin's.
-- `Yach.UI.widget/3` shows a few lines above the status line.
+- `Yach.UI.panel/3` shows and updates one of your [panels](#panels).
 - `Yach.UI.confirm/3`, `Yach.UI.input/3` and `Yach.UI.select/4` ask the user
   and wait for an answer. A declined confirm is `{:ok, false}`; no client,
   cancellation and timeouts are errors. Avoid them in listeners, since the
@@ -327,6 +327,54 @@ application starts on its own does not see them.
 A `:secret` is stored in the user's OS keychain, takes no default and is
 entered in a masked dialog. It arrives in `context.settings` as a plain
 string, or `nil` when unset, so do not log the context.
+
+## Panels
+
+`panels:` declares status boards your plugin brings, drawn above the input
+like the model's own [panels](panels.md). Each one is a structure with a
+`name`, a `title`, an optional `instruction` for the model, 1 to 12 typed
+`fields`, and `writers`, which says who may set its values:
+
+```elixir
+panels: [
+  %{
+    name: "build",
+    title: "CI build",
+    instruction: "Note what the failing job needs.",
+    writers: :both,
+    fields: [
+      %{name: "state", type: :status},
+      %{name: "jobs", type: :progress},
+      %{name: "note", type: :text}
+    ]
+  }
+]
+```
+
+The field types and limits are those of the `panel` tool, listed in the
+[panels guide](panels.md#structures). `writers` is `:plugin` (the default),
+`:model` or `:both`. A panel that breaks the rules fails the install.
+
+In a session your panel is named `<plugin id>/<name>`, here
+`hello_yach/build`, so it never collides with another one. Show it and set
+values with `Yach.UI.panel/3`, for example from a `session_started`
+listener. Values use the `panel` tool's shape, with string keys:
+
+```elixir
+Yach.UI.panel(context, "build", %{"state" => "pending", "jobs" => %{"current" => 0, "total" => 4}})
+```
+
+The first call activates the panel. Fields you leave out keep their values,
+and `nil` clears one. An empty map only activates the panel, and `nil`
+instead of a map removes it. Setting values needs `writers` to be `:plugin`
+or `:both`. Errors come back as `{:error, message}`.
+
+The model and the user can activate your panels too, from the `panel` tool
+and `/panels`. The model may set values only when `writers` is `:model` or
+`:both`, and only those panels are described in its system prompt.
+
+While your plugin is stopped or restarting, its panels are hidden. They come
+back with their last values once it is ready again, also after `/resume`.
 
 ## Skills and agents
 
@@ -387,8 +435,8 @@ test "refuses force pushes" do
 end
 ```
 
-Without a `server` in the context, `Yach.UI.notify/2` and `Yach.UI.segment/4`
-do nothing and return `:ok`, and the interactive calls return
+Without a `server` in the context, `Yach.UI.notify/2`, `Yach.UI.segment/4`
+and `Yach.UI.panel/3` do nothing and return `:ok`, and the interactive calls return
 `{:error, :no_session}`. That keeps command and listener tests simple.
 
 ## Versions

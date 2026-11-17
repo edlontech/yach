@@ -55,6 +55,7 @@ defmodule Yach.Session.Server do
       todo: Yach.Todo.new(),
       todo_saved: Yach.Todo.new(),
       panels: [],
+      hidden_panels: [],
       listeners: [],
       prepared: %{},
       permissions: %{},
@@ -157,7 +158,7 @@ defmodule Yach.Session.Server do
     if is_nil(session.parent_session_id), do: reload_plugins(session.cwd)
     Yach.MCP.Catalog.reload(session.cwd)
     Yach.Plugins.subscribe(session.cwd)
-    data = refresh_listeners(data)
+    data = data |> sync_plugin_panels() |> refresh_listeners()
 
     broadcast(data, :session_started, %{
       recovered: history != [],
@@ -1009,9 +1010,10 @@ defmodule Yach.Session.Server do
     end
   end
 
-  defp handle_common(_state, {:call, from}, {:ui, :widget, source, key, lines}, data)
-       when is_binary(key) and (is_nil(lines) or is_list(lines)) do
-    {:keep_state, put_widget(data, source, key, lines), [{:reply, from, :ok}]}
+  defp handle_common(_state, {:call, from}, {:ui, :panel, source, name, values}, data)
+       when is_binary(name) and (is_nil(values) or is_map(values)) do
+    {data, reply} = plugin_panel(data, "#{source}/#{name}", values, source)
+    {:keep_state, data, [{:reply, from, reply}]}
   end
 
   defp handle_common(_state, {:call, from}, {:ui, kind, source, prompt, timeout, extra}, data)
@@ -1084,16 +1086,6 @@ defmodule Yach.Session.Server do
   end
 
   defp handle_common(_state, :cast, {:clear_source, source}, data) do
-    data =
-      Enum.reduce(data.widgets, data, fn
-        {{^source, key}, _lines}, acc ->
-          broadcast(acc, :ui_widget, %{source: source, key: key, lines: nil})
-          %{acc | widgets: Map.delete(acc.widgets, {source, key})}
-
-        _other, acc ->
-          acc
-      end)
-
     data =
       Enum.reduce(data.segments, data, fn
         {{^source, key}, _segment}, acc -> put_segment(acc, source, key, nil)
@@ -1173,7 +1165,7 @@ defmodule Yach.Session.Server do
   end
 
   defp handle_common(state, :info, {:plugins, :node_down, plugin_id}, data),
-    do: handle_common(state, :cast, {:clear_source, plugin_id}, data)
+    do: handle_common(state, :cast, {:clear_source, plugin_id}, sync_plugin_panels(data))
 
   defp handle_common(_state, :info, {:plugins, :restarted}, data) do
     cwd = data.session.cwd
@@ -1183,7 +1175,7 @@ defmodule Yach.Session.Server do
 
   defp handle_common(_state, :info, {:plugins, :changed}, data) do
     broadcast(data, :plugins_changed, %{})
-    {:keep_state, refresh_listeners(data)}
+    {:keep_state, data |> sync_plugin_panels() |> refresh_listeners()}
   end
 
   # The stamp is kept apart from `jobs`, since a fast job can finish before
@@ -2001,15 +1993,8 @@ defmodule Yach.Session.Server do
     end
   end
 
-  defp panel_action(data, %{"action" => "set", "name" => name} = args, by) do
-    with {:ok, panel} <- find_panel(data, name),
-         {:ok, panel} <- Panel.set(panel, args["values"] || %{}, by) do
-      {put_panel(data, panel), {:ok, Panel.describe(panel)}}
-    else
-      :error -> {data, {:error, ~s(panel "#{name}" is not active; activate it first)}}
-      {:error, _reason} = error -> {data, error}
-    end
-  end
+  defp panel_action(data, %{"action" => "set", "name" => name} = args, by),
+    do: set_panel(data, name, args["values"] || %{}, by, "model")
 
   defp panel_action(data, %{"action" => "list"}, _by) do
     active =
@@ -2033,6 +2018,78 @@ defmodule Yach.Session.Server do
 
   defp panel_action(data, _args, _by), do: {data, {:error, "unknown action"}}
 
+  # A plugin reaches only its own `<source>/<name>` panels. An empty map only
+  # activates, so a plugin can show a panel only the model writes; removing a
+  # panel that is not active is not an error, like clearing a segment.
+  defp plugin_panel(data, name, nil, _source) do
+    case find_panel(data, name) do
+      {:ok, _panel} -> panel_action(data, %{"action" => "deactivate", "name" => name}, nil)
+      :error -> {data, {:ok, "not active"}}
+    end
+  end
+
+  defp plugin_panel(data, name, values, source) do
+    case panel_action(data, %{"action" => "activate", "name" => name}, source) do
+      {data, {:ok, _}} when map_size(values) > 0 ->
+        set_panel(data, name, values, source, "plugin")
+
+      result ->
+        result
+    end
+  end
+
+  # `role` is `"model"` for the panel tool and `"plugin"` for `Yach.UI.panel/3`.
+  defp set_panel(data, name, values, by, role) do
+    with {:ok, panel} <- find_panel(data, name),
+         :ok <- may_write(panel, role),
+         {:ok, panel} <- Panel.set(panel, values, by) do
+      {put_panel(data, panel), {:ok, Panel.describe(panel)}}
+    else
+      :error -> {data, {:error, ~s(panel "#{name}" is not active; activate it first)}}
+      {:error, _reason} = error -> {data, error}
+    end
+  end
+
+  # Stored structures carry no writers and belong to the model.
+  defp may_write(%{"name" => name, "structure" => %{"writers" => writers}}, role)
+       when writers not in [role, "both"] do
+    owner = if writers == "plugin", do: "its plugin", else: "the model"
+    {:error, "panel #{name} is written by #{owner} only"}
+  end
+
+  defp may_write(_panel, _role), do: :ok
+
+  # Active panels of plugins that are not ready move to `hidden_panels`: no
+  # widget, not listed, not writable, still stored. They come back with their
+  # values once the plugin is ready, in this run or after a restart.
+  defp sync_plugin_panels(%{session: %{parent_session_id: nil}} = data) do
+    ready = for %{status: :ready, id: id} <- Yach.Plugins.list(data.session.cwd), do: id
+
+    {shown, hidden} =
+      Enum.split_with(
+        data.panels ++ data.hidden_panels,
+        &(&1["structure"]["plugin"] in [nil | ready])
+      )
+
+    data =
+      Enum.reduce(
+        data.panels -- shown,
+        data,
+        &put_widget(&2, "core", "panel:" <> &1["name"], nil)
+      )
+
+    data =
+      Enum.reduce(
+        shown -- data.panels,
+        data,
+        &put_widget(&2, "core", "panel:" <> &1["name"], [Panel.widget_line(&1)])
+      )
+
+    %{data | panels: shown, hidden_panels: hidden}
+  end
+
+  defp sync_plugin_panels(data), do: data
+
   defp find_panel(data, name) do
     case Enum.find(data.panels, &(&1["name"] == name)) do
       nil -> :error
@@ -2051,7 +2108,12 @@ defmodule Yach.Session.Server do
 
     persist_panel(data.session.id, panel, position)
     data = put_widget(data, "core", "panel:" <> name, [Panel.widget_line(panel)])
-    %{data | panels: panels}
+    # A plugin may activate again before its hidden copy comes back.
+    %{
+      data
+      | panels: panels,
+        hidden_panels: Enum.reject(data.hidden_panels, &(&1["name"] == name))
+    }
   end
 
   defp persist_panel(session_id, panel, position) do

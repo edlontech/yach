@@ -27,6 +27,14 @@ defmodule Yach.SDK.FixturePlugin do
       skills: ["test/support/skills"],
       settings: [
         %{key: "greeting", type: :string, default: "hello", doc: "what the fixture says"}
+      ],
+      panels: [
+        %{
+          name: "board",
+          title: "Fixture board",
+          writers: :both,
+          fields: [%{name: "state", type: :status}]
+        }
       ]
     }
   end
@@ -71,7 +79,7 @@ defmodule Yach.SDK.FixturePlugin do
     @impl true
     def description, do: "fixture command"
     @impl true
-    def call("widget", ctx), do: Yach.UI.widget(ctx, "fixture", ["fixture widget"])
+    def call("panel", ctx), do: Yach.UI.panel(ctx, "board", %{"state" => "ok"})
     def call(_args, _ctx), do: :ok
   end
 

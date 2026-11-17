@@ -113,6 +113,67 @@ defmodule Yach.Session.PanelsTest do
     assert [%{"name" => "test-board", "values" => %{"suite" => "ok"}}] = Session.panels(id)
   end
 
+  defp ci_plugin(status) do
+    field = [%{"name" => "state", "type" => "status"}]
+
+    panels = [
+      %{"name" => "build", "title" => "Build", "writers" => "plugin", "fields" => field},
+      %{"name" => "notes", "title" => "Notes", "writers" => "model", "fields" => field}
+    ]
+
+    Mimic.stub(Yach.Plugins, :list, fn _cwd ->
+      [%{id: "ci", status: status, manifest: %{"panels" => panels}}]
+    end)
+  end
+
+  test "a plugin panel takes writes from its declared writers and hides while the plugin is down",
+       %{tmp_dir: cwd} do
+    ci_plugin(:ready)
+    id = start_root(cwd)
+    plugin = fn name, values -> GenServer.call(server(id), {:ui, :panel, "ci", name, values}) end
+
+    assert {:ok, _} = plugin.("build", %{"state" => "ok"})
+
+    assert_receive %Yach.Event{
+      type: :ui_widget,
+      data: %{key: "panel:ci/build", lines: [%{fields: [%{value: "ok"}], updated_by: "ci"}]}
+    }
+
+    assert {:error, "panel ci/build is written by its plugin only"} =
+             panel(id, %{"action" => "set", "name" => "ci/build", "values" => %{}})
+
+    assert {:ok, _} = plugin.("notes", %{})
+
+    assert {:error, "panel ci/notes is written by the model only"} =
+             plugin.("notes", %{"state" => "ok"})
+
+    assert {:ok, _} = plugin.("notes", nil)
+    assert {:ok, _} = plugin.("notes", nil)
+
+    ci_plugin(:stopped)
+    send(server(id), {:plugins, :changed})
+    assert_receive %Yach.Event{type: :ui_widget, data: %{key: "panel:ci/build", lines: nil}}
+    assert Session.panels(id) == []
+
+    ci_plugin(:ready)
+    send(server(id), {:plugins, :changed})
+
+    assert_receive %Yach.Event{
+      type: :ui_widget,
+      data: %{key: "panel:ci/build", lines: [%{fields: [%{value: "ok"}]}]}
+    }
+
+    assert [%{"name" => "ci/build"}] = Session.panels(id)
+
+    # The plugin writes again before the session hears it is back.
+    ci_plugin(:stopped)
+    send(server(id), {:plugins, :changed})
+    ci_plugin(:ready)
+    assert {:ok, _} = plugin.("build", %{"state" => "fail"})
+    send(server(id), {:plugins, :changed})
+    assert [%{"values" => %{"state" => "fail"}}] = Session.panels(id)
+  end
+
   test "a killed root server restores its panels and widgets", %{tmp_dir: cwd} do
     stub_model()
     id = start_root(cwd)

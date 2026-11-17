@@ -140,12 +140,18 @@ defmodule Yach.Panel do
   @doc """
   The `# Panels` system prompt section for the active `panels`: their titles,
   instructions and fields, never their values, so the prompt stays cacheable
-  across updates. `""` when there are none.
+  across updates. Panels only their plugin writes are left out, since the
+  model cannot keep them current. `""` when none remain.
   """
   @spec prompt([t()]) :: String.t()
-  def prompt([]), do: ""
-
   def prompt(panels) do
+    case Enum.reject(panels, &(&1["structure"]["writers"] == "plugin")) do
+      [] -> ""
+      panels -> prompt_section(panels)
+    end
+  end
+
+  defp prompt_section(panels) do
     entries =
       Enum.map_join(panels, "\n", fn %{"structure" => s} ->
         fields =

@@ -25,7 +25,7 @@ defmodule Yach.SDK.Wire do
     with :ok <-
            known_keys(
              manifest,
-             [:tools, :commands, :hooks, :listeners, :skills, :agents, :settings],
+             [:tools, :commands, :hooks, :listeners, :skills, :agents, :settings, :panels],
              "manifest"
            ),
          {:ok, tools} <- export_tools(Map.get(manifest, :tools, [])),
@@ -36,7 +36,8 @@ defmodule Yach.SDK.Wire do
            export_callbacks(Map.get(manifest, :listeners, []), "listener", Yach.Listener.events()),
          {:ok, skills} <- export_paths(Map.get(manifest, :skills, []), "skills"),
          {:ok, agents} <- export_paths(Map.get(manifest, :agents, []), "agents"),
-         {:ok, settings} <- export_settings(Map.get(manifest, :settings, [])) do
+         {:ok, settings} <- export_settings(Map.get(manifest, :settings, [])),
+         {:ok, panels} <- export_panels(Map.get(manifest, :panels, [])) do
       wire = %{
         "tools" => Enum.map(tools, &elem(&1, 0)),
         "commands" => Enum.map(commands, &elem(&1, 0)),
@@ -44,7 +45,8 @@ defmodule Yach.SDK.Wire do
         "listeners" => Enum.map(listeners, &elem(&1, 0)),
         "skills" => skills,
         "agents" => agents,
-        "settings" => settings
+        "settings" => settings,
+        "panels" => panels
       }
 
       callbacks =
@@ -255,6 +257,51 @@ defmodule Yach.SDK.Wire do
   end
 
   defp setting_type(type, what), do: {:error, "#{what} has unknown type #{inspect(type)}"}
+
+  defp export_panels(panels) when is_list(panels) do
+    with {:ok, exported} <- collect(panels, &export_panel/1),
+         names = Enum.map(exported, & &1["name"]),
+         true <- names == Enum.uniq(names) || {:error, "duplicate panel name"} do
+      {:ok, exported}
+    end
+  end
+
+  defp export_panels(_), do: {:error, "manifest panels must be a list"}
+
+  # The host checks names, titles and fields with its panel rules when it
+  # installs the plugin; this node only reshapes the entry into wire data.
+  defp export_panel(%{name: name, fields: fields} = panel)
+       when is_binary(name) and is_list(fields) do
+    what = "panel #{name}"
+    writers = Map.get(panel, :writers, :plugin)
+
+    with :ok <- known_keys(panel, [:name, :title, :instruction, :fields, :writers], what),
+         true <-
+           writers in [:plugin, :model, :both] ||
+             {:error, "#{what} writers must be :plugin, :model or :both"},
+         {:ok, fields} <- collect(fields, &export_panel_field(&1, what)) do
+      {:ok,
+       %{
+         "name" => name,
+         "title" => Map.get(panel, :title),
+         "instruction" => Map.get(panel, :instruction, ""),
+         "writers" => Atom.to_string(writers),
+         "fields" => fields
+       }}
+    end
+  end
+
+  defp export_panel(item), do: {:error, "invalid panel #{inspect(item)}"}
+
+  defp export_panel_field(field, what) do
+    with :ok <- known_keys(field, [:name, :label, :type, :unit, :columns], what <> " field") do
+      {:ok,
+       Map.new(field, fn
+         {:type, type} when is_atom(type) -> {"type", Atom.to_string(type)}
+         {key, value} -> {Atom.to_string(key), value}
+       end)}
+    end
+  end
 
   @doc "A tool spec as plain wire data, `strict` defaulting to false."
   @spec tool_spec(Yach.Tool.specification()) :: map()

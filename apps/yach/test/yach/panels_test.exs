@@ -53,6 +53,36 @@ defmodule Yach.PanelsTest do
     assert {:ok, %{"title" => "Project board"}} = Panels.fetch(cwd, "board")
   end
 
+  test "ready plugins' structures are listed under <plugin>/<name> with their writers",
+       %{tmp_dir: cwd} do
+    manifest = %{
+      "panels" => [
+        %{
+          "name" => "build",
+          "title" => "Build",
+          "instruction" => "",
+          "writers" => "model",
+          "fields" => [%{"name" => "state", "type" => "status"}]
+        }
+      ]
+    }
+
+    Mimic.stub(Yach.Plugins, :list, fn ^cwd ->
+      [
+        %{id: "ci", status: :ready, manifest: manifest},
+        %{id: "off", status: :stopped, manifest: manifest}
+      ]
+    end)
+
+    assert [%{scope: :plugin, structure: structure}] = Panels.list(cwd)
+    assert %{"name" => "ci/build", "plugin" => "ci", "writers" => "model"} = structure
+    assert {:ok, ^structure} = Panels.fetch(cwd, "ci/build")
+    assert :error = Panels.fetch(cwd, "off/build")
+
+    bad = %{"panels" => [%{"name" => "build", "title" => "", "fields" => []}]}
+    assert {:error, "panel build: " <> _} = Panels.plugin_structures("ci", bad)
+  end
+
   test "fetch of an unknown name is :error", %{tmp_dir: cwd} do
     assert :error = Panels.fetch(cwd, "nope")
   end

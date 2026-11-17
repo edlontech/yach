@@ -32,6 +32,14 @@ Structures are stored per scope. `global` ones are available everywhere;
 `project` ones only in that project, once it is trusted. A project structure
 hides a global one with the same name.
 
+Plugins can bring structures too, named `<plugin>/<name>` and listed with
+the scope `plugin` while the plugin runs. Each one says who may set its
+values: the plugin, the model or both. The model can activate any of them,
+but `set` fails on panels only their plugin writes, and those are left out
+of its system prompt. When a plugin stops, its panels are hidden; they come
+back with their values when it is ready again. See
+[Writing Plugins](writing-plugins.md#panels).
+
 ## The panel tool
 
 The model manages panels with the `panel` tool:

@@ -1,8 +1,8 @@
 defmodule Yach.Session.PluginSessionTest do
   @moduledoc """
   A session in a project whose fixture plugin runs on a real peer: plugin
-  commands dispatch, plugin UI is tagged with the plugin id and cleared when
-  its node dies, a project declaration hides the global one, and a restarted
+  commands dispatch, plugin panels are named after the plugin and hidden
+  while its node is down, a project declaration hides the global one, and a restarted
   catalog reloads for live sessions.
   """
   use Yach.DataCase, async: false
@@ -34,16 +34,19 @@ defmodule Yach.Session.PluginSessionTest do
     %{cwd: cwd}
   end
 
-  test "a plugin command runs and its widget is cleared when its node dies", %{cwd: cwd} do
+  test "a plugin command shows its panel, hidden when its node dies", %{cwd: cwd} do
     handler = attach_telemetry([[:yach, :plugin, :stop], [:yach, :plugin, :status]])
     id = start_session(cwd)
     assert await(fn -> ready?(cwd) end, true) == true
 
-    assert :ok = Session.command(id, "fixture_cmd", "widget")
+    assert :ok = Session.command(id, "fixture_cmd", "panel")
 
     assert_receive %Yach.Event{
                      type: :ui_widget,
-                     data: %{source: "yach_fixture", key: "fixture", lines: ["fixture widget"]}
+                     data: %{
+                       key: "panel:yach_fixture/board",
+                       lines: [%{title: "Fixture board", fields: [%{value: "ok"}]}]
+                     }
                    },
                    2_000
 
@@ -56,26 +59,36 @@ defmodule Yach.Session.PluginSessionTest do
 
     assert_receive %Yach.Event{
                      type: :ui_widget,
-                     data: %{source: "yach_fixture", key: "fixture", lines: nil}
+                     data: %{key: "panel:yach_fixture/board", lines: nil}
                    },
                    2_000
 
     :ok = Sessions.stop(id)
   end
 
-  test "restarting a plugin clears its widget", %{cwd: cwd} do
+  test "restarting a plugin hides its panel, then shows it again with its values",
+       %{cwd: cwd} do
     id = start_session(cwd)
     assert await(fn -> ready?(cwd) end, true) == true
-    assert :ok = Session.command(id, "fixture_cmd", "widget")
-    assert_receive %Yach.Event{type: :ui_widget, data: %{lines: ["fixture widget"]}}, 2_000
+    assert :ok = Session.command(id, "fixture_cmd", "panel")
+    assert_receive %Yach.Event{type: :ui_widget, data: %{key: "panel:yach_fixture/board"}}, 2_000
 
     assert :ok = Plugins.restart(cwd, "yach_fixture")
 
     assert_receive %Yach.Event{
                      type: :ui_widget,
-                     data: %{source: "yach_fixture", key: "fixture", lines: nil}
+                     data: %{key: "panel:yach_fixture/board", lines: nil}
                    },
                    2_000
+
+    assert_receive %Yach.Event{
+                     type: :ui_widget,
+                     data: %{
+                       key: "panel:yach_fixture/board",
+                       lines: [%{fields: [%{value: "ok"}]}]
+                     }
+                   },
+                   5_000
   end
 
   test "a project declaration hides the global one's tools and commands", %{cwd: cwd} do

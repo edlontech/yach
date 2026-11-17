@@ -21,6 +21,14 @@ defmodule Yach.Plugin do
   default. Callbacks read the current values from `context.settings`, a map
   keyed by `key`; an unset setting without a default is `nil`.
 
+  `panels` are status boards the plugin brings, each a structure as the
+  `panel` tool defines one (`name`, `title`, optional `instruction` and 1 to
+  12 typed `fields`) plus `writers`: `:plugin` (the default), `:model` or
+  `:both`, saying who may set its values. A session names them
+  `<plugin id>/<name>`. The plugin shows and updates them with
+  `Yach.UI.panel/3`; the model and the user can activate them like any other
+  structure.
+
   A plugin is trusted code: it runs on its own node for crash and dependency
   isolation, with the user's permissions and a connection to the host.
 
@@ -60,6 +68,31 @@ defmodule Yach.Plugin do
           optional(:default) => String.t() | number() | boolean() | nil
         }
 
+  @type panel_field :: %{
+          required(:name) => String.t(),
+          required(:type) =>
+            :text
+            | :number
+            | :status
+            | :progress
+            | :list
+            | :gauge
+            | :sparkline
+            | :bar_chart
+            | :table,
+          optional(:label) => String.t(),
+          optional(:unit) => String.t(),
+          optional(:columns) => [String.t()]
+        }
+
+  @type panel :: %{
+          required(:name) => String.t(),
+          required(:title) => String.t(),
+          required(:fields) => [panel_field()],
+          optional(:instruction) => String.t(),
+          optional(:writers) => :plugin | :model | :both
+        }
+
   @type manifest :: %{
           optional(:tools) => [module()],
           optional(:commands) => [module()],
@@ -67,7 +100,8 @@ defmodule Yach.Plugin do
           optional(:listeners) => [listener()],
           optional(:skills) => [Path.t()],
           optional(:agents) => [Path.t()],
-          optional(:settings) => [setting()]
+          optional(:settings) => [setting()],
+          optional(:panels) => [panel()]
         }
 
   @callback manifest() :: manifest()

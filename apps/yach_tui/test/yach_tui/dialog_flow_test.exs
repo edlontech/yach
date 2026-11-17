@@ -105,8 +105,8 @@ defmodule YachTui.DialogFlowTest do
 
   test "widgets render above the status line and nil removes them" do
     {id, pid} = start_app()
-    server = Yach.Session.Registry.whereis({:server, id})
-    :ok = GenServer.call(server, {:ui, :widget, "p", "w", ["WIDGET LINE"]})
+    widget = fn lines -> %{source: "core", key: "w", lines: lines} end
+    send(pid, %Yach.Event{session_id: id, type: :ui_widget, data: widget.(["WIDGET LINE"])})
     assert_screen(pid, "WIDGET LINE")
 
     rows = String.split(screen(pid), "\n")
@@ -114,7 +114,7 @@ defmodule YachTui.DialogFlowTest do
     status_row = Enum.find_index(rows, &(&1 =~ "idle"))
     assert widget_row < status_row
 
-    :ok = GenServer.call(server, {:ui, :widget, "p", "w", nil})
+    send(pid, %Yach.Event{session_id: id, type: :ui_widget, data: widget.(nil)})
     refute_screen(pid, "WIDGET LINE")
   end
 
@@ -173,7 +173,8 @@ defmodule YachTui.DialogFlowTest do
     refute Yach.ProjectTrust.trusted?(cwd)
 
     server = Yach.Session.Registry.whereis({:server, id})
-    :ok = GenServer.call(server, {:ui, :widget, "p", "w", ["KEEP ME"]})
+    segment = %{text: "KEEP ME", color: nil, align: :left, priority: 0}
+    :ok = GenServer.call(server, {:ui, :segment, "p", "w", segment})
     assert_screen(pid, "KEEP ME")
 
     submit(pid, "/plugins reload")

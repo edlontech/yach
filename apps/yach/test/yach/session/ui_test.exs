@@ -22,7 +22,7 @@ defmodule Yach.Session.UITest do
 
     register("notice", fn _args, ctx ->
       Yach.UI.notify(ctx, "before")
-      Yach.UI.widget(ctx, "w", ["line 1"])
+      Yach.UI.segment(ctx, "w", "line 1")
       :ok
     end)
 
@@ -150,10 +150,9 @@ defmodule Yach.Session.UITest do
 
     assert :ok = Yach.UI.notify(context, "notice")
     assert :ok = Yach.UI.segment(context, "status", "working")
-    assert :ok = Yach.UI.widget(context, "details", ["line"])
     assert :ok = Yach.UI.open_url(context, "https://example.com")
 
-    for type <- [:ui_notify, :ui_segment, :ui_widget, :ui_open_url] do
+    for type <- [:ui_notify, :ui_segment, :ui_open_url] do
       assert_receive %Yach.Event{session_id: ^id, type: ^type}
       refute_received %Yach.Event{session_id: ^other_id, type: ^type}
     end
@@ -277,20 +276,20 @@ defmodule Yach.Session.UITest do
     assert_receive {:confirm_result, {:ok, false}}
   end
 
-  test "notify and widget are published before the command finishes", %{id: id} do
+  test "notify and segment are published before the command finishes", %{id: id} do
     :ok = command(id, "notice")
     assert_receive %Yach.Event{type: :ui_notify, data: %{text: "before"}}
 
     assert_receive %Yach.Event{
-      type: :ui_widget,
-      data: %{source: "core", key: "w", lines: ["line 1"]}
+      type: :ui_segment,
+      data: %{source: "core", key: "w", segment: %{text: "line 1"}}
     }
 
     assert_receive %Yach.Event{type: :command_finished}
     refute_received %Yach.Event{type: :ui_notify}
 
     GenStateMachine.cast(Yach.Session.Registry.whereis({:server, id}), {:clear_source, "core"})
-    assert_receive %Yach.Event{type: :ui_widget, data: %{source: "core", key: "w", lines: nil}}
+    assert_receive %Yach.Event{type: :ui_segment, data: %{source: "core", key: "w", segment: nil}}
   end
 
   test "open_url broadcasts http(s) links and rejects other schemes", %{id: id} do

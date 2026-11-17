@@ -21,6 +21,10 @@ defmodule Yach.UI do
   the model (100), `thinking hidden` (60) and the session id (50), while the
   activity indicator and the notice are never dropped.
 
+  `panel/3` shows and updates one of the calling plugin's panels, declared
+  under `panels` in its manifest. Panels live on the team's root session, so
+  the call targets `context.ui_server` when present.
+
   `open_url/2` asks attached clients to open an http(s) link in the user's
   browser; clients that cannot open one may ignore it.
   """
@@ -160,9 +164,24 @@ defmodule Yach.UI do
           "segment key must be a string and text a string or nil, got #{inspect(key)} and #{inspect(text)}"
   end
 
-  @doc "Shows `lines` under `key` above the status line, or removes it with `nil`."
-  @spec widget(context(), String.t(), [String.t()] | nil) :: :ok
-  def widget(context, key, lines), do: call(context, {:ui, :widget, source(context), key, lines})
+  @doc """
+  Activates this plugin's panel `name` when it is not active yet and sets
+  `values`, a map of field name to value in the shape the `panel` tool takes
+  (string keys, `nil` clears a field, so `%{"state" => "ok"}`). An empty map
+  only activates it; `nil` instead of a map deactivates it.
+
+  Setting values needs the panel's `writers` to be `:plugin` or `:both`.
+  Errors name the problem, for example an unknown field or a bad value.
+  """
+  @spec panel(context(), String.t(), map() | nil) :: :ok | {:error, String.t()}
+  def panel(context, name, values) when is_binary(name) and (is_map(values) or is_nil(values)) do
+    context = Map.put(context, :server, Map.get(context, :ui_server) || Map.get(context, :server))
+
+    case call(context, {:ui, :panel, source(context), name, values}) do
+      {:ok, _description} -> :ok
+      reply -> reply
+    end
+  end
 
   defp call(%{server: server}, message) when is_pid(server) do
     GenServer.call(server, message)

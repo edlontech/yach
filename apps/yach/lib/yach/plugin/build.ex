@@ -130,7 +130,8 @@ defmodule Yach.Plugin.Build do
          manifest = bootstrap["manifest"],
          :ok <- paths_inside(manifest["skills"], source, "skill"),
          :ok <- paths_inside(manifest["agents"], source, "agent"),
-         {:ok, _schema} <- Settings.schema(declaration.id, manifest) do
+         {:ok, _schema} <- Settings.schema(declaration.id, manifest),
+         {:ok, _panels} <- Yach.Panels.plugin_structures(declaration.id, manifest) do
       :ok
     else
       {:error, message} -> {:error, {:validate, message}}

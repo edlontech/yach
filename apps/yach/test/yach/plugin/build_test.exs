@@ -12,7 +12,8 @@ defmodule Yach.Plugin.BuildTest do
     "listeners" => [],
     "skills" => ["priv/skills"],
     "agents" => [],
-    "settings" => []
+    "settings" => [],
+    "panels" => []
   }
 
   setup %{tmp_dir: tmp} do
@@ -47,7 +48,7 @@ defmodule Yach.Plugin.BuildTest do
     Map.merge(
       %{
         "sdk_version" => "0.1.3",
-        "wire_version" => 4,
+        "wire_version" => 5,
         "manifest" => @manifest
       },
       overrides
@@ -72,6 +73,14 @@ defmodule Yach.Plugin.BuildTest do
     assert File.exists?(Path.join(artifact_dir, "resources/0/s/SKILL.md"))
     assert File.exists?(Path.join(artifact_dir, "_build/prod/lib/p/ebin"))
     assert Path.wildcard(Path.join(ctx.home, ".yach/plugins/work/*/*")) == []
+  end
+
+  test "refuses a panel the host's panel rules reject", ctx do
+    panel = %{"name" => "board", "title" => "Board", "writers" => "plugin", "fields" => []}
+    bad = bootstrap(%{"manifest" => %{@manifest | "panels" => [panel]}})
+
+    assert {:error, {:validate, "panel board: " <> _}} =
+             run(ctx.declaration, ctx.home, boot: fn _ -> {:ok, bad} end)
   end
 
   test "identical inputs reuse the artifact and changed sources change the digest", ctx do

@@ -220,13 +220,14 @@ defmodule Yach.Session.HooksTest do
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :error}}, 1_000
   end
 
-  test "a lost plugin node clears its widgets" do
+  test "a lost plugin node clears its segments" do
     id = start_session()
     server = Yach.Session.Registry.whereis({:server, id})
-    :ok = GenServer.call(server, {:ui, :widget, "p", "w", ["line"]})
-    assert_receive %Yach.Event{type: :ui_widget, data: %{source: "p", lines: ["line"]}}
+    segment = %{text: "line", color: nil, align: :left, priority: 0}
+    :ok = GenServer.call(server, {:ui, :segment, "p", "w", segment})
+    assert_receive %Yach.Event{type: :ui_segment, data: %{source: "p", segment: %{text: "line"}}}
     send(server, {:plugins, :node_down, "p"})
-    assert_receive %Yach.Event{type: :ui_widget, data: %{source: "p", key: "w", lines: nil}}
+    assert_receive %Yach.Event{type: :ui_segment, data: %{source: "p", key: "w", segment: nil}}
   end
 
   defp events_until(type, acc \\ []) do

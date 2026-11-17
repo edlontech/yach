@@ -48,7 +48,9 @@ defmodule Yach.Tools.Panel do
           "first, for trends), bar_chart ([{label, value}]) or table (rows of strings, one " <>
           "per declared column)) then activate it by name; structures are reusable across " <>
           "sessions. Inline types share one row; gauge, sparkline, bar_chart and table " <>
-          "take rows of their own, so use them where the shape matters. " <>
+          "take rows of their own, so use them where the shape matters. Plugins bring " <>
+          "structures named plugin/name; activate them like any other, but set fails on " <>
+          "those only their plugin writes. " <>
           "Actions: define (name, title, instruction, fields, scope: project (default, " <>
           "needs a trusted project) or global), activate (name), deactivate (name), set " <>
           "(name, values: object of field name to value, null clears a field), list.",
@@ -59,7 +61,10 @@ defmodule Yach.Tools.Panel do
             "type" => "string",
             "enum" => ~w(define activate deactivate set list)
           },
-          "name" => %{"type" => "string", "description" => "Structure or panel name"},
+          "name" => %{
+            "type" => "string",
+            "description" => "Structure or panel name; plugin ones are plugin/name"
+          },
           "title" => %{"type" => "string", "description" => "Shown as the panel's title"},
           "instruction" => %{
             "type" => "string",
