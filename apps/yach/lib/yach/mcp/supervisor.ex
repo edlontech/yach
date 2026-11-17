@@ -9,7 +9,7 @@ defmodule Yach.MCP.Supervisor do
   `one_for_all` so no owner outlives the registry, client supervisor or
   catalog it depends on. A restarted catalog starts empty: MCP tools fail
   closed until the next `Yach.MCP.Catalog.reload/1` (session start, project
-  trust or `/plugins reload`) rebuilds it from config and SQLite.
+  trust, `/mcp reload` or `/plugins reload`) rebuilds it from config and SQLite.
   """
   use Supervisor
 

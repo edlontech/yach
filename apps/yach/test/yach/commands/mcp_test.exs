@@ -94,10 +94,18 @@ defmodule Yach.Commands.MCPTest do
     assert run("refresh nope", context) == "refresh nope: unknown server"
   end
 
+  test "reload picks up config written after the catalog started", %{home: home, context: context} do
+    assert run("", context) == "no MCP servers declared"
+
+    write_mcp_exs(home, fake(", lifecycle: :keep_alive"))
+    assert run("reload", context) == "reload: ok"
+    await(fn -> match?([%{status: :ready}], Catalog.servers(["global"])) end)
+  end
+
   test "anything else is the usage", %{context: context} do
     assert MCP.call("bogus", context) ==
              {:error,
-              "usage: /mcp [reconnect <id> | refresh <id> | login <id> [<redirect-url>] | logout <id>]"}
+              "usage: /mcp [reload | reconnect <id> | refresh <id> | login <id> [<redirect-url>] | logout <id>]"}
   end
 
   describe "OAuth" do

@@ -3,6 +3,8 @@ defmodule Yach.Commands.MCP do
   `/mcp`: shows each MCP server visible to the session as
   `id (scope): status, N tools[, reason]`, with one indented line per warning.
 
+    * `/mcp reload` re-reads the global and project MCP config, adding,
+      changing and removing servers to match the files.
     * `/mcp reconnect ID` stops that server, drops its cached catalog and
       probes it again.
     * `/mcp refresh ID` re-reads that server's tools, keeping its cached
@@ -18,7 +20,7 @@ defmodule Yach.Commands.MCP do
   alias Yach.MCP.Catalog
   alias Yach.MCP.OAuth
 
-  @usage "usage: /mcp [reconnect <id> | refresh <id> | login <id> [<redirect-url>] | logout <id>]"
+  @usage "usage: /mcp [reload | reconnect <id> | refresh <id> | login <id> [<redirect-url>] | logout <id>]"
 
   @impl true
   def name, do: "mcp"
@@ -30,12 +32,20 @@ defmodule Yach.Commands.MCP do
   def call(args, context) do
     case String.split(args) do
       [] -> list(context)
+      ["reload"] -> reload(context)
       ["reconnect", id] -> run("reconnect", id, &Catalog.reconnect/2, context)
       ["refresh", id] -> run("refresh", id, &Catalog.refresh/2, context)
       ["login", id] -> login(id, context)
       ["login", id, url] -> complete(id, url, context)
       ["logout", id] -> logout(id, context)
       _other -> {:error, @usage}
+    end
+  end
+
+  defp reload(context) do
+    case Catalog.reload(context.cwd) do
+      :ok -> Yach.UI.notify(context, "reload: ok")
+      {:error, reason} -> Yach.UI.notify(context, "reload: #{inspect(reason)}")
     end
   end
 

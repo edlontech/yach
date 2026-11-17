@@ -80,6 +80,9 @@ Ctrl-L signs in or out.
 
 From the input:
 
+- `/mcp reload` re-reads the global and project config, so servers added to
+  `.mcp.json` or `.yach/mcp.exs` while a session runs appear without a
+  restart.
 - `/mcp reconnect <id>` restarts a server, drops its cached tools and reads
   them again.
 - `/mcp refresh <id>` reads the tools again while the cached ones stay usable.

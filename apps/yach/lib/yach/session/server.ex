@@ -152,7 +152,10 @@ defmodule Yach.Session.Server do
       }
     )
 
+    # Plugin reload and install are root-only work; every session still needs
+    # its own project's MCP config loaded before it can use those servers.
     if is_nil(session.parent_session_id), do: reload_plugins(session.cwd)
+    Yach.MCP.Catalog.reload(session.cwd)
     Yach.Plugins.subscribe(session.cwd)
     data = refresh_listeners(data)
 
