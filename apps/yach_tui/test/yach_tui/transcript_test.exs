@@ -82,6 +82,16 @@ defmodule YachTui.TranscriptTest do
       end
     end
 
+    test "renders a persisted budget step line as a notice entry" do
+      step = row("b1", %{Message.user("step 2 of 5") | metadata: %{"budget" => true}})
+      history = Transcript.from_history([step], 80, 20, true)
+      live = Transcript.replace_open(Transcript.from_history([], 80, 20, true), step)
+
+      for t <- [history, live] do
+        assert [%{kind: :notice, text: "step 2 of 5", row_id: "b1"}] = t.entries
+      end
+    end
+
     test "keeps a user row without job metadata as a user entry" do
       user = row("u1", Message.user("[job j1 finished: exit 0]\nout"))
       history = Transcript.from_history([user], 80, 20, true)

@@ -136,6 +136,8 @@ still running, a warning says their questions will fail until you come back.
 ## Lifecycle
 
 `max_turns` counts model requests per task, and each shows as a step line.
+Step lines are kept in the agent's history so its prompt cache stays valid
+from one request to the next.
 At `budget_warning` the agent is told to wrap up, and its final step runs
 without tools. Running out of turns marks its result partial.
 

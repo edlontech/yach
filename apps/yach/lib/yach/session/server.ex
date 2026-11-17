@@ -1260,7 +1260,8 @@ defmodule Yach.Session.Server do
 
   defp request_model(data) do
     data = %{data | steps: data.steps + 1}
-    {extra, tool_choice} = budget_decoration(data)
+    {line, tool_choice} = budget_decoration(data)
+    data = persist_budget_line(data, line)
     server = self()
     stream_ref = make_ref()
     stream = &send(server, {:chunk, stream_ref, &1})
@@ -1268,7 +1269,7 @@ defmodule Yach.Session.Server do
     %{id: session_id, model: model} = session = data.session
     metadata = %{session_id: session_id, model: model}
     context = request_context(session, server)
-    opts = [effort: effort(data.session), kind: :turn, extra: extra, tool_choice: tool_choice]
+    opts = [effort: effort(data.session), kind: :turn, tool_choice: tool_choice]
 
     task =
       Task.Supervisor.async_nolink(data.tasks, fn ->
@@ -1404,7 +1405,7 @@ defmodule Yach.Session.Server do
   defp budget_decoration(data) do
     case max_turns(data.session) do
       nil ->
-        {[], nil}
+        {nil, nil}
 
       m ->
         n = data.steps
@@ -1412,19 +1413,29 @@ defmodule Yach.Session.Server do
 
         cond do
           n >= m ->
-            {[budget_message("final step #{m} of #{m}, tools disabled: report now")], :none}
+            {"final step #{m} of #{m}, tools disabled: report now", :none}
 
           n >= trunc(m * budget_warning(data.session)) ->
-            {[budget_message("step #{n} of #{m}, #{wrap_up}")], nil}
+            {"step #{n} of #{m}, #{wrap_up}", nil}
 
           true ->
-            {[budget_message("step #{n} of #{m}")], nil}
+            {"step #{n} of #{m}", nil}
         end
     end
   end
 
-  defp budget_message(text),
-    do: %{Sycophant.Message.user(text) | metadata: %{"ephemeral" => true}}
+  # The step line is persisted so every request extends the previous one's
+  # prefix: a trailing unpersisted line would end each Anthropic cache entry
+  # on text the next request never repeats. A retry that already ends on the
+  # same line does not add it again.
+  defp persist_budget_line(data, nil), do: data
+
+  defp persist_budget_line(data, text) do
+    case List.last(Compaction.model_view(data.history)) do
+      %{message: %{metadata: %{"budget" => true}, content: ^text}} -> data
+      _ -> persist(data, %{Sycophant.Message.user(text) | metadata: %{"budget" => true}})
+    end
+  end
 
   defp max_turns(%{agent_config: %{"max_turns" => max_turns}}), do: max_turns
   defp max_turns(_session), do: nil

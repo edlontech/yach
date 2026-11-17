@@ -436,6 +436,9 @@ defmodule YachTui.Transcript do
     new(:notice, header, row_id: id)
   end
 
+  defp user_entry(%{id: id, message: %{metadata: %{"budget" => true}} = message}),
+    do: new(:notice, message.content, row_id: id)
+
   defp user_entry(%{id: id, message: %{metadata: %{"tool_images" => _}} = message}) do
     caption =
       message |> user_text() |> String.trim_leading("[") |> String.trim_trailing("]")

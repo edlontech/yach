@@ -29,14 +29,24 @@ defmodule Yach.Session.BudgetTest do
     child = start_child(start_root(ctx), max_turns: 5)
     :ok = Session.prompt(child.id, "work")
 
-    for n <- 1..3, do: assert_step(n, "step #{n} of 5", nil)
-    assert_step(4, "step 4 of 5, #{@wrap_up}", nil)
-    assert_step(5, "final step 5 of 5, tools disabled: report now", :none)
+    lines =
+      Enum.map(1..3, &"step #{&1} of 5") ++
+        ["step 4 of 5, #{@wrap_up}", "final step 5 of 5, tools disabled: report now"]
+
+    requests =
+      lines
+      |> Enum.with_index(1)
+      |> Enum.map(fn {line, n} -> assert_step(n, line, if(n == 5, do: :none)) end)
+
+    for [previous, next] <- Enum.chunk_every(requests, 2, 1, :discard),
+        do: assert(starts_with?(next, previous))
 
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :budget_exhausted}}, 2_000
     history = Session.history(child.id)
     assert List.last(history).message.content == "done"
-    refute Enum.any?(history, &(&1.message.metadata["ephemeral"] || budget?(&1.message)))
+
+    assert for(%{message: %{metadata: %{"budget" => true}} = m} <- history, do: m.content) ==
+             lines
 
     :ok = Session.prompt(child.id, "again")
     assert_step(1, "step 1 of 5", nil)
@@ -109,7 +119,8 @@ defmodule Yach.Session.BudgetTest do
     :ok = Session.prompt(child.id, "work")
 
     assert_step(1, "final step 1 of 1, tools disabled: report now", :none)
-    assert_step(2, "final step 1 of 1, tools disabled: report now", :none)
+    retry = assert_step(2, "final step 1 of 1, tools disabled: report now", :none)
+    assert Enum.count(retry, &budget?/1) == 1
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 2_000
     settle_session(child.id)
   end
@@ -138,9 +149,11 @@ defmodule Yach.Session.BudgetTest do
   defp assert_step(n, line, tool_choice) do
     assert_receive {:request, messages, opts}, 2_000, "missing request #{n}"
     assert %{role: :user, content: ^line} = List.last(messages)
-    assert Enum.count(messages, &budget?/1) == 1
     assert opts[:tool_choice] == tool_choice
+    messages
   end
+
+  defp starts_with?(messages, prefix), do: Enum.take(messages, length(prefix)) == prefix
 
   defp budget?(%Sycophant.Message{role: :user, content: content}) when is_binary(content),
     do: content =~ ~r/^(final )?step \d+ of \d+/
