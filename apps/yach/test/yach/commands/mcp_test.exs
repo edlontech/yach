@@ -102,6 +102,24 @@ defmodule Yach.Commands.MCPTest do
     await(fn -> match?([%{status: :ready}], Catalog.servers(["global"])) end)
   end
 
+  test "reload reports skipped entries and config errors", %{home: home, context: context} do
+    json = Path.join(home, ".config/mcp/mcp.json")
+    File.mkdir_p!(Path.dirname(json))
+
+    File.write!(
+      json,
+      JSON.encode!(%{"mcpServers" => %{"old" => %{"type" => "sse", "url" => "http://x"}}})
+    )
+
+    assert run("reload", context) ==
+             "reload: ok\n  warning: old: unsupported transport type sse"
+
+    File.write!(json, "{nope")
+
+    assert run("reload", context) =~
+             ~r/^reload: ok\n  warning: config error: .*mcp\.json: invalid JSON/
+  end
+
   test "anything else is the usage", %{context: context} do
     assert MCP.call("bogus", context) ==
              {:error,

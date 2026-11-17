@@ -4,7 +4,8 @@ defmodule Yach.Commands.MCP do
   `id (scope): status, N tools[, reason]`, with one indented line per warning.
 
     * `/mcp reload` re-reads the global and project MCP config, adding,
-      changing and removing servers to match the files.
+      changing and removing servers to match the files, and lists config
+      warnings, such as entries it skipped.
     * `/mcp reconnect ID` stops that server, drops its cached catalog and
       probes it again.
     * `/mcp refresh ID` re-reads that server's tools, keeping its cached
@@ -44,8 +45,16 @@ defmodule Yach.Commands.MCP do
 
   defp reload(context) do
     case Catalog.reload(context.cwd) do
-      :ok -> Yach.UI.notify(context, "reload: ok")
-      {:error, reason} -> Yach.UI.notify(context, "reload: #{inspect(reason)}")
+      :ok ->
+        warnings = Catalog.config_warnings(Yach.ProjectTrust.scope_keys(context.cwd))
+
+        Yach.UI.notify(
+          context,
+          Enum.join(["reload: ok" | Enum.map(warnings, &"  warning: #{&1}")], "\n")
+        )
+
+      {:error, reason} ->
+        Yach.UI.notify(context, "reload: #{inspect(reason)}")
     end
   end
 

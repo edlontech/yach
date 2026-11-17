@@ -7,8 +7,9 @@ defmodule Yach.MCP.Config do
     * `<dir>/.yach/mcp.exs`, trusted Elixir evaluated in a bounded task, returning
       `%{servers: [id: [transport: ..., ...]]}`. Unknown keys are errors.
     * `<dir>/<json_name>`, the standard `{"mcpServers": {...}}` file. Entries with
-      `type` absent or `"stdio"` and `type: "http"` load; anything else is a warning
-      and that entry is skipped. Values written exactly as `${NAME}` or
+      `type` absent or `"stdio"` and `type: "http"` load, and an entry without a
+      `type` that has a `url` but no `command` is http; anything else is a
+      warning and that entry is skipped. Values written exactly as `${NAME}` or
       `${NAME:-default}` become environment references.
 
   A stdio server runs in `cwd:` resolved against `dir`, or in `dir` when unset.
@@ -238,6 +239,9 @@ defmodule Yach.MCP.Config do
       warning -> warning
     end
   end
+
+  defp json_transport(id, nil, %{"url" => _} = entry, dir) when not is_map_key(entry, "command"),
+    do: json_transport(id, "http", entry, dir)
 
   defp json_transport(id, type, entry, dir) when type in [nil, "stdio"] do
     with {:ok, args} <- expand(id, Map.get(entry, "args", [])),

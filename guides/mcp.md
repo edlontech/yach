@@ -33,7 +33,8 @@ When both files of a scope declare the same id, `mcp.exs` wins.
 ```
 
 `.mcp.json` uses the common `mcpServers` format with stdio and
-`"type": "http"` entries. A value written exactly as `${NAME}` or
+`"type": "http"` entries. An entry without a `type` that has a `url` and no
+`command` is treated as http. A value written exactly as `${NAME}` or
 `${NAME:-default}` is read from the environment when the server starts.
 
 A stdio server runs in its scope's directory (the project root, or your home
@@ -82,7 +83,8 @@ From the input:
 
 - `/mcp reload` re-reads the global and project config, so servers added to
   `.mcp.json` or `.yach/mcp.exs` while a session runs appear without a
-  restart.
+  restart. It also lists config warnings, such as entries it skipped and
+  why.
 - `/mcp reconnect <id>` restarts a server, drops its cached tools and reads
   them again.
 - `/mcp refresh <id>` reads the tools again while the cached ones stay usable.

@@ -93,6 +93,13 @@ defmodule Yach.MCP.Catalog do
     end
   end
 
+  @doc """
+  The config warnings and errors of the scopes visible from `scope_keys`,
+  including entries that were skipped and so have no server row.
+  """
+  @spec config_warnings([scope_key()]) :: [String.t()]
+  def config_warnings(scope_keys), do: call({:config_warnings, scope_keys}, [])
+
   @doc "The PubSub topic carrying `{:mcp, :changed}`."
   @spec topic() :: String.t()
   def topic, do: "mcp"
@@ -296,6 +303,17 @@ defmodule Yach.MCP.Catalog do
       end
 
     {:reply, rows, state}
+  end
+
+  def handle_call({:config_warnings, keys}, _from, state) do
+    warnings =
+      for key <- keys, scope = state.scopes[key], scope != nil, reduce: [] do
+        acc ->
+          error = if scope.config_error, do: ["config error: #{scope.config_error}"], else: []
+          acc ++ error ++ scope.warnings
+      end
+
+    {:reply, warnings, state}
   end
 
   def handle_call({:tools, keys, id}, _from, state) do

@@ -158,6 +158,15 @@ defmodule Yach.MCP.ConfigTest do
     assert Enum.any?(warnings, &String.starts_with?(&1, "nested:"))
   end
 
+  test ".mcp.json treats a url entry without a type as http", %{tmp_dir: dir} do
+    write_json(dir, %{"editor" => %{"url" => "http://127.0.0.1:7700/mcp"}})
+
+    assert {:ok, %{declarations: [%{id: "editor", transport: transport}], warnings: []}} =
+             load(dir)
+
+    assert {:http, %{url: "http://127.0.0.1:7700/mcp"}} = transport
+  end
+
   test "mcp.exs wins an id collision with a warning", %{tmp_dir: dir} do
     write_exs(dir, ~s|%{servers: [same: [transport: {:stdio, command: "exs"}]]}|)
     write_json(dir, %{"same" => %{"command" => "json"}})
