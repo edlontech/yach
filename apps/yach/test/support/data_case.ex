@@ -14,8 +14,8 @@ defmodule Yach.DataCase do
   @settle_checks 3
 
   setup _tags do
-    :ok = Sandbox.checkout(Yach.Repo)
-    Sandbox.mode(Yach.Repo, {:shared, self()})
+    owner = Sandbox.start_owner!(Yach.Repo, shared: true)
+    on_exit(fn -> Sandbox.stop_owner(owner) end)
     :ok
   end
 

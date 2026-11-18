@@ -11,8 +11,8 @@ defmodule YachTui.SessionCase do
   end
 
   setup do
-    :ok = Sandbox.checkout(Yach.Repo)
-    Sandbox.mode(Yach.Repo, {:shared, self()})
+    owner = Sandbox.start_owner!(Yach.Repo, shared: true)
+    on_exit(fn -> Sandbox.stop_owner(owner) end)
     Mimic.set_mimic_global()
     Mimic.stub(YachTui.Alert, :send, fn _title, _body -> :ok end)
     # Sessions run inside this repository; its working copy must not reach the screen.

@@ -4,7 +4,6 @@ defmodule Yach.PluginsTest do
 
   @moduletag :tmp_dir
 
-  alias Ecto.Adapters.SQL.Sandbox
   alias Yach.Error.Plugin.Unavailable
   alias Yach.MCP.Catalog
   alias Yach.Plugin.Build
@@ -21,8 +20,10 @@ defmodule Yach.PluginsTest do
     File.mkdir_p!(Path.join(cwd, ".yach"))
     Plugins.subscribe(cwd)
 
+    # Runs before the sandbox rolls back, so untrust the project to drop its
+    # plugins (and their settings) from the global catalog.
     on_exit(fn ->
-      Sandbox.checkout(Yach.Repo)
+      ProjectTrust.revoke(cwd)
       Plugins.reload(cwd)
     end)
 

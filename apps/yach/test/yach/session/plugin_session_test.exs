@@ -9,7 +9,6 @@ defmodule Yach.Session.PluginSessionTest do
   import Yach.PluginCase
   import ExUnit.CaptureLog
 
-  alias Ecto.Adapters.SQL.Sandbox
   alias Yach.Plugins
   alias Yach.ProjectTrust
   alias Yach.Session
@@ -26,8 +25,10 @@ defmodule Yach.Session.PluginSessionTest do
     File.write!(Path.join(cwd, ".yach/plugins.exs"), @declaration)
     install_row(ProjectTrust.scope_key(cwd))
 
+    # Runs before the sandbox rolls back, so untrust the project to drop its
+    # plugins (and their settings) from the global catalog.
     on_exit(fn ->
-      Sandbox.checkout(Yach.Repo)
+      ProjectTrust.revoke(cwd)
       Plugins.reload(cwd)
     end)
 
