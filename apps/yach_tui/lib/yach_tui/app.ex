@@ -10,7 +10,10 @@ defmodule YachTui.App do
   feeds each outcome back with `YachTui.Model.effect_result/3`. These are the
   only side effects in the client besides headless measurement. A finished
   text selection redraws the frame headlessly and hands the selected text to
-  `YachTui.Clipboard`.
+  `YachTui.Clipboard`. `{:edit_input, text}` runs `YachTui.Editor` inside
+  the event callback, which keeps the runtime from drawing or reading input
+  while the editor owns the terminal, then queues `:repainted` so the frame
+  after the blank repaint frame is drawn in full.
 
   Options: `session_id` (required), `login` (open the `/login` picker on
   launch), plus `test_mode` and `name`, which pass through to the ex_ratatui
@@ -29,6 +32,7 @@ defmodule YachTui.App do
   alias YachTui.Browser
   alias YachTui.Clipboard
   alias YachTui.Commands
+  alias YachTui.Editor
   alias YachTui.Model
   alias YachTui.Selection
   alias YachTui.View
@@ -46,7 +50,8 @@ defmodule YachTui.App do
         height: height,
         login: Keyword.get(opts, :login, false),
         show_thinking: Yach.Settings.get("tui.show_thinking"),
-        vim: Yach.Settings.get("tui.vim_mode")
+        vim: Yach.Settings.get("tui.vim_mode"),
+        mouse_capture: Keyword.get(opts, :mouse_capture, false)
       )
 
     # Detects Kitty / Sixel / iTerm2 support so attached images draw as pixels.
@@ -82,6 +87,7 @@ defmodule YachTui.App do
     do: {:noreply, apply_events(model, event, @event_batch)}
 
   def handle_info(:tick, model), do: {:noreply, Model.tick(model)}
+  def handle_info(:repainted, model), do: {:noreply, %{model | repaint: false}}
 
   def handle_info({ChatGPT, outcome}, model) do
     {model, effects} = Model.auth_outcome(model, outcome)
@@ -268,6 +274,13 @@ defmodule YachTui.App do
   end
 
   defp execute({:copy, selection}, model), do: copy(selection, model)
+
+  defp execute({:edit_input, text}, model) do
+    result = Editor.edit(text, model.mouse_capture)
+    send(self(), :repainted)
+    result
+  end
+
   defp execute({:timer, :start}, _model), do: :timer.send_interval(1_000, :tick)
   defp execute({:timer, :stop}, model), do: :timer.cancel(model.timer)
 

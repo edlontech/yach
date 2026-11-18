@@ -58,6 +58,11 @@ defmodule YachTui.View do
       frame.width < 20 or frame.height < 6 ->
         [{%Paragraph{text: "terminal too small", wrap: true}, area}]
 
+      # The terminal no longer shows the last frame, so the blank one makes
+      # the next frame draw every cell.
+      model.repaint ->
+        [{%Clear{}, area}]
+
       model.agents_view ->
         agents_view(model, area)
 

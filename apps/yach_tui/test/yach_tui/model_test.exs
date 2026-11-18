@@ -519,6 +519,30 @@ defmodule YachTui.ModelTest do
     end
   end
 
+  describe "edit in editor" do
+    test "Ctrl-G edits the input and the saved text replaces it", %{m: m} do
+      ExRatatui.textarea_insert_str(m.textarea, "draft")
+
+      assert {:noreply, m, [{:edit_input, "draft"} = effect]} =
+               Model.handle_key(m, key("g", ["ctrl"]))
+
+      {m, []} = Model.effect_result(m, effect, {:ok, "line one\nline two"})
+      assert ExRatatui.textarea_get_value(m.textarea) == "line one\nline two"
+      assert m.repaint
+    end
+
+    test "a failed editor keeps the input", %{m: m} do
+      ExRatatui.textarea_insert_str(m.textarea, "draft")
+      {m, []} = Model.effect_result(m, {:edit_input, "draft"}, {:error, {:exit, 1}})
+      assert ExRatatui.textarea_get_value(m.textarea) == "draft"
+      assert m.notice =~ "status 1"
+
+      {m, []} = Model.effect_result(m, {:edit_input, "draft"}, {:error, :no_terminal})
+      assert ExRatatui.textarea_get_value(m.textarea) == "draft"
+      assert m.notice =~ "no terminal"
+    end
+  end
+
   describe "handle_key/2 in other focuses" do
     test "transcript navigation and expansion", %{m: m} do
       {:noreply, m, []} = Model.handle_key(m, key("tab"))

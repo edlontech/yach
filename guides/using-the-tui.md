@@ -11,6 +11,12 @@ multi-line text works. Up and Down walk through your earlier prompts in this
 session, like shell history. Down past the newest one brings back what you
 were typing.
 
+**Editor:** Ctrl-G opens the prompt in your editor (`$VISUAL`, else
+`$EDITOR`, else `vi`). Save and quit to put the text back in the input, then
+press Enter to send it. Quitting with an error, such as Vim's `:cq`, keeps the
+input as it was. GUI editors need their wait flag, for example
+`EDITOR="code --wait"`.
+
 **While a turn runs**, you can keep typing. New prompts wait above the input
 and join the turn as soon as the running tool calls finish, so the model reads
 them mid-task. If the turn ends first, the next queued prompt starts a new

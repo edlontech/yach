@@ -46,7 +46,11 @@ defmodule YachTui.Model do
   In the input, Up on the first row and Down on the last row browse earlier
   submissions (`YachTui.InputHistory`), seeded on attach from the viewed
   session's persisted prompts; elsewhere they move the cursor, and
-  the command menu takes them while it is open.
+  the command menu takes them while it is open. Ctrl-G opens the input in the
+  user's editor (`{:edit_input, text}`, run by `YachTui.Editor`) and puts the
+  saved text back in the input. The editor draws over the screen, so `repaint`
+  then renders one blank frame and the next frame is drawn in full;
+  `mouse_capture` tells the editor whether to turn mouse reporting back on.
 
   `diff` is the working-copy diff of the root session's repository, loaded on
   attach and replaced by the root's `:vcs_changed` events whichever session is
@@ -132,6 +136,8 @@ defmodule YachTui.Model do
             commands: [],
             files: [],
             completion: nil,
+            mouse_capture: false,
+            repaint: false,
             width: 0,
             height: 0
 
@@ -223,6 +229,7 @@ defmodule YachTui.Model do
           | {:open_browser, String.t()}
           | {:alert, String.t(), String.t()}
           | {:copy, Selection.t() | String.t()}
+          | {:edit_input, String.t()}
   @typedoc """
   A modal request waiting for an answer. Confirm, input and select requests
   come from `:ui_request` events addressed to this client; an input request
@@ -286,14 +293,17 @@ defmodule YachTui.Model do
           commands: [Completion.item()],
           files: [String.t()],
           completion: Completion.t() | nil,
+          mouse_capture: boolean(),
+          repaint: boolean(),
           width: non_neg_integer(),
           height: non_neg_integer()
         }
 
   @doc """
   Builds the initial model; `opts` requires `:textarea` and accepts `:width`,
-  `:height`, `:login`, which opens the `/login` picker right away, and
-  `:show_thinking` (default true), the initial reasoning visibility.
+  `:height`, `:login`, which opens the `/login` picker right away,
+  `:show_thinking` (default true), the initial reasoning visibility, and
+  `:mouse_capture` (default false), whether the terminal reports the mouse.
   """
   @spec new(String.t(), keyword()) :: {t(), [effect()]}
   def new(session_id, opts) do
@@ -303,7 +313,8 @@ defmodule YachTui.Model do
       textarea: Keyword.fetch!(opts, :textarea),
       transcript: %Transcript{reasoning?: Keyword.get(opts, :show_thinking, true)},
       diff_side: diff_side(),
-      vim: if(opts[:vim], do: :insert)
+      vim: if(opts[:vim], do: :insert),
+      mouse_capture: Keyword.get(opts, :mouse_capture, false)
     }
 
     effects = if opts[:login], do: [:attach, {:open_picker, :login}], else: [:attach]
@@ -771,6 +782,18 @@ defmodule YachTui.Model do
   defp result(m, {:copy, _selection}, {:error, error}),
     do: {notice(m, "copy failed: " <> message(error)), []}
 
+  defp result(m, {:edit_input, _text}, {:ok, text}) do
+    ExRatatui.textarea_set_value(m.textarea, "")
+    ExRatatui.textarea_insert_str(m.textarea, text)
+    input_changed(%{m | repaint: true})
+  end
+
+  defp result(m, {:edit_input, _text}, {:error, :no_terminal}),
+    do: {notice(m, "no terminal to open the editor in"), []}
+
+  defp result(m, {:edit_input, _text}, {:error, {:exit, status}}),
+    do: {notice(%{m | repaint: true}, "editor exited with status #{status}; input kept"), []}
+
   defp result(m, _effect, _result), do: {m, []}
 
   defp load(m, %{info: info, status: status, history: history, queue: queue} = r) do
@@ -1020,6 +1043,9 @@ defmodule YachTui.Model do
     do: {m, [{:set_mode, Mode.next(m.permission_mode)}]}
 
   defp key(m, %Key{code: "t", modifiers: ["ctrl"]}), do: {toggle_reasoning(m), []}
+
+  defp key(%__MODULE__{focus: :input} = m, %Key{code: "g", modifiers: ["ctrl"]}),
+    do: {m, [{:edit_input, input(m)}]}
 
   defp key(%__MODULE__{focus: focus} = m, %Key{code: "o", modifiers: ["ctrl"]})
        when focus != :usage_view,
