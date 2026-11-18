@@ -313,6 +313,16 @@ defmodule YachTui.ModelTest do
       assert m.transcript.viewport == 24 - 1 - 5
     end
 
+    test "a long line grows the input as it soft-wraps, up to the cap", %{m: m} do
+      # The box is 80 wide, so 78 columns of text; ten 9-letter words fill
+      # 99 columns and wrap once at a word boundary.
+      type(m, Enum.map_join(1..10, " ", fn _ -> "abcdefghi" end))
+      assert Model.rows(m).input == 4
+
+      type(m, " " <> String.duplicate("x", 400))
+      assert Model.rows(m).input == 8
+    end
+
     test "Esc cancels, Ctrl-C quits, Tab moves to the transcript, releases are ignored", %{m: m} do
       assert {:noreply, _, [:cancel]} = Model.handle_key(m, key("esc"))
       assert {:stop, _, []} = Model.handle_key(m, key("c", ["ctrl"]))

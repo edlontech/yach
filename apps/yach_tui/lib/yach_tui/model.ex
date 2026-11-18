@@ -1919,7 +1919,7 @@ defmodule YachTui.Model do
           questions: non_neg_integer()
         }
   def rows(model) do
-    input = min(ExRatatui.textarea_line_count(model.textarea) + 2, 8)
+    input = min(input_lines(model) + 2, 8)
     queue = min(length(model.queue), 3)
     {widgets, panels} = widget_rows(model)
     budget = max(model.height - 1 - input - queue - widgets - 5, 3)
@@ -1932,6 +1932,39 @@ defmodule YachTui.Model do
       questions: question_rows(model, budget)
     }
   end
+
+  # Rows the prompt fills inside the bordered input box, soft wraps included.
+  # Approximates the textarea's `:word_or_glyph` wrap: words move to the next
+  # row when they do not fit, and words wider than the box break mid-word.
+  defp input_lines(model) do
+    width = max(model.width - 2, 1)
+
+    model.textarea
+    |> ExRatatui.textarea_get_value()
+    |> String.split("\n")
+    |> Enum.map(&wrapped_rows(&1, width))
+    |> Enum.sum()
+  end
+
+  defp wrapped_rows(line, width) do
+    {rows, _col} =
+      line
+      |> String.split(" ")
+      |> Enum.reduce({1, 0}, fn word, {rows, col} ->
+        length = String.length(word)
+
+        cond do
+          col == 0 -> place(rows, length, width)
+          col + 1 + length <= width -> {rows, col + 1 + length}
+          true -> place(rows + 1, length, width)
+        end
+      end)
+
+    rows
+  end
+
+  defp place(rows, length, width) when length <= width, do: {rows, length}
+  defp place(rows, length, width), do: {rows + div(length - 1, width), rem(length - 1, width) + 1}
 
   # The oldest dialog is the one on screen; only select requests (the ask tool)
   # are drawn inline, the rest stay popups.
