@@ -62,6 +62,24 @@ defmodule YachTui.UsageTest do
     assert Usage.cache_hit_rate(usage) == 25
   end
 
+  test "keeps the plan limits the latest response reported" do
+    limited = fn id, limits ->
+      %Row{
+        id: id,
+        message: %{
+          Message.assistant("ok")
+          | metadata: %{"usage" => %{"input_tokens" => 1}, "plan_limits" => limits}
+        }
+      }
+    end
+
+    usage = Usage.from_history([limited.("a1", %{"5h" => 30, "7d" => 10})], "fake:m")
+    assert usage.limits == %{"5h" => 30, "7d" => 10}
+
+    assert Usage.add(usage, limited.("a2", %{"5h" => 31}), "fake:m").limits == %{"5h" => 31}
+    assert Usage.add(usage, assistant("a3", %{"input_tokens" => 1}), "fake:m").limits == nil
+  end
+
   test "a compaction marker clears the measured context and rows count once" do
     usage =
       Usage.from_history(

@@ -12,6 +12,7 @@ defmodule Yach.Provider do
   alias Yach.Error.Provider.ChatGPT
   alias Yach.Error.Provider.Claude
   alias Yach.Error.Provider.RequestFailed
+  alias Yach.Provider.PlanLimits
 
   @doc """
   Requests a completion, passing every stream chunk to `stream`.
@@ -41,6 +42,10 @@ defmodule Yach.Provider do
   `usage:` attributes the call in the usage history: each successful call
   that reports usage is stored through `Yach.Usage.record/3` under the
   requested model spec. Without it nothing is recorded.
+
+  When the response reports plan rate-limit usage (Claude and ChatGPT plans),
+  the assistant message carries it as `metadata["plan_limits"]`, see
+  `Yach.Provider.PlanLimits`.
 
   A connection failure while the response streams, which the HTTP client
   raises as `Quiver.Error.StreamError`, is returned as a request error.
@@ -144,7 +149,10 @@ defmodule Yach.Provider do
         tool_choice(opts[:tool_choice]) ++
         cache_key(opts[:session]) ++ effort(model, opts[:reasoning_effort]) ++ extra
 
-    case generate_text(model, messages, opts) do
+    result = generate_text(model, messages, opts)
+    limits = PlanLimits.take()
+
+    case result do
       {:ok, response} ->
         assistant = response |> Sycophant.Response.messages() |> List.last()
 
@@ -154,6 +162,8 @@ defmodule Yach.Provider do
             "model" => response.model,
             "finish_reason" => to_string(response.finish_reason)
           })
+
+        metadata = if limits, do: Map.put(metadata, "plan_limits", limits), else: metadata
 
         {:ok, %{assistant | metadata: metadata}}
 

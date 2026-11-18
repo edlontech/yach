@@ -80,6 +80,19 @@ defmodule YachTui.StatusLineTest do
                Enum.filter(StatusLine.items(%{m | usage: usage}), &(&1.align == :right))
     end
 
+    test "plan limits show the 5-hour and weekly windows, yellow from 80%", %{m: m} do
+      text = fn limits ->
+        StatusLine.items(%{m | usage: %YachTui.Usage{limits: limits}})
+        |> Enum.find(&(&1.priority == 75))
+      end
+
+      assert %{text: "5h 34% · wk 12%", align: :right, style: %{fg: nil}} =
+               text.(%{"5h" => 34, "7d" => 12})
+
+      assert %{text: "wk 85%", style: %{fg: :yellow}} = text.(%{"7d" => 85})
+      assert text.(nil) == nil
+    end
+
     test "thinking hidden and the notice appear only when set", %{m: m} do
       m = %{m | notice: "queue full", transcript: Transcript.set_reasoning(m.transcript, false)}
 

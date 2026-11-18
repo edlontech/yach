@@ -4,11 +4,21 @@ defmodule YachTui.Usage do
   prompt tokens served from cache, and the context measured by the latest
   request. A compaction marker clears the measured context until the next
   response reports it again. Rows are counted once, by id.
+
+  `limits` is the plan rate-limit usage (`"5h"`, `"7d"` in whole percent) the
+  latest response reported, or nil when it reported none, as for models
+  outside a Claude or ChatGPT plan.
   """
 
   alias Yach.Session.Compaction
 
-  defstruct cost: nil, cache_read: 0, prompt: 0, context: nil, window: nil, seen: MapSet.new()
+  defstruct cost: nil,
+            cache_read: 0,
+            prompt: 0,
+            context: nil,
+            window: nil,
+            limits: nil,
+            seen: MapSet.new()
 
   @type t :: %__MODULE__{
           cost: float() | nil,
@@ -16,6 +26,7 @@ defmodule YachTui.Usage do
           prompt: non_neg_integer(),
           context: non_neg_integer() | nil,
           window: pos_integer() | nil,
+          limits: %{optional(String.t()) => non_neg_integer()} | nil,
           seen: MapSet.t(String.t())
         }
 
@@ -47,6 +58,7 @@ defmodule YachTui.Usage do
             cache_read: usage.cache_read + Map.get(reported, "cache_read_input_tokens", 0),
             prompt: usage.prompt + Compaction.prompt_tokens(reported, model),
             context: Compaction.context_tokens(reported, model),
+            limits: message.metadata["plan_limits"],
             seen: MapSet.put(usage.seen, id)
         }
 

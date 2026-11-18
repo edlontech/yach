@@ -49,7 +49,9 @@ off `tui.mouse_capture`.
 
 - **Status line:** model, permission mode, reasoning effort, `git <branch>` or
   `jj <bookmark>` with `±<n>` changed files, cache state, running jobs, and
-  segments set by plugins.
+  segments set by plugins. On a Claude or ChatGPT plan it also shows how much
+  of the 5-hour and weekly limits is used (`5h 34% · wk 12%`), as reported by
+  the latest response; it turns yellow at 80%.
 - **Diff panel:** while the repository has uncommitted changes, it shows the
   diff against the last commit, including changes made outside Yach. `/diff`
   toggles it and `tui.diff_panel_position` docks it on any side. It hides

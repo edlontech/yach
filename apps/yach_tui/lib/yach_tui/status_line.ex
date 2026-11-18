@@ -29,8 +29,9 @@ defmodule YachTui.StatusLine do
         }
 
   @doc """
-  Core items followed by plugin segments sorted by `{source, key}`. Session
-  usage (context, cost, cache hit rate) is right-aligned and shown once known.
+  Core items followed by plugin segments sorted by `{source, key}`. Plan
+  limits (5-hour and weekly) and session usage (context, cost, cache hit
+  rate) are right-aligned and shown once known.
   While a teammate is viewed, a `root › <handle>` breadcrumb leads the row,
   after the vim mode when `tui.vim_mode` is on.
   """
@@ -49,6 +50,7 @@ defmodule YachTui.StatusLine do
         model.notice && item(model.notice, %Style{fg: :cyan}, :pinned),
         item(to_string(model.permission_mode), mode_style(model.permission_mode), 90),
         model.reasoning_effort && item("effort #{model.reasoning_effort}", @dim, 85),
+        limits(model.usage.limits),
         context(model.usage),
         cost(model.usage.cost),
         cache(model.usage)
@@ -123,6 +125,18 @@ defmodule YachTui.StatusLine do
     style = if percent >= 80, do: %Style{fg: :yellow}, else: %Style{}
     item("ctx #{k(tokens)}/#{k(window)} #{percent}%", style, 90, :right)
   end
+
+  defp limits(limits) when map_size(limits) > 0 do
+    text =
+      [{"5h", "5h"}, {"7d", "wk"}]
+      |> Enum.filter(fn {key, _label} -> Map.has_key?(limits, key) end)
+      |> Enum.map_join(" · ", fn {key, label} -> "#{label} #{limits[key]}%" end)
+
+    style = if Enum.any?(Map.values(limits), &(&1 >= 80)), do: %Style{fg: :yellow}, else: %Style{}
+    item(text, style, 75, :right)
+  end
+
+  defp limits(_limits), do: nil
 
   defp cost(nil), do: nil
 
