@@ -16,6 +16,12 @@ and join the turn as soon as the running tool calls finish, so the model reads
 them mid-task. If the turn ends first, the next queued prompt starts a new
 turn. Esc cancels the running turn and keeps the queue.
 
+**Files:** type `@` and part of a path to open a menu of project files,
+ranked fuzzily (`@ytmod` finds `apps/yach_tui/lib/yach_tui/model.ex`). Up and
+Down move, Tab or Enter replaces the mention with the path. The list honours
+`.gitignore` and comes from `rg --files`, or `git ls-files` without ripgrep.
+The model gets the plain path and reads the file when it needs to.
+
 **Images:** mention an image path in the prompt, or drag the file into the
 terminal, and it goes to the model as a picture:
 

@@ -160,6 +160,7 @@ defmodule YachTui.App do
     do: Session.command(model.session_id, name, args)
 
   defp execute(:load_commands, model), do: command_list(model)
+  defp execute(:load_files, model), do: YachTui.Completion.list_files(model.cwd)
 
   defp execute(:cancel, model), do: Session.cancel(model.session_id)
   defp execute({:dequeue, prompt_id}, model), do: Session.dequeue(model.session_id, prompt_id)

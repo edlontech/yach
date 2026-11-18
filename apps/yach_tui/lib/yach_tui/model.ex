@@ -130,6 +130,7 @@ defmodule YachTui.Model do
             pending: "",
             register: nil,
             commands: [],
+            files: [],
             completion: nil,
             width: 0,
             height: 0
@@ -208,6 +209,7 @@ defmodule YachTui.Model do
           | {:timer, :start | :stop}
           | {:command, String.t(), String.t()}
           | :load_commands
+          | :load_files
           | {:ui_reply, reference(),
              {:ok, boolean() | String.t() | [String.t()]} | {:error, :cancelled}}
           | {:trust, Path.t()}
@@ -282,6 +284,7 @@ defmodule YachTui.Model do
           pending: String.t(),
           register: String.t() | nil,
           commands: [Completion.item()],
+          files: [String.t()],
           completion: Completion.t() | nil,
           width: non_neg_integer(),
           height: non_neg_integer()
@@ -539,6 +542,9 @@ defmodule YachTui.Model do
 
   defp result(m, :load_commands, pairs) when is_list(pairs),
     do: {%{m | commands: pairs, completion: Completion.match(pairs, input(m))}, []}
+
+  defp result(m, :load_files, paths) when is_list(paths),
+    do: {%{m | files: paths, completion: Completion.files(paths, before_cursor(m))}, []}
 
   defp result(m, {:prompt, text}, {:queued, id}),
     do: {add_queued(m, %{prompt_id: id, text: text}), []}
@@ -1029,6 +1035,20 @@ defmodule YachTui.Model do
        )
        when code in ["up", "down"],
        do: {%{m | completion: Completion.move(c, String.to_existing_atom(code))}, []}
+
+  defp key(
+         %__MODULE__{focus: :input, completion: %Completion{kind: :file, items: [_ | _]} = c} =
+           m,
+         %Key{code: code, modifiers: []}
+       )
+       when code in ["tab", "enter"] do
+    # Deletes the `@query` mention, one codepoint per backspace.
+    for _ <- 0..length(String.to_charlist(c.query)),
+        do: ExRatatui.textarea_handle_key(m.textarea, "backspace")
+
+    ExRatatui.textarea_insert_str(m.textarea, Completion.selected(c) <> " ")
+    {%{m | completion: nil}, []}
+  end
 
   defp key(
          %__MODULE__{focus: :input, completion: %Completion{items: [_ | _]} = c} = m,
@@ -1666,17 +1686,39 @@ defmodule YachTui.Model do
 
   def paste(model, _content), do: {model, []}
 
-  # Refreshes the command menu; asks for the current command list each time a
-  # `/word` starts, so plugin commands registered since the last one show up.
+  # Refreshes the completion menu; reloads the command or file list each time
+  # a `/word` or `@mention` starts, so new plugin commands and files show up.
   defp input_changed(m) do
-    completion = Completion.match(m.commands, input(m))
-    load = if m.completion == nil and completion != nil, do: [:load_commands], else: []
+    completion =
+      Completion.match(m.commands, input(m)) || Completion.files(m.files, before_cursor(m))
+
+    load =
+      case {m.completion, completion} do
+        {_, nil} -> []
+        {%Completion{kind: kind}, %Completion{kind: kind}} -> []
+        {_, %Completion{kind: :command}} -> [:load_commands]
+        {_, %Completion{kind: :file}} -> [:load_files]
+      end
+
     {%{m | completion: completion}, load}
   end
 
   defp input(m), do: ExRatatui.textarea_get_value(m.textarea)
 
-  defp submitted(%__MODULE__{completion: %Completion{items: [_ | _]} = c}),
+  # The cursor line up to the cursor; the textarea counts columns in codepoints.
+  defp before_cursor(m) do
+    {row, col} = ExRatatui.textarea_cursor(m.textarea)
+
+    m
+    |> input()
+    |> String.split("\n")
+    |> Enum.at(row, "")
+    |> String.to_charlist()
+    |> Enum.take(col)
+    |> List.to_string()
+  end
+
+  defp submitted(%__MODULE__{completion: %Completion{kind: :command, items: [_ | _]} = c}),
     do: Completion.selected(c)
 
   defp submitted(m), do: m |> input() |> String.trim()

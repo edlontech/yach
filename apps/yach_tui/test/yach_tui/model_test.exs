@@ -455,6 +455,57 @@ defmodule YachTui.ModelTest do
     end
   end
 
+  describe "file completion" do
+    @files ["lib/app.ex", "lib/model.ex"]
+
+    defp mention(m, text) do
+      text
+      |> String.graphemes()
+      |> Enum.reduce(m, fn char, m ->
+        case Model.handle_key(m, key(char)) do
+          {:noreply, m, [:load_files]} ->
+            {m, []} = Model.effect_result(m, :load_files, @files)
+            m
+
+          {:noreply, m, []} ->
+            m
+        end
+      end)
+    end
+
+    test "an @ mention loads the files once and ranks them fuzzily", %{m: m} do
+      assert {:noreply, m, [:load_files]} = Model.handle_key(m, key("@"))
+      {m, []} = Model.effect_result(m, :load_files, @files)
+      assert m.completion.items == [{"lib/app.ex", ""}, {"lib/model.ex", ""}]
+
+      {:noreply, m, []} = Model.handle_key(m, key("m"))
+      assert m.completion.items == [{"lib/model.ex", ""}]
+
+      {:noreply, m, []} = Model.handle_key(m, key(" "))
+      assert m.completion == nil
+    end
+
+    test "Tab replaces the mention with the path, keeping the text around it", %{m: m} do
+      m = mention(m, "see  please")
+      for _ <- 1..7, do: Model.handle_key(m, key("left"))
+      m = mention(m, "@mod")
+
+      {:noreply, m, []} = Model.handle_key(m, key("tab"))
+      assert m.completion == nil
+      {:noreply, m, _} = Model.handle_key(m, key("x"))
+      assert ExRatatui.textarea_get_value(m.textarea) == "see lib/model.ex x please"
+    end
+
+    test "Enter picks the file instead of sending the prompt", %{m: m} do
+      m = mention(m, "read @app")
+      assert {:noreply, m, []} = Model.handle_key(m, key("enter"))
+      assert ExRatatui.textarea_get_value(m.textarea) == "read lib/app.ex "
+
+      assert {:noreply, _, [{:prompt, "read lib/app.ex"} | _]} =
+               Model.handle_key(m, key("enter"))
+    end
+  end
+
   describe "reasoning toggle" do
     test "Ctrl-T and /thinking toggle reasoning, and the choice survives a re-attach", %{m: m} do
       {:noreply, m, []} = Model.handle_key(m, key("t", ["ctrl"]))
