@@ -64,7 +64,8 @@ defmodule YachTui.CLI do
       YachTui.App.start_link(
         session_id: id,
         login: not Yach.Models.any_configured?(),
-        mouse_capture: Yach.Settings.get("tui.mouse_capture")
+        mouse_capture: Yach.Settings.get("tui.mouse_capture"),
+        keyboard_enhancement: true
       )
 
     ref = Process.monitor(pid)
