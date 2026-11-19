@@ -1,7 +1,7 @@
 defmodule Yach.ProjectTrust do
   @moduledoc """
   Records which project directories may have their project files loaded:
-  plugins, MCP servers, permission rules, `AGENTS.md`, skills and agents.
+  plugins, MCP servers, hooks, permission rules, `AGENTS.md`, skills and agents.
 
   Trust attaches to a canonical directory path and survives changes to its
   contents. Granting is an explicit client action; nothing reachable from a
@@ -14,6 +14,7 @@ defmodule Yach.ProjectTrust do
   @gated [
     ".yach/plugins.exs",
     ".yach/mcp.exs",
+    ".yach/hooks.json",
     ".mcp.json",
     ".yach/permissions.cedar",
     "AGENTS.md",

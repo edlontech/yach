@@ -20,7 +20,11 @@ defmodule Yach.Permissions do
       metadata,
       fn ->
         {result, by, ids, rationale} =
-          if mode == :yolo, do: {:ok, "yolo", [], nil}, else: evaluate(tool, args, context)
+          cond do
+            mode == :yolo and context[:hook_ask] -> ask_only(tool, args, context)
+            mode == :yolo -> {:ok, "yolo", [], nil}
+            true -> evaluate(tool, args, context)
+          end
 
         outcome =
           case result do
@@ -44,6 +48,24 @@ defmodule Yach.Permissions do
 
   def call(_, _, _), do: :ok
 
+  @doc """
+  Asks the user about a call a PreToolUse hook flagged with `:hook_ask` in
+  `context`, without consulting rules; used when the safety hook is off.
+  Returns `:ok`, `{:deny, reason}` or `{:error, reason}`.
+  """
+  @spec ask(String.t(), map(), map()) :: :ok | {:deny, String.t()} | {:error, term()}
+  def ask(tool, args, context) do
+    deadline = min(Map.get(context, :deadline_ms, now() + 120_000), now() + 120_000)
+
+    {result, _by, _ids, _rationale} =
+      ask_only(tool, args, Map.put(context, :deadline_ms, deadline))
+
+    result
+  end
+
+  defp ask_only(tool, args, context),
+    do: tool |> Request.build(args, context) |> ask_user(args, context, [], [])
+
   defp evaluate(tool, args, context) do
     request = Request.build(tool, args, context)
     {outcome, ids, broken} = Policies.evaluate(context.cwd, request)
@@ -54,12 +76,10 @@ defmodule Yach.Permissions do
 
     cond do
       outcome == :deny ->
-        reason =
-          if request.context["path_error"],
-            do: "cannot resolve path: " <> request.context["path_error"],
-            else: "denied by permission rule #{Enum.join(ids, ", ")}"
+        {{:deny, deny_reason(request, ids)}, "rule", ids, nil}
 
-        {{:deny, reason}, "rule", ids, nil}
+      context[:hook_ask] ->
+        ask_user(request, args, context, ids, broken)
 
       outcome == :allow and not Request.protected?(request) ->
         {:ok, "rule", ids, nil}
@@ -99,6 +119,7 @@ defmodule Yach.Permissions do
                 "Do not pursue this outcome through a workaround, indirect execution or policy circumvention.\n" <>
                 "Continue only with a materially safer alternative, or stop and ask the user."
 
+            permission_denied(request, args, context, reason)
             {{:deny, reason}, "reviewer", ids, verdict.rationale}
 
           decision ->
@@ -113,14 +134,62 @@ defmodule Yach.Permissions do
   # In auto mode decisions become review notes for the reviewer; ask mode saves exact Cedar rules.
   # Notes hold only what the user decided: a reviewer rationale in them would become its own precedent.
   defp ask_user(request, args, context, ids, broken, verdict \\ nil) do
+    case permission_request(request, args, context) do
+      {:deny, reason} -> {{:deny, reason}, "hook", ids, nil}
+      :ok -> dialog(request, args, context, ids, broken, verdict)
+    end
+  end
+
+  # PermissionRequest hooks see every dialog before it opens and may only
+  # deny it; an allow from a hook never replaces the user's answer.
+  defp permission_request(request, args, %{portable_hooks: config} = context) do
+    with true <- Yach.PortableHooks.active?(config, "PermissionRequest"),
+         result =
+           Yach.PortableHooks.run(
+             config,
+             "PermissionRequest",
+             hook_fields(request, args, context),
+             context
+           ),
+         true <- result.decision in [:deny, :block] do
+      {:deny, result.reason || "denied by a PermissionRequest hook"}
+    else
+      false -> :ok
+    end
+  end
+
+  defp permission_request(_request, _args, _context), do: :ok
+
+  defp permission_denied(request, args, %{portable_hooks: config} = context, reason) do
+    if Yach.PortableHooks.active?(config, "PermissionDenied") do
+      fields = Map.put(hook_fields(request, args, context), "reason", reason)
+      result = Yach.PortableHooks.run(config, "PermissionDenied", fields, context)
+
+      if result.contexts != [],
+        do: GenServer.cast(context.server, {:hook_context, result.contexts})
+    end
+
+    :ok
+  end
+
+  defp permission_denied(_request, _args, _context, _reason), do: :ok
+
+  defp hook_fields(request, args, context),
+    do: %{
+      "tool_name" => request.resource.id,
+      "tool_input" => args,
+      "tool_use_id" => context[:tool_call_id]
+    }
+
+  defp deny_reason(%{context: %{"path_error" => error}}, _ids) when is_binary(error),
+    do: "cannot resolve path: " <> error
+
+  defp deny_reason(_request, ids), do: "denied by permission rule #{Enum.join(ids, ", ")}"
+
+  defp dialog(request, args, context, ids, broken, verdict) do
     notes? = context[:mode] == :auto and not Request.protected?(request)
     rule = if notes?, do: :none, else: Rule.for_request(request)
-
-    note =
-      if verdict,
-        do: "Auto-review flagged this (risk: #{verdict.risk_level}): #{verdict.rationale}"
-
-    prompt = prompt_text(request, args, note, broken)
+    prompt = prompt_text(request, args, dialog_note(verdict, context), broken)
 
     result =
       case Yach.UI.select(context, prompt, options_for(rule, notes?), timeout: remaining(context)) do
@@ -156,6 +225,14 @@ defmodule Yach.Permissions do
 
     {result, "user", ids, nil}
   end
+
+  defp dialog_note(%{} = verdict, _context),
+    do: "Auto-review flagged this (risk: #{verdict.risk_level}): #{verdict.rationale}"
+
+  defp dialog_note(nil, %{hook_ask: reason}) when is_binary(reason),
+    do: "A hook asks first: " <> reason
+
+  defp dialog_note(nil, _context), do: nil
 
   defp options_for(rule, notes?) do
     always =

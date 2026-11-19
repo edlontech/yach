@@ -8,6 +8,7 @@ defmodule Yach.Session.Server do
   alias Yach.Panel
   alias Yach.Permissions.Mode
   alias Yach.Plugin.Payload
+  alias Yach.PortableHooks
   alias Yach.Prompt.Images
   alias Yach.Session.Compaction
   alias Yach.Session.History
@@ -68,13 +69,22 @@ defmodule Yach.Session.Server do
       notices: [],
       images: [],
       stamps: %{},
-      queue: :queue.new()
+      queue: :queue.new(),
+      portable: nil,
+      gate: nil,
+      gated: %{},
+      hook_context: [],
+      stop_hooks: 0,
+      batch: [],
+      halt: nil,
+      turn_error: nil
     ]
 
     @type t :: %__MODULE__{}
   end
 
   @queue_limit 8
+  @stop_hook_limit 8
   @segment_colors Yach.UI.colors()
   @segment_max 40
   @vcs_interval 3_000
@@ -119,7 +129,8 @@ defmodule Yach.Session.Server do
           notices: notices,
           queue: queue,
           started_at: System.monotonic_time(),
-          tool_timeout: Yach.Settings.get("tools.timeout")
+          tool_timeout: Yach.Settings.get("tools.timeout"),
+          portable: PortableHooks.load(session.cwd)
         ] ++ Keyword.take(opts, [:tool_timeout, :command_timeout])
       )
 
@@ -165,6 +176,19 @@ defmodule Yach.Session.Server do
       repaired_orphans: length(orphans)
     })
 
+    source = if history == [], do: "startup", else: "resume"
+
+    cond do
+      is_nil(session.parent_session_id) ->
+        fire(data, "SessionStart", %{"source" => source}, source)
+
+      history == [] ->
+        fire(data, "SubagentStart", %{}, session.agent)
+
+      true ->
+        :ok
+    end
+
     # Restored notices and prompts run as they would have without the restart.
     {:ok, :idle, data,
      [{{:timeout, :vcs}, @vcs_interval, :vcs_poll}, {:next_event, :internal, :drain_queue}]}
@@ -187,7 +211,7 @@ defmodule Yach.Session.Server do
   end
 
   def idle({:call, from}, {:prompt, text}, data),
-    do: data |> start_turn(text) |> next_request([{:reply, from, :ok}])
+    do: data |> start_turn() |> submit({nil, text}, [{:reply, from, :ok}])
 
   def idle({:call, from}, {:compact, instructions}, data) do
     case start_compaction(data, :manual, :idle, instructions) do
@@ -216,6 +240,10 @@ defmodule Yach.Session.Server do
 
     notify(data, "turn_finished", turn_payload(data, outcome))
 
+    if outcome == :error and data.turn_error do
+      fire(data, "StopFailure", stop_failure(data), data.turn_error["error"])
+    end
+
     :telemetry.execute(
       [:yach, :turn, :stop],
       %{duration: System.monotonic_time() - data.turn_started_at},
@@ -233,7 +261,11 @@ defmodule Yach.Session.Server do
         pending: Map.filter(data.pending, fn {_, {call, _}} -> job_nested?(data, call.id) end),
         prepared: Map.filter(data.prepared, fn {id, _} -> job_nested?(data, id) end),
         images: [],
-        stamps: %{}
+        stamps: %{},
+        stop_hooks: 0,
+        batch: [],
+        halt: nil,
+        turn_error: nil
     }
 
     drain_queue(data)
@@ -288,7 +320,7 @@ defmodule Yach.Session.Server do
       case :queue.out(data.queue) do
         {{:value, {id, text}}, rest} ->
           broadcast(data, :prompt_dequeued, %{prompt_id: id, reason: :started})
-          %{data | queue: rest} |> start_turn(text) |> next_request()
+          %{data | queue: rest} |> start_turn() |> submit({id, text}, [])
 
         {:empty, _} ->
           {:keep_state, data}
@@ -323,6 +355,19 @@ defmodule Yach.Session.Server do
 
   def generating(:info, {:chunk, _ref, %Sycophant.StreamChunk{}}, data), do: {:keep_state, data}
 
+  def generating(:info, {ref, result}, %{gate: %{ref: ref, step: step}} = data) do
+    Process.demonitor(ref, [:flush])
+    gated(%{data | gate: nil}, step, result)
+  end
+
+  def generating(:info, {:DOWN, ref, :process, _pid, reason}, %{gate: %{ref: ref}} = data) do
+    error = %Yach.Error.Hook.Failed{hook_id: "portable", reason: inspect(reason)}
+    broadcast(data, :error, %{error: error})
+
+    {:next_state, :idle, %{data | gate: nil},
+     [{:next_event, :internal, {:turn_finished, :error}}]}
+  end
+
   def generating(
         :info,
         {ref, {:ok, %Sycophant.Message{} = assistant}},
@@ -335,8 +380,7 @@ defmodule Yach.Session.Server do
     {state, data, actions} =
       case {assistant.tool_calls || [], exhausted?(data)} do
         {[], false} ->
-          {data, keepalive} = arm_keepalive(data)
-          {:idle, data, [{:next_event, :internal, {:turn_finished, :completed}} | keepalive]}
+          stop_or_finish(data, assistant)
 
         {[], true} ->
           {:idle, data, [{:next_event, :internal, {:turn_finished, :budget_exhausted}}]}
@@ -378,6 +422,7 @@ defmodule Yach.Session.Server do
 
   def generating({:call, from}, :cancel, %{request_ref: nil} = data) do
     cancel_descendants(data)
+    data = kill_gate(data)
 
     {:next_state, :idle, data,
      [
@@ -410,6 +455,7 @@ defmodule Yach.Session.Server do
 
       _ ->
         broadcast(data, :error, %{error: error})
+        data = %{data | turn_error: failure(error)}
         {:next_state, :idle, data, [{:next_event, :internal, {:turn_finished, :error}}]}
     end
   end
@@ -431,6 +477,8 @@ defmodule Yach.Session.Server do
         tasks = Todo.render(data.todo)
         data = persist(data, Compaction.marker(summary, reason, first_kept_id, tokens, tasks))
         compaction_finished(data, compaction, :ok)
+        trigger = compact_trigger(reason)
+        fire(data, "PostCompact", %{"trigger" => trigger, "compact_summary" => summary}, trigger)
         resume(data, compaction.then)
 
       {:error, error} ->
@@ -520,13 +568,21 @@ defmodule Yach.Session.Server do
 
   def running_tools(event, content, data), do: handle_common(:running_tools, event, content, data)
 
-  defp start_turn(data, text) do
+  defp start_turn(data) do
     turn_id = Ecto.UUID.generate()
-    data = %{data | turn_id: turn_id, turn_started_at: System.monotonic_time(), steps: 0}
+
+    data = %{
+      data
+      | turn_id: turn_id,
+        turn_started_at: System.monotonic_time(),
+        steps: 0,
+        portable: PortableHooks.load(data.session.cwd)
+    }
+
     broadcast(data, :turn_started, %{turn_id: turn_id})
     # Held notices go first, so the prompt stays the last user message, and
     # after :turn_started, so the team counts their hops in this turn.
-    data = data |> flush_notices() |> persist_prompt(text)
+    data = data |> flush_hook_context() |> flush_notices()
 
     :telemetry.execute(
       [:yach, :turn, :start],
@@ -567,7 +623,12 @@ defmodule Yach.Session.Server do
     case :queue.out(data.queue) do
       {{:value, {id, text}}, rest} ->
         broadcast(data, :prompt_dequeued, %{prompt_id: id, reason: :started})
-        %{data | queue: rest} |> persist_prompt(text) |> flush_queue()
+        {contexts, gated} = Map.pop(data.gated, id, [])
+
+        %{data | queue: rest, gated: gated}
+        |> persist_prompt(text)
+        |> persist_contexts(contexts)
+        |> flush_queue()
 
       {:empty, _} ->
         data
@@ -575,9 +636,27 @@ defmodule Yach.Session.Server do
   end
 
   # Everything that must reach the model before its next request: images read
-  # by tools first, right after the tool results, then held notices, so the
-  # latest prompt stays the last user message.
-  defp flush_pending(data), do: data |> flush_images() |> flush_notices() |> flush_queue()
+  # by tools first, right after the tool results, then hook context and held
+  # notices, so the latest prompt stays the last user message.
+  defp flush_pending(data) do
+    data
+    |> flush_images()
+    |> flush_hook_context()
+    |> flush_notices()
+    |> flush_queue()
+  end
+
+  defp flush_hook_context(%{hook_context: []} = data), do: data
+
+  defp flush_hook_context(data),
+    do: persist_contexts(%{data | hook_context: []}, data.hook_context)
+
+  defp persist_contexts(data, []), do: data
+
+  defp persist_contexts(data, contexts) do
+    message = Sycophant.Message.user(Enum.join(contexts, "\n\n"))
+    persist(data, %{message | metadata: %{"hook_context" => true}})
+  end
 
   defp flush_images(%{images: []} = data), do: data
 
@@ -620,6 +699,13 @@ defmodule Yach.Session.Server do
   end
 
   defp next_request(data, actions \\ []) do
+    case gate_queue(data, :next) do
+      {:gated, data} -> {:next_state, :generating, data, actions}
+      :ok -> request_or_compact(data, actions)
+    end
+  end
+
+  defp request_or_compact(data, actions) do
     data = flush_pending(data)
 
     with true <- Compaction.due?(data.history, data.session.model),
@@ -630,8 +716,12 @@ defmodule Yach.Session.Server do
     end
   end
 
-  defp resume(data, :request),
-    do: {:next_state, :generating, data |> flush_pending() |> request_model()}
+  defp resume(data, :request) do
+    case gate_queue(data, :resume) do
+      {:gated, data} -> {:next_state, :generating, data}
+      :ok -> {:next_state, :generating, data |> flush_pending() |> request_model()}
+    end
+  end
 
   defp resume(data, :idle),
     do: {:next_state, :idle, data, [{:next_event, :internal, :drain_queue}]}
@@ -647,13 +737,14 @@ defmodule Yach.Session.Server do
         %{id: session_id, model: model, cwd: cwd} = session = data.session
         tokens_before = Compaction.context_size(data.history, model)
 
-        context = %{
-          session_id: session_id,
-          cwd: cwd,
-          model: model,
-          server: self(),
-          source: "core"
-        }
+        context =
+          Map.merge(hook_context(data), %{
+            session_id: session_id,
+            cwd: cwd,
+            model: model,
+            server: self(),
+            source: "core"
+          })
 
         payload = Payload.compact_payload(reason, model, view, first_kept_id, instructions)
         broadcast(data, :compaction_started, %{reason: reason})
@@ -687,6 +778,7 @@ defmodule Yach.Session.Server do
 
   defp summarize(session, view, reason, payload, context) do
     with {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
+         :ok <- pre_compact(reason, payload, context),
          {:ok, %{summary: nil, instructions: instructions}} <-
            Yach.Hooks.before_compact(snapshot, payload, context),
          {rows, instruction} = Compaction.request(view, reason, instructions),
@@ -858,7 +950,8 @@ defmodule Yach.Session.Server do
     if :queue.len(queue) < :queue.len(data.queue),
       do: broadcast(data, :prompt_dequeued, %{prompt_id: id, reason: :removed})
 
-    {:keep_state, save_pending(%{data | queue: queue}), [{:reply, from, :ok}]}
+    {:keep_state, save_pending(%{data | queue: queue, gated: Map.delete(data.gated, id)}),
+     [{:reply, from, :ok}]}
   end
 
   defp handle_common(_state, {:call, from}, :jobs, data),
@@ -902,6 +995,7 @@ defmodule Yach.Session.Server do
     case Store.update_session(data.session, %{model: model}) do
       {:ok, session} ->
         broadcast(data, :model_changed, %{model: model})
+        fire(data, "PostModelSwitch", %{"model" => model, "previous_model" => data.session.model})
         data = %{data | session: session}
         notify(data, "model_changed", %{"model" => model})
         {:keep_state, data, [{:reply, from, :ok}]}
@@ -1092,6 +1186,15 @@ defmodule Yach.Session.Server do
       {:keep_state, data}
     end
   end
+
+  defp handle_common(_state, :cast, {:hook_context, contexts}, data),
+    do: {:keep_state, %{data | hook_context: data.hook_context ++ contexts}}
+
+  defp handle_common(_state, :cast, {:hook_halt, reason}, %{turn_id: turn_id} = data)
+       when turn_id != nil,
+       do: {:keep_state, %{data | halt: reason}}
+
+  defp handle_common(_state, :cast, {:hook_halt, _reason}, data), do: {:keep_state, data}
 
   defp handle_common(_state, :cast, {:clear_source, source}, data) do
     data =
@@ -1531,10 +1634,15 @@ defmodule Yach.Session.Server do
 
   defp start_tool_tasks(data, calls, snapshot) do
     %{id: session_id, cwd: cwd} = session = data.session
-    timeout = Yach.Hooks.budget(snapshot, "before_tool_call") + data.tool_timeout
+
+    timeout =
+      Yach.Hooks.budget(snapshot, "before_tool_call") + tool_hook_budget(data) + data.tool_timeout
 
     context =
-      Map.merge(agent_context(session), %{
+      data
+      |> hook_context()
+      |> Map.merge(agent_context(session))
+      |> Map.merge(%{
         session_id: session_id,
         cwd: cwd,
         server: self(),
@@ -1584,9 +1692,13 @@ defmodule Yach.Session.Server do
   defp execute_tool(call, context, snapshot, session) do
     with {:ok, call, entry} <- Proxy.resolve(call, snapshot),
          :ok <- check_allowed(session, call.name),
+         {:ok, call, context} <- pre_tool(call, entry, snapshot, context),
          {:ok, arguments, hook_id} <- Yach.Hooks.before_tool(snapshot, entry, call, context) do
       GenServer.cast(context.server, {:prepared, call.id, call.name, arguments})
-      {Yach.Tool.Entry.call(entry, arguments, context), %{policy: "allowed", hook_id: hook_id}}
+      result = Yach.Tool.Entry.call(entry, arguments, context)
+
+      {post_tool(%{call | arguments: arguments}, result, context),
+       %{policy: "allowed", hook_id: hook_id}}
     else
       {:error, reason} when is_binary(reason) ->
         {{:error, reason}, %{policy: "denied", hook_id: nil}}
@@ -1680,7 +1792,11 @@ defmodule Yach.Session.Server do
 
       data =
         persist(
-          %{data | nested_audit: nested_audit},
+          %{
+            data
+            | nested_audit: nested_audit,
+              batch: data.batch ++ [batch_entry(effective, result)]
+          },
           tool_result_message(call, result, audit_metadata),
           false
         )
@@ -1702,8 +1818,16 @@ defmodule Yach.Session.Server do
         {:next_state, :idle, data,
          actions ++ [{:next_event, :internal, {:turn_finished, :budget_exhausted}}]}
 
+      data.halt ->
+        halt_turn(data, actions)
+
+      data.batch != [] and PortableHooks.active?(data.portable, "PostToolBatch") ->
+        fields = %{"tool_calls" => data.batch}
+        data = gate(%{data | batch: []}, :batch, "PostToolBatch", fields, nil)
+        {:next_state, :generating, data, actions}
+
       true ->
-        next_request(data, actions)
+        next_request(%{data | batch: []}, actions)
     end
   end
 
@@ -2421,6 +2545,364 @@ defmodule Yach.Session.Server do
       do: String.slice(text, 0, @segment_max - 1) <> "\u2026",
       else: text
   end
+
+  # Portable hooks run in tasks, never in this process: a handler may call
+  # back into the session (UI dialogs, history), which would deadlock here.
+  defp hook_context(%{session: session} = data) do
+    agent =
+      if session.parent_session_id,
+        do: %{agent_id: session.handle, agent_type: session.agent},
+        else: %{}
+
+    Map.merge(agent, %{
+      session_id: session.id,
+      cwd: session.cwd,
+      model: session.model,
+      mode: effective_mode(session),
+      server: self(),
+      ui_server: ui_server(session),
+      hook_tasks: data.tasks,
+      portable_hooks: data.portable
+    })
+  end
+
+  defp fire(data, event, fields, matcher \\ nil) do
+    if PortableHooks.active?(data.portable, event) do
+      config = data.portable
+      context = hook_context(data)
+
+      Task.Supervisor.start_child(data.tasks, fn ->
+        config |> PortableHooks.run(event, fields, context, matcher) |> offer(context.server)
+      end)
+    end
+
+    :ok
+  end
+
+  # From a task: context goes before the next model request, and
+  # `continue: false` ends the turn once the running step finishes.
+  defp offer(result, server) do
+    if result.contexts != [], do: GenServer.cast(server, {:hook_context, result.contexts})
+
+    if not result.continue?,
+      do: GenServer.cast(server, {:hook_halt, result.reason || "stopped by a hook"})
+
+    result
+  end
+
+  defp blocked?(result), do: result.decision in [:block, :deny] or not result.continue?
+
+  defp gate(data, step, event, fields, matcher) do
+    config = data.portable
+    context = hook_context(data)
+    gate_task(data, step, fn -> PortableHooks.run(config, event, fields, context, matcher) end)
+  end
+
+  defp gate_task(data, step, fun) do
+    task = Task.Supervisor.async_nolink(data.tasks, fun)
+    %{data | gate: %{ref: task.ref, pid: task.pid, step: step}}
+  end
+
+  defp kill_gate(%{gate: nil} = data), do: data
+
+  defp kill_gate(%{gate: %{ref: ref, pid: pid}} = data) do
+    Task.Supervisor.terminate_child(data.tasks, pid)
+    Process.demonitor(ref, [:flush])
+    %{data | gate: nil}
+  end
+
+  defp submit(data, {id, text}, actions) do
+    case Map.pop(data.gated, id) do
+      {contexts, gated} when is_list(contexts) ->
+        %{data | gated: gated}
+        |> persist_prompt(text)
+        |> persist_contexts(contexts)
+        |> next_request(actions)
+
+      {nil, _gated} ->
+        if PortableHooks.active?(data.portable, "UserPromptSubmit") do
+          data = gate(data, {:prompt, text}, "UserPromptSubmit", %{"prompt" => text}, nil)
+          {:next_state, :generating, data, actions}
+        else
+          data |> persist_prompt(text) |> next_request(actions)
+        end
+    end
+  end
+
+  # Prompts queued during a turn pass UserPromptSubmit before they join the
+  # history; `then` says how to continue once they have.
+  defp gate_queue(data, then) do
+    entries =
+      for {id, _text} = entry <- :queue.to_list(data.queue),
+          not is_map_key(data.gated, id),
+          do: entry
+
+    if entries != [] and PortableHooks.active?(data.portable, "UserPromptSubmit") do
+      config = data.portable
+      context = hook_context(data)
+      run = fn -> Enum.map(entries, &run_prompt(config, &1, context)) end
+      {:gated, gate_task(data, {:queued, entries, then}, run)}
+    else
+      :ok
+    end
+  end
+
+  defp run_prompt(config, {_id, text}, context),
+    do: PortableHooks.run(config, "UserPromptSubmit", %{"prompt" => text}, context, nil)
+
+  defp gated(data, {:prompt, text}, result) do
+    if blocked?(result) do
+      reason = result.reason || "blocked by a UserPromptSubmit hook"
+      error = %Yach.Error.Hook.Denied{hook_id: "UserPromptSubmit", reason: reason}
+      broadcast(data, :error, %{error: error})
+      {:next_state, :idle, data, [{:next_event, :internal, {:turn_finished, :error}}]}
+    else
+      data |> persist_prompt(text) |> persist_contexts(result.contexts) |> next_request()
+    end
+  end
+
+  defp gated(data, {:queued, entries, then}, results) do
+    data =
+      entries
+      |> Enum.zip(results)
+      |> Enum.reduce(data, fn {{id, _text}, result}, acc ->
+        if blocked?(result) do
+          reason = result.reason || "blocked by a UserPromptSubmit hook"
+          broadcast(acc, :prompt_dequeued, %{prompt_id: id, reason: :removed})
+          broadcast(acc, :ui_notify, %{text: "prompt blocked: " <> reason})
+          %{acc | queue: :queue.delete_with(fn {queued, _} -> queued == id end, acc.queue)}
+        else
+          %{acc | gated: Map.put(acc.gated, id, result.contexts)}
+        end
+      end)
+      |> save_pending()
+
+    case then do
+      :next -> next_request(data)
+      :resume -> resume(data, :request)
+    end
+  end
+
+  defp gated(data, :stop, result) do
+    if result.decision in [:block, :deny] and result.continue? do
+      reason = result.reason || "a Stop hook asked to keep going"
+
+      %{data | stop_hooks: data.stop_hooks + 1}
+      |> persist_contexts(result.contexts ++ [reason])
+      |> next_request()
+    else
+      {state, data, actions} =
+        finish_completed(%{data | hook_context: data.hook_context ++ result.contexts})
+
+      {:next_state, state, data, actions}
+    end
+  end
+
+  defp gated(data, :batch, result) do
+    feedback =
+      if result.decision in [:block, :deny],
+        do: [result.reason || "a PostToolBatch hook objected"],
+        else: []
+
+    data = %{data | hook_context: data.hook_context ++ result.contexts ++ feedback}
+
+    if result.continue?,
+      do: next_request(data),
+      else: halt_turn(%{data | halt: result.reason || "stopped by a hook"}, [])
+  end
+
+  defp halt_turn(data, actions) do
+    broadcast(data, :ui_notify, %{text: "turn stopped by a hook: " <> data.halt})
+
+    {:next_state, :idle, data,
+     actions ++ [{:next_event, :internal, {:turn_finished, :completed}}]}
+  end
+
+  defp stop_or_finish(data, assistant) do
+    {event, matcher} =
+      if data.session.parent_session_id,
+        do: {"SubagentStop", data.session.agent},
+        else: {"Stop", nil}
+
+    if data.stop_hooks < @stop_hook_limit and PortableHooks.active?(data.portable, event) do
+      fields = %{
+        "stop_hook_active" => data.stop_hooks > 0,
+        "last_assistant_message" => text_of(assistant)
+      }
+
+      {:generating, gate(data, :stop, event, fields, matcher), []}
+    else
+      finish_completed(data)
+    end
+  end
+
+  defp finish_completed(data) do
+    {data, keepalive} = arm_keepalive(data)
+    {:idle, data, [{:next_event, :internal, {:turn_finished, :completed}} | keepalive]}
+  end
+
+  defp text_of(%Sycophant.Message{content: text}) when is_binary(text), do: text
+
+  defp text_of(%Sycophant.Message{content: parts}) when is_list(parts),
+    do:
+      Enum.map_join(
+        parts,
+        &if(is_struct(&1, Sycophant.Message.Content.Text), do: &1.text, else: "")
+      )
+
+  defp text_of(_message), do: ""
+
+  defp last_assistant_text(data) do
+    Enum.find_value(Enum.reverse(data.history), "", fn row ->
+      row.message.role == :assistant && text_of(row.message)
+    end)
+  end
+
+  defp failure(%Yach.Error.Provider.RequestFailed{cause: cause} = error),
+    do: %{"error" => failure_type(cause), "error_details" => Exception.message(error)}
+
+  defp failure(error), do: %{"error" => "unknown", "error_details" => error_text(error)}
+
+  defp failure_type(%Sycophant.Error.Provider.RateLimited{}), do: "rate_limit"
+  defp failure_type(%Sycophant.Error.Provider.AuthenticationFailed{}), do: "authentication_failed"
+  defp failure_type(%Sycophant.Error.Provider.ServerError{}), do: "server_error"
+  defp failure_type(_cause), do: "unknown"
+
+  defp stop_failure(data),
+    do: Map.put(data.turn_error, "last_assistant_message", last_assistant_text(data))
+
+  defp error_text(error) when is_exception(error), do: Exception.message(error)
+  defp error_text(error) when is_binary(error), do: error
+  defp error_text(error), do: inspect(error)
+
+  defp compact_trigger(:manual), do: "manual"
+  defp compact_trigger(_reason), do: "auto"
+
+  defp pre_compact(reason, payload, %{portable_hooks: config} = context) do
+    trigger = compact_trigger(reason)
+
+    with true <- PortableHooks.active?(config, "PreCompact"),
+         fields = %{"trigger" => trigger, "custom_instructions" => payload["instructions"] || ""},
+         result = PortableHooks.run(config, "PreCompact", fields, context, trigger),
+         true <- blocked?(result) do
+      reason = result.reason || "blocked by a PreCompact hook"
+      {:error, %Yach.Error.Hook.Denied{hook_id: "PreCompact", reason: reason}}
+    else
+      false -> :ok
+    end
+  end
+
+  defp tool_hook_budget(%{portable: config}) do
+    post =
+      max(
+        PortableHooks.budget(config, "PostToolUse"),
+        PortableHooks.budget(config, "PostToolUseFailure")
+      )
+
+    PortableHooks.budget(config, "PreToolUse") + PortableHooks.budget(config, "PermissionRequest") +
+      post
+  end
+
+  defp tool_fields(call),
+    do: %{"tool_name" => call.name, "tool_input" => call.arguments, "tool_use_id" => call.id}
+
+  defp pre_tool(call, entry, snapshot, %{portable_hooks: config} = context) do
+    if PortableHooks.active?(config, "PreToolUse") do
+      config
+      |> PortableHooks.run("PreToolUse", tool_fields(call), context, nil)
+      |> offer(context.server)
+      |> apply_pre_tool(call, entry, snapshot.safety, context)
+    else
+      {:ok, call, context}
+    end
+  end
+
+  defp apply_pre_tool(%{decision: decision} = result, _call, _entry, _safety?, _context)
+       when decision in [:deny, :block] do
+    reason = result.reason || "blocked by a PreToolUse hook"
+    {:error, %Yach.Error.Hook.Denied{hook_id: "PreToolUse", reason: reason}}
+  end
+
+  defp apply_pre_tool(result, call, entry, safety?, context) do
+    with {:ok, call} <- updated_call(call, entry, result.updated_input),
+         do: ask_tool(call, result, safety?, context)
+  end
+
+  defp updated_call(call, _entry, nil), do: {:ok, call}
+
+  defp updated_call(call, entry, arguments) do
+    with :ok <- Yach.Hooks.check_arguments(entry, arguments, "PreToolUse"),
+         do: {:ok, %{call | arguments: arguments}}
+  end
+
+  # An `ask` never skips the permission check: with safety on it forces the
+  # dialog inside `Yach.Permissions`, where a Cedar deny still wins; without
+  # safety the dialog is asked here.
+  defp ask_tool(call, %{decision: :ask} = result, safety?, context) do
+    context = Map.put(context, :hook_ask, result.reason || "a PreToolUse hook asks first")
+
+    if safety? do
+      {:ok, call, context}
+    else
+      case Yach.Permissions.ask(call.name, call.arguments, context) do
+        :ok ->
+          {:ok, call, context}
+
+        {:deny, reason} ->
+          {:error, %Yach.Error.Hook.Denied{hook_id: "PreToolUse", reason: reason}}
+
+        {:error, reason} ->
+          {:error, %Yach.Error.Hook.Failed{hook_id: "PreToolUse", reason: reason}}
+      end
+    end
+  end
+
+  defp ask_tool(call, _result, _safety?, context), do: {:ok, call, context}
+
+  defp post_tool(call, result, %{portable_hooks: config} = context) do
+    {event, fields} =
+      case result do
+        {:error, error} ->
+          {"PostToolUseFailure", Map.put(tool_fields(call), "error", error_text(error))}
+
+        {:ok, text} ->
+          {"PostToolUse", Map.put(tool_fields(call), "tool_response", text)}
+
+        {:ok, text, _images} ->
+          {"PostToolUse", Map.put(tool_fields(call), "tool_response", text)}
+
+        _other ->
+          {nil, nil}
+      end
+
+    if event && PortableHooks.active?(config, event) do
+      hook = PortableHooks.run(config, event, fields, context, nil)
+
+      feedback =
+        if hook.decision in [:block, :deny],
+          do: [hook.reason || "a #{event} hook objected"],
+          else: []
+
+      offer(%{hook | contexts: hook.contexts ++ feedback}, context.server)
+      replace_output(result, hook.updated_output)
+    else
+      result
+    end
+  end
+
+  defp replace_output(result, nil), do: result
+  defp replace_output({:error, _} = result, _output), do: result
+
+  defp replace_output(result, output) when not is_binary(output),
+    do: replace_output(result, JSON.encode!(output))
+
+  defp replace_output({:ok, _text}, output), do: {:ok, output}
+  defp replace_output({:ok, _text, images}, output), do: {:ok, output, images}
+
+  defp batch_entry(call, {:ok, text}), do: Map.put(tool_fields(call), "tool_response", text)
+
+  defp batch_entry(call, {:error, error}),
+    do: Map.put(tool_fields(call), "error", error_text(error))
 
   defp broadcast(data, type, payload) do
     PubSub.broadcast(data.session.id, %Event{

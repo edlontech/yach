@@ -80,16 +80,17 @@ defmodule Yach.Permissions.Request do
   defp protected_path?(resolved, cwd) do
     home = Application.get_env(:yach, :plugins_home) || System.user_home!()
 
-    global =
-      for name <- ["permissions.cedar", "plugins.exs", "mcp.exs", "auto_review.md", "AGENTS.md"],
-          do: Path.join([home, ".yach", name])
+    names = [
+      "permissions.cedar",
+      "plugins.exs",
+      "mcp.exs",
+      "hooks.json",
+      "auto_review.md",
+      "AGENTS.md"
+    ]
 
-    project =
-      for name <- ["permissions.cedar", "plugins.exs", "mcp.exs", "auto_review.md", "AGENTS.md"],
-          do: Path.join([cwd, ".yach", name])
-
-    paths =
-      global ++ project ++ [Path.join(home, ".config/mcp/mcp.json"), Path.join(cwd, ".mcp.json")]
+    files = for root <- [home, cwd], name <- names, do: Path.join([root, ".yach", name])
+    paths = files ++ [Path.join(home, ".config/mcp/mcp.json"), Path.join(cwd, ".mcp.json")]
 
     notes =
       case Yach.Path.resolve(Yach.Permissions.Notes.dir(), cwd) do

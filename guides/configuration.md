@@ -67,6 +67,7 @@ after a restart.
 | `~/.yach/auto_review.md` | | [reviewer policy](permissions.md#the-auto-mode-reviewer) |
 | `~/.yach/mcp.exs`, `~/.config/mcp/mcp.json` | `.yach/mcp.exs`, `.mcp.json` | [MCP servers](mcp.md) |
 | `~/.yach/plugins.exs` | `.yach/plugins.exs` | [plugins](plugins.md) |
+| `~/.yach/hooks.json` | `.yach/hooks.json` | [Claude Code-compatible hooks](#hooks) |
 
 Yach also keeps its own state in `~/.yach`: the `yach.db` SQLite database
 (sessions, usage, caches), `auth/` for sign-in tokens, `logs/`, and
@@ -74,10 +75,73 @@ Yach also keeps its own state in `~/.yach`: the `yach.db` SQLite database
 
 ### Project trust
 
-Project files can run commands (MCP servers, plugins) or change what the model
+Project files can run commands (MCP servers, plugins, hooks) or change what the model
 is told and allowed to do, so Yach ignores them until you trust the project.
 The first time you open a session in a directory that has any of them, the
 client asks. Trust is tied to the directory path, not its contents.
+
+## Hooks
+
+Put a [Claude Code `hooks` object](https://code.claude.com/docs/en/hooks) in
+`~/.yach/hooks.json` for all sessions, or in `<project>/.yach/hooks.json` for a
+trusted project. Yach never reads `.claude` settings. These hooks coexist with
+[Elixir plugin hooks](writing-plugins.md#hooks). Open or resume a session to
+run its startup hooks. Yach does not wait for `SessionStart` or `SubagentStart`
+handlers before accepting the first prompt. Turn-level configuration is
+refreshed at the start of a new turn. Unsupported or malformed entries are
+reported in the log.
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/.yach/hooks/lint.sh\"",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+| Handler | Behavior |
+|---|---|
+| `command` | Runs a Bash command or, with `args`, an executable. Reads JSON from stdin and returns its result on stdout. `async: true` runs in the background and cannot veto or change the action. |
+| `http` | POSTs the event as JSON and reads a JSON response. Only variables listed in `allowedEnvVars` are expanded in headers. |
+| `prompt` | Evaluates `prompt` in a model request without tools. `$ARGUMENTS` inserts the event JSON. |
+| `agent` | Evaluates the prompt in a bounded loop with Yach's `read` tool. |
+| `mcp_tool` | Calls `tool` on a configured MCP `server`, with optional `input`. The call still goes through Yach's tool checks. |
+
+Supported events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
+`PermissionRequest`, `PermissionDenied`, `PostToolUse`, `PostToolUseFailure`,
+`PostToolBatch`, `Stop`, `StopFailure`, `SubagentStart`, `SubagentStop`,
+`PreCompact`, `PostCompact`, and `PostModelSwitch`. Matchers accept exact names,
+`|`- or comma-separated lists, regular expressions, and `*`. Tool matchers
+recognize `Bash`, `Read`, `Write`, `Edit`, and `mcp__<server>__<tool>`. For
+`if` filters, Yach supports `Tool` and `Tool(pattern)` with `*` wildcards on
+the command or file path.
+
+Portable `PreToolUse` hooks run before plugin hooks and can deny a call or
+rewrite its input. A rewrite must still validate against the tool schema,
+and `allow` never skips Yach's permissions. `PermissionRequest` hooks can
+deny but cannot grant permission. A failed portable hook reports an error and
+normally lets the action continue; set `onFailure` to `block` on an event
+that can block. A command exit status of 2 is a blocking decision on those
+events. Matching handlers run concurrently; a denial wins, and the first
+configured rewrite wins (global before project).
+
+The payload's `transcript_path` points to a temporary JSONL view of the
+persisted conversation, with `type`, `uuid`, `parentUuid`, `sessionId`, and
+text `message` fields. It is not Claude's internal transcript. PowerShell,
+Claude-managed settings, `asyncRewake`, `CLAUDE_ENV_FILE`, and Claude plugin
+or frontmatter hook discovery are not supported. Hooks can execute commands or send event
+data to a network service, so review project hooks before granting trust.
 
 ## AGENTS.md
 

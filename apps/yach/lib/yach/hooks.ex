@@ -88,6 +88,20 @@ defmodule Yach.Hooks do
     end
   end
 
+  @doc """
+  Checks `arguments` against the schema of `entry`, as for a rewriting hook;
+  a mismatch is a `Yach.Error.Hook.Failed` naming `hook_id`.
+  """
+  @spec check_arguments(Yach.Tool.Entry.t(), map(), String.t()) :: :ok | {:error, Exception.t()}
+  def check_arguments(entry, arguments, hook_id) do
+    with {:ok, schema} <- resolve_schema(entry) do
+      case validate_arguments(schema, %{"arguments" => arguments}) do
+        :ok -> :ok
+        reason -> {:error, %Failed{hook_id: hook_id, reason: reason}}
+      end
+    end
+  end
+
   defp resolve_schema(entry) do
     case Schema.resolve(entry.spec.parameters) do
       {:ok, schema} ->
