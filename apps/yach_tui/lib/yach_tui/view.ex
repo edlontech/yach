@@ -29,6 +29,7 @@ defmodule YachTui.View do
   alias YachTui.DiffView
   alias YachTui.Model
   alias YachTui.PanelView
+  alias YachTui.Pastes
   alias YachTui.Picker
   alias YachTui.Question
   alias YachTui.Selection
@@ -40,6 +41,7 @@ defmodule YachTui.View do
   @dim %Style{modifiers: [:dim]}
   @selected %Style{modifiers: [:reversed]}
   @cursor %Style{fg: :black, bg: :magenta}
+  @paste %Style{fg: :cyan}
   @usage_tabs [day: "Day", model: "Model", project: "Project"]
   @usage_periods %{today: "today", week: "7d", month: "30d", all: "all"}
   # Fixed usage columns (tokens, bar, cost, requests) plus spacing and borders.
@@ -101,12 +103,27 @@ defmodule YachTui.View do
            block: %Block{title: model.cwd, borders: [:all]}
          }, input}
       ] ++
+      paste_rows(model, input) ++
       StatusLine.widgets(StatusLine.fit(StatusLine.items(model), status.width), status) ++
       queue_rows(model, queue) ++
       widget_rows(model, widgets, rows.panels) ++
       completion(model, input) ++
       question_rows(model, questions) ++
       picker(model, area) ++ usage_view(model, area) ++ dialog(model, area)
+  end
+
+  # Recolours the placeholders of pasted content inside the input box; a
+  # borderless block only restyles the cells under it.
+  defp paste_rows(model, %Rect{} = input) do
+    inner = %Rect{
+      x: input.x + 1,
+      y: input.y + 1,
+      width: max(input.width - 2, 0),
+      height: max(input.height - 2, 0)
+    }
+
+    for rect <- Pastes.cells(ExRatatui.textarea_get_value(model.textarea), model.pastes, inner),
+        do: {%Block{style: @paste}, rect}
   end
 
   # The `/agents-view` grid in place of the transcript, queue, widgets and

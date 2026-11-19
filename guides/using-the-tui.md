@@ -41,6 +41,12 @@ images MCP tools return, such as screenshots. Those show in the transcript
 after the tool call, under a line naming the tool. Terminals with Kitty, Sixel
 or iTerm2 graphics show pictures inline; others get a half-block preview.
 
+**Pasting:** a paste with a line break or over 200 characters shows in the
+input as a coloured `[text #1 (120 tokens)]`, and a pasted or dropped image
+path as `[image #1]`. The full text is sent when you press Enter, and Ctrl-G
+opens it in your editor. Editing a placeholder by hand turns it into plain
+text.
+
 ## Moving around
 
 Tab cycles focus: input, transcript, diff panel (when shown), queue (when not

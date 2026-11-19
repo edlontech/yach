@@ -87,6 +87,7 @@ defmodule YachTui.Model do
   alias YachTui.Completion
   alias YachTui.DiffView
   alias YachTui.InputHistory
+  alias YachTui.Pastes
   alias YachTui.Picker
   alias YachTui.Selection
   alias YachTui.Transcript
@@ -117,6 +118,7 @@ defmodule YachTui.Model do
             queue_selected: 0,
             textarea: nil,
             input_history: %InputHistory{},
+            pastes: %{},
             focus: :input,
             picker: nil,
             usage_view: nil,
@@ -274,6 +276,7 @@ defmodule YachTui.Model do
           queue_selected: non_neg_integer(),
           textarea: reference(),
           input_history: InputHistory.t(),
+          pastes: Pastes.t(),
           focus: focus(),
           picker: Picker.t() | nil,
           usage_view: UsageView.t() | nil,
@@ -1045,7 +1048,7 @@ defmodule YachTui.Model do
   defp key(m, %Key{code: "t", modifiers: ["ctrl"]}), do: {toggle_reasoning(m), []}
 
   defp key(%__MODULE__{focus: :input} = m, %Key{code: "g", modifiers: ["ctrl"]}),
-    do: {m, [{:edit_input, input(m)}]}
+    do: {m, [{:edit_input, Pastes.expand(input(m), m.pastes)}]}
 
   defp key(%__MODULE__{focus: focus} = m, %Key{code: "o", modifiers: ["ctrl"]})
        when focus != :usage_view,
@@ -1104,7 +1107,8 @@ defmodule YachTui.Model do
   defp key(%__MODULE__{focus: :input} = m, %Key{code: "enter", modifiers: []}) do
     text = submitted(m)
     ExRatatui.textarea_set_value(m.textarea, "")
-    m = %{m | completion: nil, input_history: InputHistory.push(m.input_history, text)}
+    history = InputHistory.push(m.input_history, text)
+    m = %{m | completion: nil, input_history: history, pastes: %{}}
     submit(m, text, Commands.parse(text))
   end
 
@@ -1689,7 +1693,9 @@ defmodule YachTui.Model do
 
   @doc """
   Inserts pasted `content` into an open input dialog, or else into the input
-  when it has focus. A paste never reaches a dialog's hidden prompt.
+  when it has focus. A paste never reaches a dialog's hidden prompt. In the
+  input, a long paste or an image path shows as a placeholder
+  (`YachTui.Pastes`) and is expanded when the prompt is sent.
   """
   @spec paste(t(), String.t()) :: {t(), [effect()]}
   def paste(%__MODULE__{dialogs: [%{input: _} = request | _]} = model, content),
@@ -1698,8 +1704,9 @@ defmodule YachTui.Model do
   def paste(%__MODULE__{dialogs: [_ | _]} = model, _content), do: {model, []}
 
   def paste(%__MODULE__{focus: :input} = model, content) do
-    ExRatatui.textarea_insert_str(model.textarea, content)
-    {model, effects} = input_changed(model)
+    {text, pastes} = Pastes.collapse(model.pastes, content, model.cwd)
+    ExRatatui.textarea_insert_str(model.textarea, text)
+    {model, effects} = input_changed(%{model | pastes: pastes})
     {sync(model), effects}
   end
 
@@ -1747,7 +1754,7 @@ defmodule YachTui.Model do
   defp submitted(%__MODULE__{completion: %Completion{kind: :command, items: [_ | _]} = c}),
     do: Completion.selected(c)
 
-  defp submitted(m), do: m |> input() |> String.trim()
+  defp submitted(m), do: m |> input() |> Pastes.expand(m.pastes) |> String.trim()
 
   @doc """
   Opens a picker over sessions (from `Yach.Sessions.list/1`, all of them or
