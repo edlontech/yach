@@ -12,10 +12,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  OTP_VERSION: "29"
-  ELIXIR_VERSION: "1.20"
-
 jobs:
   lint:
     name: Lint and Dialyzer
@@ -26,11 +22,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - id: beam
-        uses: erlef/setup-beam@v1
+      # Erlang and Elixir versions come from mise.toml; Zig is only for releases.
+      - uses: jdx/mise-action@v5
         with:
-          otp-version: ${{ env.OTP_VERSION }}
-          elixir-version: ${{ env.ELIXIR_VERSION }}
+          install_args: erlang elixir
+
+      - run: mix local.hex --force && mix local.rebar --force
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -40,9 +37,9 @@ jobs:
           path: |
             deps
             _build
-          key: mix-${{ runner.os }}-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ env.MIX_ENV }}-${{ hashFiles('mix.lock') }}
+          key: mix-${{ runner.os }}-${{ hashFiles('mise.toml') }}-${{ env.MIX_ENV }}-${{ hashFiles('mix.lock') }}
           restore-keys: |
-            mix-${{ runner.os }}-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ env.MIX_ENV }}-
+            mix-${{ runner.os }}-${{ hashFiles('mise.toml') }}-${{ env.MIX_ENV }}-
 
       - run: mix deps.get
       - run: mix deps.unlock --check-unused
@@ -59,9 +56,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: priv/plts
-          key: plt-${{ runner.os }}-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('mix.lock') }}
+          key: plt-${{ runner.os }}-${{ hashFiles('mise.toml') }}-${{ hashFiles('mix.lock') }}
           restore-keys: |
-            plt-${{ runner.os }}-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-
+            plt-${{ runner.os }}-${{ hashFiles('mise.toml') }}-
 
       - name: Build PLTs
         if: steps.plt-cache.outputs.cache-hit != 'true'
@@ -84,11 +81,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - id: beam
-        uses: erlef/setup-beam@v1
+      # Erlang and Elixir versions come from mise.toml; Zig is only for releases.
+      - uses: jdx/mise-action@v5
         with:
-          otp-version: ${{ env.OTP_VERSION }}
-          elixir-version: ${{ env.ELIXIR_VERSION }}
+          install_args: erlang elixir
+
+      - run: mix local.hex --force && mix local.rebar --force
 
       # hush_os_keychain builds its NIF from source in :dev and :test.
       - uses: dtolnay/rust-toolchain@stable
@@ -99,9 +97,9 @@ jobs:
           path: |
             deps
             _build
-          key: mix-${{ runner.os }}-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ env.MIX_ENV }}-${{ hashFiles('mix.lock') }}
+          key: mix-${{ runner.os }}-${{ hashFiles('mise.toml') }}-${{ env.MIX_ENV }}-${{ hashFiles('mix.lock') }}
           restore-keys: |
-            mix-${{ runner.os }}-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ env.MIX_ENV }}-
+            mix-${{ runner.os }}-${{ hashFiles('mise.toml') }}-${{ env.MIX_ENV }}-
 
       - run: mix deps.get
       - run: mix compile --warnings-as-errors
