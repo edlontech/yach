@@ -4,20 +4,31 @@ defmodule YachTui.CLI do
 
   Starts the runtime, opens or resumes a session and runs the TUI until it
   exits. `yach plugins ...` runs `YachTui.PluginCLI` instead of opening the
-  TUI. `mix yach` and the installed release both call `main/1`, so this
-  module must not depend on Mix.
+  TUI. `mix yach` calls `main/1`; the Burrito binary boots the runtime with
+  the release and calls `run/1` from `YachTui.Application`. This module must
+  not depend on Mix.
   """
 
   alias Yach.Permissions.Mode
 
   @doc """
-  Runs the client with the given command line arguments.
+  Starts the runtime, then runs the client with the given command line
+  arguments; see `run/1`.
   """
   @spec main([String.t()]) :: no_return()
-  def main(["plugins" | argv]) do
-    # Only the command's own output belongs on the terminal.
-    YachTui.Logging.redirect_to_file!()
+  def main(argv) do
+    # Only a plugin command's own output belongs on the terminal, startup logs included.
+    if match?(["plugins" | _], argv), do: YachTui.Logging.redirect_to_file!()
     {:ok, _apps} = Application.ensure_all_started(:yach_tui)
+    run(argv)
+  end
+
+  @doc """
+  Runs the client with the given command line arguments on a started runtime.
+  """
+  @spec run([String.t()]) :: no_return()
+  def run(["plugins" | argv]) do
+    YachTui.Logging.redirect_to_file!()
 
     case YachTui.PluginCLI.main(argv) do
       :ok ->
@@ -29,7 +40,7 @@ defmodule YachTui.CLI do
     end
   end
 
-  def main(argv) do
+  def run(argv) do
     {opts, _rest} =
       OptionParser.parse!(argv,
         strict: [
@@ -40,8 +51,6 @@ defmodule YachTui.CLI do
           mode: :string
         ]
       )
-
-    {:ok, _apps} = Application.ensure_all_started(:yach_tui)
 
     id =
       case open_session(opts) do

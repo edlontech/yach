@@ -1,10 +1,12 @@
 defmodule Yach.Umbrella.MixProject do
   use Mix.Project
 
+  @version "0.1.0"
+
   def project do
     [
       apps_path: "apps",
-      version: "0.1.0",
+      version: @version,
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
       dialyzer: [plt_add_apps: [:mix], plt_local_path: "priv/plts", plt_core_path: "priv/plts"],
@@ -27,16 +29,31 @@ defmodule Yach.Umbrella.MixProject do
     syntax_tools: :none
   ]
 
+  # Burrito wraps the release in a single binary that extracts it on first run
+  # and boots it, which runs `YachTui.CLI` from `YachTui.Application`. The
+  # binary reuses an extracted release with the same version, so each build
+  # gets its own pre-release version; a newer one also removes older ones.
   defp releases do
     [
       yach: [
+        version: "#{@version}-build.#{System.os_time(:second)}",
         include_executables_for: [:unix],
         applications:
           [yach: :permanent, yach_sdk: :permanent, yach_tui: :permanent] ++ @toolchain_apps,
-        overlays: ["rel/overlays"],
-        steps: [:assemble, &copy_boot_files/1]
+        steps: [:assemble, &copy_boot_files/1, &Burrito.wrap/1],
+        burrito: [targets: burrito_targets()]
       ]
     ]
+  end
+
+  # The binary ships the ERTS of the OTP that builds it, so it only targets
+  # the build host: `yach_darwin_aarch64`, `yach_linux_x86_64` and so on.
+  defp burrito_targets do
+    {_family, os} = :os.type()
+    [arch | _] = :erlang.system_info(:system_architecture) |> to_string() |> String.split("-")
+    cpu = if arch == "arm64", do: :aarch64, else: String.to_atom(arch)
+
+    [{:"#{os}_#{cpu}", os: os, cpu: cpu, custom_erts: to_string(:code.root_dir())}]
   end
 
   # Plugin peers and builds boot with `-boot start_clean` from the toolchain
@@ -53,6 +70,7 @@ defmodule Yach.Umbrella.MixProject do
 
   defp deps do
     [
+      {:burrito, "~> 1.6", runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:doctor, "~> 0.22", only: :dev},

@@ -36,19 +36,28 @@ commands or writing outside the project; see [Permissions](permissions.md).
 
 ## Install it on your PATH
 
-Build a release once and link it, so `yach` works from any directory without
-the checkout or Mix:
+Build a single binary once and copy it onto your `PATH`, so `yach` works from
+any directory without the checkout, Mix or Erlang:
 
 ```sh
-MIX_ENV=prod mix release yach --path ~/.yach/install --overwrite
-ln -sfn ~/.yach/install/bin/yach-tui ~/.local/bin/yach
+MIX_ENV=prod mix release yach --overwrite
+install burrito_out/yach_* ~/.local/bin/yach
 ```
 
-Run the same two commands to upgrade. Commands and MCP servers started by
-Yach inherit your own toolchain paths, not the release's bundled Erlang.
+The build needs [Zig](https://ziglang.org/) 0.16.0 and `xz` on your `PATH`
+([Burrito](https://hexdocs.pm/burrito) packs the release with them). It targets
+the machine that builds it (`yach_darwin_aarch64`, `yach_linux_x86_64`, ...)
+and bundles that machine's Erlang, so build on each platform you use.
 
-The release and `mix yach` share everything under `~/.yach`: sessions,
-settings, skills and plugins. The release builds the plugins you declare by
+The first run unpacks the bundled release into a per-user directory; `yach
+maintenance directory` prints it and `yach maintenance uninstall` removes it.
+Run the same two commands to upgrade: every build has its own version, so the
+new binary unpacks itself again and deletes the older copy. Commands and MCP
+servers started by Yach inherit your own toolchain paths, not the bundled
+Erlang.
+
+The binary and `mix yach` share everything under `~/.yach`: sessions,
+settings, skills and plugins. The binary builds the plugins you declare by
 itself; see [Plugins](plugins.md).
 
 ## Starting options

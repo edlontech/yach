@@ -40,11 +40,12 @@ export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY, or run /login once inside
 mix yach
 ```
 
-To use `yach` from anywhere, build a release and link it:
+To use `yach` from anywhere, build a single binary (needs Zig 0.16.0 and `xz`)
+and install it:
 
 ```sh
-MIX_ENV=prod mix release yach --path ~/.yach/install --overwrite
-ln -sfn ~/.yach/install/bin/yach-tui ~/.local/bin/yach
+MIX_ENV=prod mix release yach --overwrite
+install burrito_out/yach_* ~/.local/bin/yach
 ```
 
 Then `cd` into a project and run `yach`. `yach --continue` reopens your last
