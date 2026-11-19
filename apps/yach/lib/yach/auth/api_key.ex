@@ -79,6 +79,15 @@ defmodule Yach.Auth.ApiKey do
   @spec service(atom()) :: String.t()
   def service(provider), do: "yach.api_key.#{provider}"
 
+  @doc "Returns the key Yach uses for `provider`: the stored one, else its env var."
+  @spec fetch(atom()) :: {:ok, String.t()} | {:error, :not_found}
+  def fetch(provider) do
+    case Sycophant.Credentials.resolve(provider) do
+      {:ok, %{api_key: key}} when is_binary(key) and key != "" -> {:ok, key}
+      _missing -> {:error, :not_found}
+    end
+  end
+
   defp api_key_providers do
     for provider <- LLMDB.providers(),
         api_key_env?(provider.env),

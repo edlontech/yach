@@ -46,6 +46,17 @@ defmodule Yach.Auth.ApiKeyTest do
     assert %{source: :env} = Enum.find(ApiKey.providers(), &(&1.id == :anthropic))
   end
 
+  test "fetch/1 returns the key in use and :not_found without one" do
+    assert ApiKey.fetch(:anthropic) == {:error, :not_found}
+
+    System.put_env("ANTHROPIC_API_KEY", "from-env")
+    assert ApiKey.fetch(:anthropic) == {:ok, "from-env"}
+
+    expect(HushOsKeychain, :put, fn "yach.api_key.anthropic", "from-keychain" -> :ok end)
+    :ok = ApiKey.put(:anthropic, "from-keychain")
+    assert ApiKey.fetch(:anthropic) == {:ok, "from-keychain"}
+  end
+
   test "a keychain failure leaves the config alone and names the service" do
     expect(HushOsKeychain, :put, fn _service, _key -> {:error, {:access_denied, "no"}} end)
 

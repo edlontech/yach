@@ -890,6 +890,14 @@ defmodule Yach.Session.Server do
     {:keep_state, data, [{:reply, from, info}]}
   end
 
+  defp handle_common(_state, {:call, from}, {:credential, name}, data) do
+    Task.Supervisor.start_child(data.tasks, fn ->
+      GenStateMachine.reply(from, credential(name))
+    end)
+
+    {:keep_state, data}
+  end
+
   defp handle_common(_state, {:call, from}, {:set_model, model}, data) do
     case Store.update_session(data.session, %{model: model}) do
       {:ok, session} ->
@@ -1505,6 +1513,10 @@ defmodule Yach.Session.Server do
   end
 
   defp effort(session), do: Yach.Session.parse_effort(session.reasoning_effort)
+
+  defp credential(:chatgpt), do: Yach.Auth.ChatGPT.access_token()
+  defp credential(:claude), do: Yach.Auth.Claude.access_token()
+  defp credential(provider), do: Yach.Auth.ApiKey.fetch(provider)
 
   defp empty_summary do
     %Yach.Error.Provider.RequestFailed{cause: %RuntimeError{message: "empty summary"}}

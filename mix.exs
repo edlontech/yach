@@ -124,7 +124,8 @@ defmodule Yach.Umbrella.MixProject do
           Yach.Listener,
           Yach.UI,
           Yach.SDK,
-          Yach.SDK.Session
+          Yach.SDK.Session,
+          Yach.SDK.Auth
         ],
         Sessions: [
           Yach.Sessions,

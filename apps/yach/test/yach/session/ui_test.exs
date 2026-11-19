@@ -380,6 +380,21 @@ defmodule Yach.Session.UITest do
     assert_receive {:info, {:ok, %{id: ^id, model: "fake:m"}}}
   end
 
+  test "Yach.SDK.Auth.credential/2 answers through the context server", %{id: id} do
+    owner = self()
+
+    register("token", fn args, ctx ->
+      send(owner, {:token, Yach.SDK.Auth.credential(ctx, String.to_atom(args))})
+      :ok
+    end)
+
+    :ok = command(id, "token", "chatgpt")
+    assert_receive {:token, {:error, %Yach.Error.Provider.ChatGPT{reason: :signed_out}}}
+
+    :ok = command(id, "token", "no_such_provider")
+    assert_receive {:token, {:error, :not_found}}
+  end
+
   test "a bad confirm timeout never reaches the server", %{id: id} do
     server = Yach.Session.Registry.whereis({:server, id})
     assert_raise ArgumentError, fn -> Yach.UI.confirm(%{server: server}, "x", timeout: -5) end

@@ -280,6 +280,16 @@ the session is running, for example after a restart.
 `Yach.SDK.Session.info/1` returns the session id, root session id, model and
 working directory.
 
+`Yach.SDK.Auth.credential/2` lends you a credential Yach holds, so you can
+call a provider without asking the user for another key. `:chatgpt` is the
+ChatGPT plan access token for `POST https://api.openai.com/v1/responses`
+(requests must stream and set `store: false`), `:claude` is the Claude
+Pro/Max plan token, and an API-key provider id such as `:openai` returns the
+key from `/login` or the environment variable. Yach refreshes plan tokens, so
+ask before each request instead of keeping one. Without a sign-in it returns
+an error such as `{:error, %Yach.Error.Provider.ChatGPT{reason: :signed_out}}`,
+and `{:error, :not_found}` when no key is set.
+
 ## The context
 
 Every callback gets a context map. Only these keys cross to your node:
@@ -287,8 +297,8 @@ Every callback gets a context map. Only these keys cross to your node:
 `source` (your plugin id, which `Yach.UI` uses to attribute what you show),
 `settings` (the current values of your [settings](#settings)),
 and for a team member `ui_server` and `handle`, which let `Yach.UI` ask the
-user through the root session. Pass the whole map to `Yach.UI` and
-`Yach.SDK.Session` rather than picking it apart.
+user through the root session. Pass the whole map to `Yach.UI`,
+`Yach.SDK.Session` and `Yach.SDK.Auth` rather than picking it apart.
 
 ## Settings
 
