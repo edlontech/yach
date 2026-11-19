@@ -71,7 +71,8 @@ defmodule Yach.Prompt do
   empty, pointing at the `skill` tool when advertised and the read tool
   otherwise, an `<available_agents>` listing when `opts[:catalog]` is not
   empty, and `opts[:panels]`, the `# Panels` section `Yach.Panel.prompt/1`
-  renders, when it is not empty.
+  renders, when it is not empty, then `opts[:memories]`, the `# Memory` section
+  `Yach.Memory.prompt/1` renders, when it is not empty.
 
   `opts[:identity]`, a `%{handle: _, parent: _}` map given to agent
   sessions, adds a paragraph right after `base` naming the agent and the
@@ -85,7 +86,8 @@ defmodule Yach.Prompt do
           [String.t()],
           catalog: [Yach.Agent.t()],
           identity: %{handle: String.t(), parent: String.t()} | nil,
-          panels: String.t()
+          panels: String.t(),
+          memories: String.t()
         ) :: String.t()
   def system(base, cwd, skills, instructions \\ [], tools \\ [], opts \\ []) do
     base = if is_binary(base) and base != "", do: base, else: default(cwd)
@@ -95,7 +97,8 @@ defmodule Yach.Prompt do
       codemode(tools) <>
       instructions(instructions) <>
       skills(skills, tools) <>
-      catalog(Keyword.get(opts, :catalog, [])) <> panels(Keyword.get(opts, :panels, ""))
+      catalog(Keyword.get(opts, :catalog, [])) <>
+      section(Keyword.get(opts, :panels, "")) <> section(Keyword.get(opts, :memories, ""))
   end
 
   @doc """
@@ -204,8 +207,8 @@ defmodule Yach.Prompt do
     "\n\n" <> @agents_intro <> "\n<available_agents>\n#{entries}\n</available_agents>"
   end
 
-  defp panels(""), do: ""
-  defp panels(text), do: "\n\n" <> String.trim_trailing(text)
+  defp section(""), do: ""
+  defp section(text), do: "\n\n" <> String.trim_trailing(text)
 
   defp listing(skills) do
     entries =

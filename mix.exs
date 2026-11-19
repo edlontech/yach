@@ -93,6 +93,7 @@ defmodule Yach.Umbrella.MixProject do
       {"guides/permissions.md", title: "Permissions"},
       {"guides/agents.md", title: "Agents"},
       {"guides/panels.md", title: "Panels"},
+      {"guides/memory.md", title: "Memory"},
       {"guides/background-jobs.md", title: "Background Jobs"},
       {"guides/codemode.md", title: "Codemode"},
       {"guides/mcp.md", title: "MCP Servers"}

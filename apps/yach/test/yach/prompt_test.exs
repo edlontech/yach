@@ -117,6 +117,14 @@ defmodule Yach.PromptTest do
       refute Prompt.system("base", "/work", [], [], [], catalog: [@agent]) =~ "# Panels"
       refute Prompt.system("base", "/work", [], [], [], panels: "") =~ "# Panels"
     end
+
+    test "appends the memory section last when given" do
+      text =
+        Prompt.system("base", "/work", [], [], [], panels: "# Panels\n", memories: "# Memory\n")
+
+      assert String.ends_with?(text, "# Panels\n\n# Memory")
+      refute Prompt.system("base", "/work", [], [], [], memories: "") =~ "# Memory"
+    end
   end
 
   describe "user/2" do

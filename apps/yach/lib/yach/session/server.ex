@@ -1431,6 +1431,7 @@ defmodule Yach.Session.Server do
          {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
          specs =
            snapshot.tools |> Enum.map(& &1.spec) |> Enum.filter(&allowed_tool?(session, &1.name)),
+         names = Enum.map(specs, & &1.name),
          system_prompt =
            Yach.Prompt.system(
              session.system_prompt,
@@ -1438,8 +1439,12 @@ defmodule Yach.Session.Server do
              # `enabled/2` drops blacklisted skills, so the listing never offers one.
              Yach.Skills.enabled(context.cwd),
              Yach.Instructions.list(context.cwd),
-             Enum.map(specs, & &1.name),
-             [{:panels, panels_prompt(session)} | agents_prompt(session)]
+             names,
+             [
+               {:panels, panels_prompt(session)},
+               {:memories, memories_prompt(context.cwd, names)}
+               | agents_prompt(session)
+             ]
            ),
          payload = Payload.model_payload(system_prompt, rows, model, specs),
          {:ok, %{system_prompt: prompt, context: blocks}} <-
@@ -1454,6 +1459,10 @@ defmodule Yach.Session.Server do
   # left out so the prompt stays cacheable across `set` calls.
   defp panels_prompt(%{team_id: team_id}),
     do: team_id |> Store.list_session_panels() |> Enum.map(&Panel.from_row/1) |> Panel.prompt()
+
+  # Listed last so saving a memory only invalidates the tail of the cached prompt.
+  defp memories_prompt(cwd, names),
+    do: if("memory" in names, do: cwd |> Yach.Memory.list() |> Yach.Memory.prompt(), else: "")
 
   defp agents_prompt(%{parent_session_id: nil, cwd: cwd}), do: [catalog: Yach.Agents.list(cwd)]
 

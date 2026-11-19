@@ -63,6 +63,7 @@ The guides live in `guides/` and in the generated docs
 - [Permissions](guides/permissions.md)
 - [Agents](guides/agents.md)
 - [Panels](guides/panels.md)
+- [Memory](guides/memory.md)
 - [Background Jobs](guides/background-jobs.md)
 - [Codemode](guides/codemode.md)
 - [MCP Servers](guides/mcp.md)
