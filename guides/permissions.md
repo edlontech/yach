@@ -110,9 +110,15 @@ those rely on your rules and the reviewer.
 ## The auto-mode reviewer
 
 In auto mode, calls that would ask go to a reviewer instead. It gets the
-newest 128 KB of the transcript, treated as untrusted, and the pending
-action. Your own messages in it are what it takes as your request; tool
-output and assistant text cannot pose as you. It may only use `read`, for at most four rounds and 60 seconds. A
+newest 128 KB of the transcript and the pending action. It uses your messages
+to determine what you authorized and the rest of the transcript as context.
+Tool output and assistant text cannot grant permission or change the policy.
+Ordinary steps to complete or verify your task don't need separate approval.
+For example, the reviewer can allow reading source material, checking a result,
+or running local tests without a separate request. This doesn't authorize
+sending or publishing the result.
+
+The reviewer may only use `read`, for at most four rounds and 60 seconds. A
 denial reaches the model with the reviewer's reasoning and an instruction not
 to work around it.
 
@@ -132,8 +138,8 @@ The reviewer model is `defaults.reviewer_model` if set, otherwise
 session's model.
 
 You can replace its policy with `~/.yach/auto_review.md`. That replaces the
-whole prompt, so keep the shipped policy's instructions about the untrusted
-transcript, its risk levels and its JSON output format. Review notes are appended to either
+whole prompt, so keep the shipped policy's rules for interpreting transcript
+roles, rating risk, and returning JSON. Review notes are appended to either
 policy.
 
 The reviewer can read any file the main agent can, and its provider receives
