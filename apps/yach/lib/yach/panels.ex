@@ -42,6 +42,18 @@ defmodule Yach.Panels do
     end
   end
 
+  @doc "Deletes a saved definition in `scope`, leaving active panels unchanged."
+  @spec delete(Path.t(), :global | :project, String.t()) :: :ok | {:error, String.t()}
+  def delete(cwd, scope, name) do
+    with {:ok, scope_key} <- scope_key(cwd, scope),
+         :ok <- Store.delete_panel_structure(scope_key, name) do
+      :ok
+    else
+      :error -> {:error, "no #{scope} structure named #{name}"}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
   @doc "The structures visible from `cwd`, sorted by name."
   @spec list(Path.t()) :: [entry()]
   def list(cwd) do

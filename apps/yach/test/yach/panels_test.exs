@@ -83,6 +83,31 @@ defmodule Yach.PanelsTest do
     assert {:error, "panel build: " <> _} = Panels.plugin_structures("ci", bad)
   end
 
+  test "deleting a project structure leaves the same-named global structure", %{tmp_dir: cwd} do
+    :ok = ProjectTrust.grant(cwd)
+    :ok = Panels.define(cwd, :global, structure("board", "Global board"))
+    :ok = Panels.define(cwd, :project, structure("board", "Project board"))
+
+    assert :ok = Panels.delete(cwd, :project, "board")
+    assert [%{scope: :global, structure: %{"title" => "Global board"}}] = Panels.list(cwd)
+    assert {:error, _} = Panels.delete(cwd, :project, "board")
+    assert :ok = Panels.delete(cwd, :global, "board")
+    assert [] = Panels.list(cwd)
+  end
+
+  test "a stale project selection cannot delete a structure after trust is revoked", %{
+    tmp_dir: cwd
+  } do
+    :ok = ProjectTrust.grant(cwd)
+    :ok = Panels.define(cwd, :project, structure("board", "Project board"))
+    :ok = ProjectTrust.revoke(cwd)
+
+    assert {:error, _} = Panels.delete(cwd, :project, "board")
+
+    :ok = ProjectTrust.grant(cwd)
+    assert {:ok, %{"title" => "Project board"}} = Panels.fetch(cwd, "board")
+  end
+
   test "fetch of an unknown name is :error", %{tmp_dir: cwd} do
     assert :error = Panels.fetch(cwd, "nope")
   end

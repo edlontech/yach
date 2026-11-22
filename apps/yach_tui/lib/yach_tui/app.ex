@@ -197,6 +197,9 @@ defmodule YachTui.App do
   defp execute({:deactivate_panel, name}, model),
     do: Session.deactivate_panel(model.root_id, name)
 
+  defp execute({:delete_panel_structure, scope, name}, model),
+    do: Yach.Panels.delete(model.cwd, scope, name)
+
   defp execute({:open_picker, {:job_output, _id}}, model), do: Session.jobs(model.session_id)
   defp execute({:usage_report, period}, _model), do: Yach.Usage.report(period)
   defp execute({:open_picker, :skills}, model), do: Yach.Skills.catalog(model.cwd)

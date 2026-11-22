@@ -202,6 +202,7 @@ defmodule YachTui.Model do
           | {:kill_job, String.t()}
           | {:activate_panel, String.t()}
           | {:deactivate_panel, String.t()}
+          | {:delete_panel_structure, :global | :project, String.t()}
           | {:usage_report, Yach.Usage.period()}
           | {:mcp_server, String.t(), boolean()}
           | {:mcp_tool, String.t(), String.t(), boolean()}
@@ -241,11 +242,17 @@ defmodule YachTui.Model do
   and behaves as an input request. The trust prompt is a local request with
   id `:trust`; the API key prompt opened from `/login` is a local input
   request with id `:api_key` that keeps the chosen `provider`, and the prompt
-  for a secret setting one with id `:secret` that keeps the `setting` key. `dialogs` is
-  first in, first out and only its head is shown.
+  for a secret setting one with id `:secret` that keeps the `setting` key.
+  Panel deletion is a local confirm whose id carries the scope and name.
+  `dialogs` is first in, first out and only its head is shown.
   """
   @type request :: %{
-          required(:request_id) => reference() | :trust | :api_key | :secret,
+          required(:request_id) =>
+            reference()
+            | :trust
+            | :api_key
+            | :secret
+            | {:delete_panel_structure, :global | :project, String.t()},
           required(:kind) => :confirm | :trust | :input | :select | :api_key | :secret,
           required(:prompt) => String.t(),
           required(:source) => String.t(),
@@ -605,6 +612,12 @@ defmodule YachTui.Model do
     do: {notice(m, message(error)), [{:open_picker, :panels}]}
 
   defp result(m, {:deactivate_panel, _name}, {:error, error}), do: {notice(m, message(error)), []}
+
+  defp result(m, {:delete_panel_structure, _scope, name}, :ok),
+    do: {notice(m, "deleted structure #{name}"), [{:open_picker, :panels}]}
+
+  defp result(m, {:delete_panel_structure, _scope, _name}, {:error, error}),
+    do: {notice(m, message(error)), [{:open_picker, :panels}]}
 
   defp result(m, {:open_picker, {:panel, _name}}, {:error, error}),
     do: {notice(m, message(error)), []}
@@ -1294,6 +1307,25 @@ defmodule YachTui.Model do
     end
   end
 
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :panels} = picker} = m, %Key{
+         code: "delete",
+         modifiers: []
+       }) do
+    with {:structure, name} <- Picker.selected_value(picker),
+         {:ok, scope} <- Map.fetch(picker.panel_scopes, name) do
+      request = %{
+        request_id: {:delete_panel_structure, scope, name},
+        kind: :confirm,
+        prompt: "Delete the #{scope} structure #{name}? Active panels will stay open.",
+        source: "panels"
+      }
+
+      {%{m | dialogs: [request]}, []}
+    else
+      _other -> {m, []}
+    end
+  end
+
   defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :panel}} = m, %Key{code: "esc"}),
     do: {m, [{:open_picker, :panels}]}
 
@@ -1508,6 +1540,11 @@ defmodule YachTui.Model do
     do: answer(m, request, {:error, :cancelled})
 
   defp dialog_key(m, _request, _key), do: {m, []}
+
+  defp answer(m, %{request_id: {:delete_panel_structure, _scope, _name} = id}, reply) do
+    effects = if reply == {:ok, true}, do: [id], else: []
+    {close_dialog(m, id), effects}
+  end
 
   defp answer(m, %{request_id: id} = request, reply) do
     m = close_dialog(m, id)

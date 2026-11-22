@@ -74,5 +74,11 @@ rows that don't fit are cut from the bottom.
 Ctrl-X deactivates it), then the available structures with their scope (Enter
 activates one).
 
+To delete an agent-generated structure, select its saved row under **available
+structures**, press **Delete**, then confirm with **Y**. This removes only the
+selected project or global definition. Active panels keep their structure and
+values; use **Ctrl-X** on an active panel to deactivate it. Plugin structures
+cannot be deleted here.
+
 Panels show on the root view only. When you view an agent, you see that
 agent's own widgets instead.

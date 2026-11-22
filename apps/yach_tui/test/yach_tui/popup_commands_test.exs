@@ -346,6 +346,57 @@ defmodule YachTui.PopupCommandsTest do
   end
 
   @tag :tmp_dir
+  test "/panels confirms deletion of a saved structure without deactivating its board",
+       %{tmp_dir: cwd} do
+    :ok = Yach.ProjectTrust.grant(cwd)
+
+    {:ok, structure} =
+      Yach.Panel.structure(%{
+        "name" => "test-board",
+        "title" => "Test board",
+        "fields" => [%{"name" => "suite", "type" => "status"}]
+      })
+
+    :ok = Yach.Panels.define(cwd, :project, structure)
+    {id, pid} = start_app(cwd: cwd)
+    assert {:ok, _} = Session.activate_panel(id, "test-board")
+    [active] = Session.panels(id)
+
+    submit(pid, "/panels")
+    assert_screen(pid, "Test board  test-board  project")
+    press(pid, "delete")
+    press(pid, "down")
+    press(pid, "delete")
+    assert_screen(pid, "Delete the project structure test-board?")
+    press(pid, "esc")
+    eventually(fn -> state(pid).dialogs == [] end)
+    assert {:ok, _} = Yach.Panels.fetch(cwd, "test-board")
+
+    press(pid, "delete")
+    assert_screen(pid, "Delete the project structure test-board?")
+    press(pid, "y")
+    eventually(fn -> Yach.Panels.fetch(cwd, "test-board") == :error end)
+    assert [^active] = Session.panels(id)
+
+    press(pid, "esc")
+    submit(pid, "/panels")
+    assert_screen(pid, "Test board  test-board  updated by -")
+    assert [{_, {:active, ^active}}] = state(pid).picker.items
+  end
+
+  @tag :tmp_dir
+  test "/panels does not offer deletion for a plugin structure", %{tmp_dir: cwd} do
+    {_id, pid} = start_app(cwd: cwd)
+    plugin = %{scope: :plugin, structure: %{"name" => "ci/build", "title" => "Build"}}
+
+    {model, []} =
+      YachTui.Model.effect_result(state(pid), {:open_picker, :panels}, {[], [plugin]})
+
+    assert {:noreply, ^model, []} =
+             YachTui.Model.handle_key(model, %Key{code: "delete", kind: "press"})
+  end
+
+  @tag :tmp_dir
   test "/plugins lists plugins, stops and starts them, and shows what one provides",
        %{tmp_dir: cwd} do
     {_id, pid} = start_app(cwd: cwd)

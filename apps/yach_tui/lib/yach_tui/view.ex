@@ -474,7 +474,9 @@ defmodule YachTui.View do
   defp hint(%{kind: :agents}), do: "[enter] view  [ctrl+x] stop  [esc] close"
   defp hint(%{kind: :jobs}), do: "[enter] output  [ctrl+x] kill  [esc] close"
   defp hint(%{kind: :job_output}), do: "[esc] back"
-  defp hint(%{kind: :panels}), do: "[enter] open or activate  [ctrl+x] deactivate  [esc] close"
+
+  defp hint(%{kind: :panels}),
+    do: "[enter] open/activate  [ctrl+x] deactivate  [del] delete saved  [esc] close"
 
   defp hint(%{kind: :panel, panel: panel}),
     do: "updated by #{panel["updated_by"] || "-"}  [esc] back"

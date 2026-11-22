@@ -37,6 +37,7 @@ defmodule YachTui.Picker do
     :job,
     :panel,
     :plugin,
+    panel_scopes: %{},
     items: [],
     all: [],
     query: "",
@@ -55,6 +56,7 @@ defmodule YachTui.Picker do
           job: Yach.Session.Jobs.job() | nil,
           panel: Yach.Panel.t() | nil,
           plugin: Yach.Plugins.plugin() | nil,
+          panel_scopes: %{optional(String.t()) => :global | :project},
           kind:
             :sessions
             | :project_sessions
@@ -253,9 +255,10 @@ defmodule YachTui.Picker do
   @doc """
   Builds the `/panels` list: the active panels first (value `{:active, panel}`),
   then a header and the available structures (value `{:structure, name}`),
-  each tagged with its scope. With nothing to show, one non-selectable hint.
+  each tagged with its scope. `panel_scopes` tracks only deletable structures.
+  With nothing to show, one non-selectable hint.
   """
-  @spec panels([Yach.Panel.t()], [%{structure: map(), scope: :global | :project}]) :: t()
+  @spec panels([Yach.Panel.t()], [Yach.Panels.entry()]) :: t()
   def panels([], []) do
     items = [{"no panels; ask the model to define one", :header}]
     %__MODULE__{items: items, all: items, kind: :panels}
@@ -274,7 +277,19 @@ defmodule YachTui.Picker do
 
     header = if structure_items == [], do: [], else: [{"available structures", :header}]
     items = active_items ++ header ++ structure_items
-    %__MODULE__{items: items, all: items, kind: :panels, selected: first_selectable(items)}
+
+    panel_scopes =
+      for %{structure: s, scope: scope} <- structures, scope in [:global, :project], into: %{} do
+        {s["name"], scope}
+      end
+
+    %__MODULE__{
+      items: items,
+      all: items,
+      kind: :panels,
+      panel_scopes: panel_scopes,
+      selected: first_selectable(items)
+    }
   end
 
   @doc """

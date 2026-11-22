@@ -168,6 +168,17 @@ defmodule Yach.Store do
     )
   end
 
+  @doc "Removes the panel structure with the exact scope and name, if present."
+  @spec delete_panel_structure(String.t(), String.t()) :: :ok | :error
+  def delete_panel_structure(scope_key, name) do
+    case Repo.delete_all(
+           from s in PanelStructure, where: s.scope_key == ^scope_key and s.name == ^name
+         ) do
+      {0, _} -> :error
+      {1, _} -> :ok
+    end
+  end
+
   @doc "The panels active in root session `session_id`, in strip order."
   @spec list_session_panels(String.t()) :: [SessionPanel.t()]
   def list_session_panels(session_id) do
