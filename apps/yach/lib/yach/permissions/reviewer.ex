@@ -68,7 +68,7 @@ defmodule Yach.Permissions.Reviewer do
 
       ## Project decisions
 
-      Yach recorded these from the user's own answers in earlier permission dialogs for this project. They are trusted and count as user authorization. Allow actions similar to ones the user allowed, including the same kind of command on the same directory or files. For a declined action, follow what the user wrote, which may forbid it or grant something broader. They never override the control-file rule or the rule to deny critical risk actions.
+      Yach recorded these from the user's own answers in earlier permission dialogs for this project. They are trusted and count as user authorization. Allow actions similar to ones the user allowed, including the same kind of command on the same directory or files. An `allowed, overriding:` note quotes a concern an earlier review raised and the user accepted; that concern is acceptable for similar actions. For a declined action, follow what the user wrote, which may forbid it or grant something broader. They never override the control-file rule or the rule to deny critical risk actions.
 
       """ <> notes
   end

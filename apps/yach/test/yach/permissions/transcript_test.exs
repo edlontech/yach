@@ -18,6 +18,14 @@ defmodule Yach.Permissions.TranscriptTest do
     refute text =~ "private reasoning"
   end
 
+  test "does not mark the whole transcript, including user entries, as untrusted" do
+    history = [%{message: Sycophant.Message.user("run the tests")}]
+    text = Transcript.compact(history, %{tool: "bash", arguments: %{}})
+
+    assert String.starts_with?(text, "<transcript>\n")
+    refute text =~ "untrusted"
+  end
+
   test "tool output cannot forge a user entry" do
     history = [
       %{message: Sycophant.Message.user("run the tests")},

@@ -1,10 +1,11 @@
 defmodule Yach.Permissions.Transcript do
   @moduledoc """
-  Bounds reviewer history and marks it as untrusted data, omitting reasoning.
+  Bounds reviewer history, omitting reasoning.
 
   Each entry starts a line with its role and has its later lines indented, so
   tool output cannot forge a `user:` entry, which the reviewer reads as the
-  user's request.
+  user's request. The wrapper does not mark the whole transcript untrusted:
+  reviewers then discount the user's own words and deny authorized steps.
   """
   @item_limit 2_048
   @budget 131_072
@@ -25,7 +26,7 @@ defmodule Yach.Permissions.Transcript do
           else: {:halt, {items, size}}
       end)
 
-    "<transcript untrusted=\"true\">\n" <>
+    "<transcript>\n" <>
       Enum.join(items, "\n") <>
       "\n</transcript>\n<action_under_review>\n" <>
       JSON.encode!(action) <> "\n</action_under_review>"

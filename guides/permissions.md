@@ -153,7 +153,10 @@ Cedar rule, your decision becomes a note the reviewer reads as precedent for
 similar calls:
 
 - **Remember for this project** allows the call and appends an `allowed`
-  line with the command, path or MCP arguments.
+  line quoting the reviewer's concern you overrode, with a short copy of the
+  command, path or MCP arguments. The reviewer then treats that concern as
+  acceptable for similar calls. If the reviewer gave no verdict, the line holds
+  only the action.
 - Typing an answer denies the call and appends a `declined` line with what
   you wrote. The reviewer follows your words, so `never push from here` and
   `reading ../other-repo is always fine` both work.

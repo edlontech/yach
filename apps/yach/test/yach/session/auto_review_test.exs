@@ -110,9 +110,13 @@ defmodule Yach.Session.AutoReviewTest do
     assert ["# Review notes for " <> _, allowed, declined] =
              notes |> File.read!() |> String.split("\n", trim: true)
 
-    assert String.ends_with?(allowed, "allowed bash `mix test`")
+    assert String.ends_with?(
+             allowed,
+             ~s|allowed, overriding: "review rationale" (bash `mix test`)|
+           )
+
     assert declined =~ ~s|declined bash `git push`, saying: "not now, I push myself"|
-    refute File.read!(notes) =~ "review rationale"
+    refute declined =~ "review rationale"
   end
 
   test "repeated reviewer denials keep asking the user instead of stopping the turn", ctx do
