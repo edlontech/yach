@@ -132,8 +132,8 @@ defmodule Yach.Permissions do
   end
 
   # In auto mode decisions become review notes for the reviewer; ask mode saves exact Cedar rules.
-  # Notes hold only what the user decided. An allowed note quotes the reviewer's concern only when
-  # the user overrode it, so it records a concern the user accepted, never the reviewer's own verdict.
+  # Notes hold only what the user decided. An allowed note leads with the action and quotes the
+  # reviewer's concern only as one the user rejected, so the reviewer never reads it as a rule.
   defp ask_user(request, args, context, ids, broken, verdict \\ nil) do
     case permission_request(request, args, context) do
       {:deny, reason} -> {{:deny, reason}, "hook", ids, nil}
@@ -264,17 +264,18 @@ defmodule Yach.Permissions do
   end
 
   defp allowed_note(%{rationale: rationale}, request, args),
-    do: "allowed, overriding: \"#{clip(rationale)}\" (#{action_text(request, args)})"
+    do:
+      "allowed #{action_text(request, args)}; the user rejected this reviewer concern: \"#{clip(rationale)}\""
 
   defp allowed_note(nil, request, args), do: "allowed #{action_text(request, args)}"
 
-  defp action_text(%{context: %{"command" => command}}, _), do: "bash `#{clip(command, 120)}`"
+  defp action_text(%{context: %{"command" => command}}, _), do: "bash `#{clip(command)}`"
 
   defp action_text(%{resource: %{id: tool}, context: %{"path" => path}}, _),
-    do: "#{tool} `#{clip(path, 120)}`"
+    do: "#{tool} `#{path}`"
 
   defp action_text(%{resource: %{id: tool}}, args),
-    do: "#{tool} `#{clip(JSON.encode!(args), 120)}`"
+    do: "#{tool} `#{clip(JSON.encode!(args))}`"
 
   defp clip(text, limit \\ 300),
     do: text |> String.replace(~r/\s+/, " ") |> String.slice(0, limit)

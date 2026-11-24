@@ -112,11 +112,34 @@ defmodule Yach.Session.AutoReviewTest do
 
     assert String.ends_with?(
              allowed,
-             ~s|allowed, overriding: "review rationale" (bash `mix test`)|
+             ~s|allowed bash `mix test`; the user rejected this reviewer concern: "review rationale"|
            )
 
     assert declined =~ ~s|declined bash `git push`, saying: "not now, I push myself"|
     refute declined =~ "review rationale"
+  end
+
+  test "a remembered write outside the project keeps the full path in the note", ctx do
+    notes = Yach.Permissions.Notes.path(ctx.cwd)
+    path = Path.join(Path.dirname(ctx.cwd), String.duplicate("spec-", 30) <> "ledger.md")
+    on_exit(fn -> Enum.each([notes, path], &File.rm/1) end)
+    Mimic.stub(Reviewer, :review, fn _, _, _ -> {:ok, verdict(:deny)} end)
+
+    call = %Sycophant.ToolCall{
+      id: "w",
+      name: "write",
+      arguments: %{"path" => path, "content" => "done"}
+    }
+
+    id = start(ctx, 1, [call])
+    {:ok, _} = Session.attach_client(id)
+    :ok = Session.prompt(id, "run")
+    assert_receive %Yach.Event{type: :ui_request, data: request}, 2_000
+    :ok = Session.ui_reply(id, request.request_id, {:ok, ["Remember for this project"]})
+    assert_receive %Yach.Event{type: :turn_finished}, 2_000
+
+    assert File.read!(notes) =~
+             "allowed write `#{path}`; the user rejected this reviewer concern:"
   end
 
   test "repeated reviewer denials keep asking the user instead of stopping the turn", ctx do
