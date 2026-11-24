@@ -110,10 +110,8 @@ defmodule Yach.Session.AutoReviewTest do
     assert ["# Review notes for " <> _, allowed, declined] =
              notes |> File.read!() |> String.split("\n", trim: true)
 
-    assert String.ends_with?(
-             allowed,
-             ~s|allowed bash `mix test`; the user rejected this reviewer concern: "review rationale"|
-           )
+    assert String.ends_with?(allowed, "allowed bash `mix test`")
+    refute allowed =~ "review rationale"
 
     assert declined =~ ~s|declined bash `git push`, saying: "not now, I push myself"|
     refute declined =~ "review rationale"
@@ -138,8 +136,7 @@ defmodule Yach.Session.AutoReviewTest do
     :ok = Session.ui_reply(id, request.request_id, {:ok, ["Remember for this project"]})
     assert_receive %Yach.Event{type: :turn_finished}, 2_000
 
-    assert File.read!(notes) =~
-             "allowed write `#{path}`; the user rejected this reviewer concern:"
+    assert File.read!(notes) =~ "allowed write `#{path}`\n"
   end
 
   test "repeated reviewer denials keep asking the user instead of stopping the turn", ctx do

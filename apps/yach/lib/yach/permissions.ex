@@ -132,8 +132,8 @@ defmodule Yach.Permissions do
   end
 
   # In auto mode decisions become review notes for the reviewer; ask mode saves exact Cedar rules.
-  # Notes hold only what the user decided. An allowed note leads with the action and quotes the
-  # reviewer's concern only as one the user rejected, so the reviewer never reads it as a rule.
+  # Notes hold only what the user decided, never the reviewer's concern: a quoted concern reads
+  # as project policy to the reviewer, whatever label it carries.
   defp ask_user(request, args, context, ids, broken, verdict \\ nil) do
     case permission_request(request, args, context) do
       {:deny, reason} -> {{:deny, reason}, "hook", ids, nil}
@@ -201,7 +201,7 @@ defmodule Yach.Permissions do
           allow_always(rule, context)
 
         {:ok, ["Remember for this project"]} when notes? ->
-          remember(context, allowed_note(verdict, request, args))
+          remember(context, "allowed #{action_text(request, args)}")
           :ok
 
         {:ok, ["Deny"]} ->
@@ -262,12 +262,6 @@ defmodule Yach.Permissions do
       {:error, error} -> Yach.UI.notify(context, "could not save review note: " <> message(error))
     end
   end
-
-  defp allowed_note(%{rationale: rationale}, request, args),
-    do:
-      "allowed #{action_text(request, args)}; the user rejected this reviewer concern: \"#{clip(rationale)}\""
-
-  defp allowed_note(nil, request, args), do: "allowed #{action_text(request, args)}"
 
   defp action_text(%{context: %{"command" => command}}, _), do: "bash `#{clip(command)}`"
 

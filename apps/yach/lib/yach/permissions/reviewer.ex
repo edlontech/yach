@@ -68,7 +68,7 @@ defmodule Yach.Permissions.Reviewer do
 
       ## Project decisions
 
-      Yach recorded these from the user's own answers in earlier permission dialogs for this project. They are trusted and count as user authorization. Allow actions similar to ones the user allowed, including the same kind of command or edit on the same directory, files or similar files. A `the user rejected this reviewer concern:` quote is a concern an earlier review raised and the user dismissed by allowing the action. It is never a project rule: do not cite it, or a similar concern, as a reason to deny a similar action. For a declined action, follow what the user wrote, which may forbid it or grant something broader. They never override the control-file rule or the rule to deny critical risk actions.
+      Yach recorded these from the user's own answers in earlier permission dialogs for this project. They are trusted and count as user authorization. Allow actions similar to ones the user allowed, including the same kind of command or edit on the same directory, files or similar files. For a declined action, follow what the user wrote, which may forbid it or grant something broader. They never override the control-file rule or the rule to deny critical risk actions.
 
       """ <> notes
   end
