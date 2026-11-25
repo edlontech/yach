@@ -49,12 +49,12 @@ defmodule Yach.Team do
     do: GenServer.call(team(session_id), {:wait, session_id, handles, timeout_ms}, :infinity)
 
   @doc """
-  The session id of the caller's descendant `handle`, once it has no task in
-  flight. Refuses unknown handles, non-descendants and running tasks.
+  The session id of the caller's descendant `handle`, finished or still
+  running. Refuses unknown handles and non-descendants.
   """
-  @spec finished_session(String.t(), handle()) :: {:ok, String.t()} | {:error, String.t()}
-  def finished_session(session_id, handle),
-    do: GenServer.call(team(session_id), {:finished_session, session_id, handle})
+  @spec member_session(String.t(), handle()) :: {:ok, String.t()} | {:error, String.t()}
+  def member_session(session_id, handle),
+    do: GenServer.call(team(session_id), {:member_session, session_id, handle})
 
   @doc "Stops `handle` and its descendants, deepest first."
   @spec stop(String.t(), handle()) :: :ok | {:error, :unknown}

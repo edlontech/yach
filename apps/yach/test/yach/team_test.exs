@@ -187,26 +187,28 @@ defmodule Yach.TeamTest do
     assert status != :stopped
   end
 
-  test "log reads a finished descendant's chat log only", %{tmp_dir: cwd} do
+  test "log reads a descendant's chat log, running or finished", %{tmp_dir: cwd} do
     root = start_root(cwd)
-    log = &Agents.call(%{"action" => "log", "handle" => &2}, %{session_id: &1})
+    log = &Agents.call(Map.merge(%{"action" => "log", "handle" => &2}, &3), %{session_id: &1})
 
     assert {:ok, "engineer-1"} = Team.spawn(root, "engineer", "block engineer")
     assert_receive {:blocked, model}
-    assert {:error, "engineer-1 is still running"} = log.(root, "engineer-1")
+    assert {:ok, "[user]\nblock engineer"} = log.(root, "engineer-1", %{})
 
     send(model, :go)
     assert {:ok, [%{status: :done}]} = Team.wait(root, ["engineer-1"], 1_000)
 
-    assert {:ok, text} = log.(root, "engineer-1")
+    assert {:ok, text} = log.(root, "engineer-1", %{})
     assert text =~ "[user]\nblock engineer"
     assert text =~ "[assistant]\nok"
+    assert {:ok, "[assistant]\nok"} = log.(root, "engineer-1", %{"last" => 1})
+    assert {:error, "last must be a positive integer"} = log.(root, "engineer-1", %{"last" => 0})
 
     assert {:ok, "scout-1"} = Team.spawn(root, "scout", "work")
     settle(root)
     engineer = child_id(root, "engineer-1")
-    assert {:error, "unknown agent scout-1"} = log.(engineer, "scout-1")
-    assert {:error, "unknown agent nobody"} = log.(root, "nobody")
+    assert {:error, "unknown agent scout-1"} = log.(engineer, "scout-1", %{})
+    assert {:error, "unknown agent nobody"} = log.(root, "nobody", %{})
   end
 
   test "wait returns an undelivered result unmarked, then marks it delivered", %{tmp_dir: cwd} do

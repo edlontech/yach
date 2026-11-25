@@ -151,6 +151,43 @@ defmodule Yach.Session.TeamFlowTest do
     assert_receive %Yach.Event{type: :turn_finished, session_id: ^root}, 2_000
   end
 
+  test "reports the text of a final message that also carries thinking", %{tmp_dir: cwd} do
+    owner = self()
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
+      case List.last(messages) do
+        %{role: :user, content: "think"} ->
+          final = %Sycophant.Message{
+            role: :assistant,
+            content: [
+              %Sycophant.Message.Content.Thinking{text: "hmm"},
+              %Sycophant.Message.Content.Text{text: "the answer"}
+            ]
+          }
+
+          {:ok,
+           %Sycophant.Response{
+             model: model,
+             text: "the answer",
+             finish_reason: :stop,
+             usage: %Sycophant.Usage{input_tokens: 1, output_tokens: 1},
+             context: %Sycophant.Context{messages: messages ++ [final]}
+           }}
+
+        last ->
+          send(owner, {:request, last, messages})
+          response(model, messages, "ok")
+      end
+    end)
+
+    root = start_root(cwd)
+    assert {:ok, "engineer-1"} = Team.spawn(root, "engineer", "think")
+
+    assert_receive {:request, %{role: :user, content: content}, _messages}
+    assert content == "[engineer-1 finished: done]\nthe answer"
+    assert_receive %Yach.Event{type: :turn_finished, session_id: ^root}, 2_000
+  end
+
   test "a failed task without a final message reports an explicit text", %{tmp_dir: cwd} do
     owner = self()
 

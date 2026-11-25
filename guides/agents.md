@@ -94,7 +94,7 @@ The model coordinates the team with the `agents` tool:
 | `list` | | the whole team: root first, then each agent with parent, status and description |
 | `wait` | `handles` | return results, or the handles still running when the call deadline nears |
 | `stop` | `handle` | stop an agent and everything it spawned |
-| `log` | `handle` | the agent's full chat log, once it is idle |
+| `log` | `handle`, optional `last` | the agent's chat log, or only its last `last` messages; works while it runs |
 | `send` | `to` (a handle, `parent` or `root`), `text` | direct message; wakes an idle recipient |
 | `post` | `text` | post to the team channel without waking anyone |
 

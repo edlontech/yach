@@ -2,7 +2,8 @@ defmodule Yach.Tools.Agents do
   @moduledoc """
   Spawns agents, lists the team and sends direct messages or channel posts.
   Waits for, stops or reads the persisted chat log (`log`) of only the
-  caller's descendants; `log` refuses an agent with a task in flight.
+  caller's descendants, running or finished; `last` keeps only the log's
+  last messages.
   Tool results in a log are cut to 2000 characters and the whole log is
   capped with `Output.tail/1`.
   A `wait` cut short by a team crash returns an error asking to wait again.
@@ -21,8 +22,8 @@ defmodule Yach.Tools.Agents do
       name: "agents",
       description:
         "Spawn an agent, list the team, send direct messages or post to the team channel, " <>
-          "wait for results, stop descendants, or read the full chat log of a finished " <>
-          "descendant (log with handle).",
+          "wait for results, stop descendants, or read a descendant's chat log " <>
+          "(log with handle, optional last for only the last messages; works while it runs).",
       parameters: %{
         "type" => "object",
         "properties" => %{
@@ -35,6 +36,11 @@ defmodule Yach.Tools.Agents do
           "context" => %{"type" => "string", "enum" => ["fresh", "fork"]},
           "handles" => %{"type" => "array", "items" => %{"type" => "string"}},
           "handle" => %{"type" => "string"},
+          "last" => %{
+            "type" => "integer",
+            "minimum" => 1,
+            "description" => "log: last N messages"
+          },
           "to" => %{"type" => "string", "description" => "A handle, parent or root"},
           "text" => %{"type" => "string"}
         },
@@ -107,11 +113,14 @@ defmodule Yach.Tools.Agents do
     end
   end
 
-  def call(%{"action" => "log", "handle" => handle}, context) when is_binary(handle) do
-    with {:ok, id} <- Team.finished_session(context.session_id, handle) do
+  def call(%{"action" => "log", "handle" => handle} = args, context) when is_binary(handle) do
+    with {:ok, last} <- last(args),
+         {:ok, id} <- Team.member_session(context.session_id, handle) do
       {:ok, session} = Yach.Store.fetch_session(id)
 
-      case History.load(session.head_message_id) do
+      rows = History.load(session.head_message_id)
+
+      case if(last, do: Enum.take(rows, -last), else: rows) do
         [] ->
           {:ok, "#{handle} has no messages"}
 
@@ -159,6 +168,10 @@ defmodule Yach.Tools.Agents do
   defp context_mode("fresh"), do: {:ok, :fresh}
   defp context_mode("fork"), do: {:ok, :fork}
   defp context_mode(_other), do: {:error, "context must be fresh or fork"}
+
+  defp last(%{"last" => n}) when is_integer(n) and n > 0, do: {:ok, n}
+  defp last(%{"last" => _other}), do: {:error, "last must be a positive integer"}
+  defp last(_args), do: {:ok, nil}
 
   defp error_text(reason) when is_exception(reason), do: Exception.message(reason)
   defp error_text(reason) when is_binary(reason), do: reason

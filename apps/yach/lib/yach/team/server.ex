@@ -241,15 +241,10 @@ defmodule Yach.Team.Server do
     end
   end
 
-  def handle_call({:finished_session, caller_id, handle}, _from, state) do
-    reply =
-      cond do
-        not descendant_handle?(state, handle, caller_id) -> {:error, "unknown agent #{handle}"}
-        state.members[state.handles[handle]].awaiting? -> {:error, "#{handle} is still running"}
-        true -> {:ok, state.handles[handle]}
-      end
-
-    {:reply, reply, state}
+  def handle_call({:member_session, caller_id, handle}, _from, state) do
+    if descendant_handle?(state, handle, caller_id),
+      do: {:reply, {:ok, state.handles[handle]}, state},
+      else: {:reply, {:error, "unknown agent #{handle}"}, state}
   end
 
   def handle_call({:roster, _caller_id}, _from, state) do
@@ -834,8 +829,14 @@ defmodule Yach.Team.Server do
 
   defp message_text(id) do
     case Store.fetch_message(id) do
-      {:ok, %{message: %{role: :assistant, content: text}}} when is_binary(text) -> text
-      {:ok, _not_assistant_text} -> ""
+      {:ok, %{message: %{role: :assistant, content: text}}} when is_binary(text) ->
+        text
+
+      {:ok, %{message: %{role: :assistant, content: parts}}} when is_list(parts) ->
+        for %Sycophant.Message.Content.Text{text: text} <- parts, into: "", do: text
+
+      {:ok, _not_assistant} ->
+        ""
     end
   end
 end

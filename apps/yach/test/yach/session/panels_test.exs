@@ -376,7 +376,7 @@ defmodule Yach.Session.PanelsTest do
     root = start_root(cwd)
     assert {:ok, "engineer-1"} = Team.spawn(root, "engineer", "idle")
     assert_receive %Yach.Event{type: :turn_started, session_id: ^root}, 2_000
-    {:ok, child} = Team.finished_session(root, "engineer-1")
+    {:ok, child} = Team.member_session(root, "engineer-1")
 
     assert {:error, "panels unavailable: root session not running"} =
              panel(child, %{"action" => "list"})
