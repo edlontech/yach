@@ -81,7 +81,9 @@ off `tui.mouse_capture`.
   the input. Up/Down move, Space toggles in a multi-select, Enter answers, the
   last row lets you type your own answer, and Esc cancels.
 - **Reasoning:** model thinking shows as collapsed blocks. Ctrl-T or
-  `/thinking` hides or shows all of it.
+  `/thinking` hides or shows them. For supported OpenAI and ChatGPT models,
+  these blocks show the provider's reasoning summary when it returns one.
+  If the model defaults to no reasoning, try `/effort low`.
 
 ## Permission mode and effort
 

@@ -31,10 +31,12 @@ defmodule Yach.Provider do
   it is sent as `cache_retention`.
 
   `reasoning_effort:` is sent only when LLMDB does not mark the model as
-  non-reasoning. For Anthropic it also raises `max_tokens` to the model's
-  output limit, since the thinking budget must fit below it and Sycophant
-  defaults to 4096, and sets `reasoning_summary: :auto`, since Claude Opus
-  4.7 and later otherwise return thinking blocks with empty text.
+  non-reasoning. OpenAI and ChatGPT reasoning models on the Responses API
+  also get `reasoning_summary: :auto` unless effort is `:none`. For Anthropic,
+  setting effort raises `max_tokens` to the model's output limit (Sycophant
+  defaults to 4096, and the thinking budget must fit below it). It also sets
+  `reasoning_summary: :auto` because Claude Opus 4.7 and later otherwise
+  return thinking blocks with empty text.
 
   `tool_choice:` optionally controls tool selection without changing the
   advertised tools. When nil or omitted, the provider's default applies.
@@ -147,7 +149,7 @@ defmodule Yach.Provider do
     opts =
       [tools: tools, stream: stream] ++
         tool_choice(opts[:tool_choice]) ++
-        cache_key(opts[:session]) ++ effort(model, opts[:reasoning_effort]) ++ extra
+        cache_key(opts[:session]) ++ reasoning_options(model, opts[:reasoning_effort]) ++ extra
 
     result = generate_text(model, messages, opts)
     limits = PlanLimits.take()
@@ -186,18 +188,28 @@ defmodule Yach.Provider do
   defp cache_key(nil), do: []
   defp cache_key(session), do: [cache_key: session]
 
-  defp effort(_model, nil), do: []
+  defp reasoning_options(model, level) do
+    effort = if level, do: [reasoning_effort: level], else: []
 
-  defp effort(model, level) do
     case LLMDB.model(model) do
       {:ok, %{capabilities: %{reasoning: %{enabled: false}}}} ->
         []
 
-      {:ok, %{provider: :anthropic, limits: %{output: max}}} when is_integer(max) ->
-        [reasoning_effort: level, max_tokens: max, reasoning_summary: :auto]
+      {:ok,
+       %{
+         provider: :openai,
+         capabilities: %{reasoning: %{enabled: true}},
+         execution: %{text: %{wire_protocol: "openai_responses"}}
+       }}
+      when level != :none ->
+        effort ++ [reasoning_summary: :auto]
+
+      {:ok, %{provider: :anthropic, limits: %{output: max}}}
+      when not is_nil(level) and is_integer(max) ->
+        effort ++ [max_tokens: max, reasoning_summary: :auto]
 
       _ ->
-        [reasoning_effort: level]
+        effort
     end
   end
 

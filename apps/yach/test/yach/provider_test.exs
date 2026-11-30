@@ -237,12 +237,36 @@ defmodule Yach.ProviderTest do
       assert_receive {:opts, opts}
       assert opts[:reasoning_summary] == :auto
 
-      {:ok, _} = request("openai:gpt-5", :high)
-      assert_receive {:opts, opts}
-      refute Keyword.has_key?(opts, :reasoning_summary)
-
       {:ok, _} = request("anthropic:claude-opus-4-7", nil)
       assert_receive {:opts, opts}
+      refute Keyword.has_key?(opts, :reasoning_summary)
+    end
+
+    test "asks for OpenAI reasoning summaries through both credentials routes" do
+      Mimic.stub(Yach.Auth.ChatGPT, :access_token, fn -> {:ok, "test-token"} end)
+
+      for model <- ["openai:gpt-5", "chatgpt:gpt-5"] do
+        assert {:ok, _} = request(model, :high)
+        assert_receive {:opts, opts}
+        assert opts[:reasoning_effort] == :high
+        assert opts[:reasoning_summary] == :auto
+
+        assert {:ok, _} = request(model, nil)
+        assert_receive {:opts, opts}
+        refute Keyword.has_key?(opts, :reasoning_effort)
+        assert opts[:reasoning_summary] == :auto
+      end
+
+      assert {:ok, _} = request("openai:gpt-5.4", :none)
+      assert_receive {:opts, opts}
+      assert opts[:reasoning_effort] == :none
+      refute Keyword.has_key?(opts, :reasoning_summary)
+    end
+
+    test "does not request Responses summaries from Chat Completions models" do
+      assert {:ok, _} = request("openai:gpt-5.6", :high)
+      assert_receive {:opts, opts}
+      assert opts[:reasoning_effort] == :high
       refute Keyword.has_key?(opts, :reasoning_summary)
     end
 
@@ -250,6 +274,7 @@ defmodule Yach.ProviderTest do
       {:ok, _} = request("openai:gpt-4o-mini", :high)
       assert_receive {:opts, opts}
       refute Keyword.has_key?(opts, :reasoning_effort)
+      refute Keyword.has_key?(opts, :reasoning_summary)
 
       {:ok, _} = request("anthropic:claude-haiku-4-5-20251001", nil)
       assert_receive {:opts, opts}
