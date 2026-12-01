@@ -15,7 +15,8 @@ defmodule Yach.Team.Server do
   A turn started by a task the team delivered (`awaiting?`) reports back
   when it finishes: the head message text, capped with
   `Output.tail/1`, goes to live `wait` callers or else to the
-  parent's server as `{:agent, :result, result}`, never both. Stopping an
+  parent's server as `{:agent, :result, result}`, never both. A `wait`
+  caller is answered at the first result among its handles. Stopping an
   agent with a task in flight reports it `:cancelled`, except to a parent
   stopped in the same cascade. An agent whose server restarts mid-task is
   reported `:failed` when it announces `:session_started`. The team stops when the root's supervisor
@@ -218,15 +219,12 @@ defmodule Yach.Team.Server do
         results = Map.new(done, &{&1.handle, delivered(&1)})
         state = Enum.reduce(done, state, &put_in(&2.members[&1.session_id].delivered?, true))
 
-        case Enum.reject(handles, &Map.has_key?(results, &1)) do
-          [] ->
-            {:reply, {:ok, Enum.map(handles, &results[&1])}, state}
-
-          pending ->
-            ref = make_ref()
-            timer = Process.send_after(self(), {:wait_timeout, ref}, timeout_ms)
-            waiter = %{from: from, handles: handles, pending: pending, results: results}
-            {:noreply, put_in(state.waiters[ref], Map.put(waiter, :timer, timer))}
+        if done == [] do
+          ref = make_ref()
+          timer = Process.send_after(self(), {:wait_timeout, ref}, timeout_ms)
+          {:noreply, put_in(state.waiters[ref], %{from: from, handles: handles, timer: timer})}
+        else
+          {:reply, {:ok, wait_reply(handles, results)}, state}
         end
     end
   end
@@ -480,8 +478,7 @@ defmodule Yach.Team.Server do
         {:noreply, state}
 
       {waiter, waiters} ->
-        reply = Enum.map(waiter.handles, &Map.get(waiter.results, &1, {:running, &1}))
-        GenServer.reply(waiter.from, {:ok, reply})
+        GenServer.reply(waiter.from, {:ok, wait_reply(waiter.handles, %{})})
         {:noreply, %{state | waiters: waiters}}
     end
   end
@@ -774,7 +771,7 @@ defmodule Yach.Team.Server do
       {pid, _tag} = waiter.from
 
       cond do
-        handle not in waiter.pending ->
+        handle not in waiter.handles ->
           {taken?, state}
 
         not Process.alive?(pid) ->
@@ -782,40 +779,29 @@ defmodule Yach.Team.Server do
           {taken?, %{state | waiters: Map.delete(state.waiters, ref)}}
 
         true ->
-          waiter = %{
-            waiter
-            | pending: List.delete(waiter.pending, handle),
-              results: Map.put(waiter.results, handle, result)
-          }
-
-          {true, finish_waiter(state, ref, waiter)}
+          Process.cancel_timer(waiter.timer)
+          GenServer.reply(waiter.from, {:ok, wait_reply(waiter.handles, %{handle => result})})
+          {true, %{state | waiters: Map.delete(state.waiters, ref)}}
       end
     end)
   end
 
-  defp finish_waiter(state, ref, %{pending: []} = waiter) do
-    Process.cancel_timer(waiter.timer)
-    GenServer.reply(waiter.from, {:ok, Enum.map(waiter.handles, &waiter.results[&1])})
-    %{state | waiters: Map.delete(state.waiters, ref)}
-  end
-
-  defp finish_waiter(state, ref, waiter), do: put_in(state.waiters[ref], waiter)
+  defp wait_reply(handles, results),
+    do: Enum.map(handles, &Map.get(results, &1, {:running, &1}))
 
   # A result that never reached a waiter or the parent (quiet, parent down)
-  # is returned as is. One lost to a team restart is rebuilt from the
-  # member's head and counted as delivered.
+  # is returned as is, and one already received only as a marker. One lost
+  # to a team restart is rebuilt from the member's head and keeps its text,
+  # since it may never have arrived.
   defp delivered(%{last_result: result, delivered?: false}) when result != nil, do: result
-
-  defp delivered(member) do
-    result = member.last_result || rebuilt(member)
-    %{result | text: "[already delivered]\n" <> result.text}
-  end
+  defp delivered(%{last_result: nil} = member), do: rebuilt(member)
+  defp delivered(member), do: %{member.last_result | text: "[already delivered]"}
 
   defp rebuilt(member) do
     {:ok, session} = Store.fetch_session(member.session_id)
     status = if member.status == :stopped, do: :cancelled, else: :done
     text = session.head_message_id |> final_text(status) |> Output.tail()
-    %{handle: member.handle, status: status, text: text, change: nil}
+    %{handle: member.handle, status: status, text: "[already delivered]\n" <> text, change: nil}
   end
 
   defp final_text(id, outcome) do

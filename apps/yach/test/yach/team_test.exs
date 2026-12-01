@@ -226,8 +226,7 @@ defmodule Yach.TeamTest do
 
     assert text == "stopped before finishing its task"
 
-    assert {:ok, [%{text: "[already delivered]\nstopped before finishing its task"}]} =
-             Team.wait(root, ["scout-1"], 1_000)
+    assert {:ok, [%{text: "[already delivered]"}]} = Team.wait(root, ["scout-1"], 1_000)
   end
 
   test "a restarted team keeps its members and reports their results", %{tmp_dir: cwd} do

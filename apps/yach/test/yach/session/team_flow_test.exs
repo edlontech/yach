@@ -85,30 +85,34 @@ defmodule Yach.Session.TeamFlowTest do
     assert [_] = agent_notices(root)
   end
 
-  test "a waited result is not sent to the parent", %{tmp_dir: cwd} do
+  test "wait returns at the first result and the rest reach the parent", %{tmp_dir: cwd} do
     stub_model()
     root = start_root(cwd)
 
     assert {:ok, "engineer-1"} = Team.spawn(root, "engineer", "block one")
-    assert {:ok, "engineer-2"} = Team.spawn(root, "engineer", "block two")
     assert_receive {:blocked, first}
+    assert {:ok, "engineer-2"} = Team.spawn(root, "engineer", "block two")
     assert_receive {:blocked, second}
 
     waiting = Task.async(fn -> Team.wait(root, ["engineer-1", "engineer-2"], 5_000) end)
     team = Yach.Session.Registry.whereis({:team, root})
     wait_until(fn -> map_size(:sys.get_state(team).waiters) == 1 end)
     send(first, :go)
-    send(second, :go)
 
-    assert {:ok, [one, two]} = Task.await(waiting)
-    assert %{handle: "engineer-1", status: :done, text: "one"} = one
-    assert %{handle: "engineer-2", status: :done, text: "two"} = two
+    assert {:ok, [%{handle: "engineer-1", status: :done, text: "one"}, {:running, "engineer-2"}]} =
+             Task.await(waiting, 1_000)
 
-    assert {:ok, [%{text: "[already delivered]\none"}]} =
-             Team.wait(root, ["engineer-1"], 1_000)
+    again = Task.async(fn -> Team.wait(root, ["engineer-1", "engineer-2"], 5_000) end)
+
+    assert {:ok, [%{handle: "engineer-1", text: "[already delivered]"}, {:running, "engineer-2"}]} =
+             Task.await(again, 1_000)
 
     refute_receive %Yach.Event{type: :turn_started, session_id: ^root}, 300
-    assert agent_notices(root) == []
+    send(second, :go)
+
+    assert_receive %Yach.Event{type: :turn_started, session_id: ^root}
+    assert_receive %Yach.Event{type: :turn_finished, session_id: ^root}
+    assert [%{message: %{content: "[engineer-2 finished: done]\ntwo"}}] = agent_notices(root)
   end
 
   test "a steered turn does not notify the parent", %{tmp_dir: cwd} do

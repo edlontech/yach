@@ -4,6 +4,7 @@ defmodule Yach.Tools.Agents do
   Waits for, stops or reads the persisted chat log (`log`) of only the
   caller's descendants, running or finished; `last` keeps only the log's
   last messages.
+  `wait` returns as soon as one of its handles has a result.
   Tool results in a log are cut to 2000 characters and the whole log is
   capped with `Output.tail/1`.
   A `wait` cut short by a team crash returns an error asking to wait again.
@@ -22,7 +23,8 @@ defmodule Yach.Tools.Agents do
       name: "agents",
       description:
         "Spawn an agent, list the team, send direct messages or post to the team channel, " <>
-          "wait for results, stop descendants, or read a descendant's chat log " <>
+          "wait for results (returns when the first listed agent finishes; the rest report later), " <>
+          "stop descendants, or read a descendant's chat log " <>
           "(log with handle, optional last for only the last messages; works while it runs).",
       parameters: %{
         "type" => "object",

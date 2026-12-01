@@ -92,7 +92,7 @@ The model coordinates the team with the `agents` tool:
 |---|---|---|
 | `spawn` | `agent`, `task`, optional `context` (`fresh` or `fork`) | start an agent, return its handle |
 | `list` | | the whole team: root first, then each agent with parent, status and description |
-| `wait` | `handles` | return results, or the handles still running when the call deadline nears |
+| `wait` | `handles` | return as soon as one agent finishes, listing the others as still running; the rest report back on their own. An already received result reads `[already delivered]` |
 | `stop` | `handle` | stop an agent and everything it spawned |
 | `log` | `handle`, optional `last` | the agent's chat log, or only its last `last` messages; works while it runs |
 | `send` | `to` (a handle, `parent` or `root`), `text` | direct message; wakes an idle recipient |

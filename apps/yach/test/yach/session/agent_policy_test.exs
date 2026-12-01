@@ -339,7 +339,10 @@ defmodule Yach.Session.AgentPolicyTest do
       assert {:ok, _handle} = Yach.Team.spawn(root.id, "engineer", "work")
     end
 
-    assert {:ok, _} = Yach.Team.wait(root.id, ["engineer-1", "engineer-2"], 2_000)
+    for handle <- ["engineer-1", "engineer-2"] do
+      assert {:ok, [_result]} = Yach.Team.wait(root.id, [handle], 2_000)
+    end
+
     root
   end
 
