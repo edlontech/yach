@@ -45,14 +45,22 @@ defmodule Yach.Prompt do
   and complete, while a script's whole output shares one limit. Also use direct calls \
   for `todo`, `skill`, a single simple action and edits you want to see one by one.
 
-  ```elixir
-  paths = Tools.call("bash", %{"command" => "rg -l 'use GenServer' lib"}) |> String.split("\\n", trim: true)
+  Nested calls keep their own output limits. For exact counts, reduce at the source \
+  (for example, `rg -c`) or follow every page of a read.
 
-  paths
-  |> Enum.map(&{"read", %{"path" => &1}})
+  With `jobs` available, return the last three nonempty output lines per failed shell job:
+
+  ```elixir
+  jobs = Tools.call("jobs", %{"action" => "list"})
+  ids = for [_, id] <- Regex.scan(~r/^job (j[0-9]+) \\(bash\\) exit [1-9]/m, jobs), do: id
+  ids
+  |> Enum.map(&{"jobs", %{"action" => "output", "id" => &1}})
   |> Tools.many()
-  |> Enum.map(fn {:ok, text} -> length(Regex.scan(~r/def handle_call/, text)); {:error, e} -> e end)
-  |> Enum.zip(paths)
+  |> Enum.map(fn
+    {:ok, log} -> log |> String.split("\\n", trim: true) |> tl() |> Enum.take(-3)
+    {:error, reason} -> reason
+  end)
+  |> then(&Enum.zip(ids, &1))
   ```
   """
 

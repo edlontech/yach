@@ -107,6 +107,30 @@ defmodule Yach.Session.JobsTest do
              next_job_message()
   end
 
+  test "the prompt example returns output excerpts only for jobs with nonzero exits", %{
+    context: ctx,
+    id: id
+  } do
+    {:ok, _} = Jobs.start_shell(ctx, "echo passed")
+    {:ok, failed} = Jobs.start_shell(ctx, "printf 'noise\\nfirst\\nsecond\\nlast\\n'; exit 2")
+    assert_receive {:job, :finished, %{status: {:exit, 0}}}
+    assert_receive {:job, :finished, %{status: {:exit, 2}}}
+
+    prompt = Yach.Prompt.system(nil, ctx.cwd, [], [], ["codemode", "jobs"])
+    [code] = Regex.run(~r/```elixir\n(.*?)\n```/s, prompt, capture: :all_but_first)
+    {:ok, script} = Jobs.start_script(ctx, code)
+
+    for action <- ["list", "output"] do
+      assert_receive {:"$gen_call", from,
+                      {:nested_tool, ^script, "jobs", %{"action" => ^action} = args}}
+
+      GenServer.reply(from, Yach.Tools.Jobs.call(args, ctx))
+    end
+
+    assert {:ok, %{status: {:exit, 0}, output: output}} = Jobs.wait(id, script, 5_000)
+    assert output == ~s(=> [{"#{failed}", ["first", "second", "last"]}])
+  end
+
   test "a script's first nested call follows the started notice", %{context: context} do
     {:ok, job_id} = Jobs.start_script(context, ~S|Tools.call("jobs", %{"action" => "list"})|)
 

@@ -182,10 +182,10 @@ defmodule Yach.Settings do
   def load do
     case read() do
       {:ok, raw} ->
-        {:ok, cache(raw)}
+        apply_settings(raw)
 
       {:error, message} = error ->
-        cache(%{})
+        apply_settings(%{})
         Logger.warning("ignoring #{path()}: #{message}")
         error
     end
@@ -329,8 +329,22 @@ defmodule Yach.Settings do
     with {:ok, raw} <- read() do
       raw = fun.(raw)
       write!(raw)
-      cache(raw)
-      :ok
+      with {:ok, _warnings} <- apply_settings(raw), do: :ok
+    end
+  end
+
+  defp apply_settings(raw) do
+    warnings = cache(raw)
+    enabled? = get("tools.codemode")
+
+    # Settings load before the tool registry starts. Tools.init/1 handles that first load.
+    if Process.whereis(Yach.Tools) && Yach.Tools.codemode?() != enabled? do
+      case Yach.Tools.set_codemode(enabled?) do
+        :ok -> {:ok, warnings}
+        {:error, reason} -> {:error, "could not apply tools.codemode: #{inspect(reason)}"}
+      end
+    else
+      {:ok, warnings}
     end
   end
 

@@ -49,6 +49,36 @@ defmodule Yach.Session.CodemodeTest do
   end
 
   @tag :tmp_dir
+  test "changing the setting changes the tools and guidance on the next request", %{tmp_dir: cwd} do
+    Yach.SettingsHelper.put_settings([])
+    id = start_session(cwd: cwd)
+    owner = self()
+
+    Mimic.stub(Sycophant, :generate_text, fn model,
+                                             [%{role: :system, content: prompt} | _] = msgs,
+                                             opts ->
+      send(
+        owner,
+        {:advertised, Enum.any?(opts[:tools], &(&1.name == "codemode")), prompt =~ "# Codemode"}
+      )
+
+      response(model, msgs, "done")
+    end)
+
+    for {change, enabled?} <- [
+          {&Yach.Settings.reset/1, false},
+          {&Yach.Settings.cycle/1, true},
+          {&Yach.Settings.reset/1, false}
+        ] do
+      assert :ok = change.("tools.codemode")
+      assert :ok = Session.prompt(id, "check tools")
+      assert_receive {:advertised, tool?, guidance?}
+      assert {tool?, guidance?} == {enabled?, enabled?}
+      assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}
+    end
+  end
+
+  @tag :tmp_dir
   test "nested calls run through the session and only the script output is persisted", %{
     tmp_dir: cwd
   } do

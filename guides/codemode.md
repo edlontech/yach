@@ -6,9 +6,10 @@ before any of it reaches the context. It helps when calls depend on each
 other, when output is large and only a summary matters, or when the model
 needs one answer computed over many items.
 
-It is off by default. `/codemode on` turns it on for every session (it is the
-`tools.codemode` setting), `/codemode off` removes the tool from the next
-request, and bare `/codemode` toggles it.
+It is off by default. `/codemode on` and `/settings tools.codemode on` change
+the same setting. The next model request in each session that permits the tool
+picks up the change without a restart. Bare `/codemode` toggles it. Use
+`/codemode off` or reset `tools.codemode` in `/settings` to turn it off.
 
 While it is on, the system prompt explains when to use it, with an example,
 and tells the model to keep calling tools directly, in parallel, when it wants
@@ -36,7 +37,9 @@ Tools.many([{"read", %{"path" => "a.ex"}}, {"read", %{"path" => "b.ex"}}])
 ```
 
 The model gets the script's stdout followed by `=> <last value>`, capped like
-`bash` output.
+`bash` output. The script also receives only what each nested tool returns:
+`read` can return one page and `bash` can return just the tail. For an exact
+count, follow every page or count in the command itself.
 
 ## Nested calls
 

@@ -9,8 +9,8 @@ defmodule Yach.Tools do
 
   `Yach.Tools.Codemode` is registered at startup only when the
   `tools.codemode` setting is on; `set_codemode/1` changes the registration at
-  runtime and `/codemode` persists the choice, so every session sees the tool
-  from its next request or not at all.
+  runtime when `Yach.Settings` applies a change from `/settings` or `/codemode`.
+  Sessions with access to the tool see the change on their next request.
   """
   use GenServer
 
