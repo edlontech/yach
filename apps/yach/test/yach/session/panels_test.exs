@@ -34,8 +34,8 @@ defmodule Yach.Session.PanelsTest do
     :ok
   end
 
-  defp start_root(cwd) do
-    {:ok, id} = Sessions.start(model: "fake:m", cwd: cwd)
+  defp start_root(cwd, opts \\ []) do
+    {:ok, id} = Sessions.start([model: "fake:m", cwd: cwd] ++ opts)
     on_exit(fn -> Sessions.stop(id) end)
     Session.subscribe(id)
     on_exit(fn -> Session.unsubscribe(id) end)
@@ -369,6 +369,429 @@ defmodule Yach.Session.PanelsTest do
     assert first =~ ~s(- test-board "Test board": Keep the latest test outcome here.)
     assert first =~ "fields: suite (status), failures (number)"
     refute first =~ "4242"
+  end
+
+  @ci %{
+    "action" => "define",
+    "name" => "ci",
+    "title" => "CI",
+    "fields" => [%{"name" => "suite", "type" => "status"}],
+    "source" => %{"tool" => "bash", "arguments" => %{"command" => "ci-status"}}
+  }
+
+  defp activate_ci(id), do: panel(id, %{"action" => "activate", "name" => "ci"})
+
+  # The dialog answers with `answer`; each `ci-status` run reports itself and
+  # prints the next queued output, repeating the last one.
+  defp stub_dialog(answer) do
+    owner = self()
+
+    Mimic.stub(Yach.UI, :select, fn _context, prompt, _options, _opts ->
+      send(owner, {:dialog, prompt})
+      answer
+    end)
+  end
+
+  defp stub_source(outputs) do
+    owner = self()
+    {:ok, queue} = Agent.start_link(fn -> outputs end)
+
+    Mimic.stub(Yach.Tools.Bash, :call, fn %{"command" => command}, _context ->
+      output =
+        Agent.get_and_update(queue, fn
+          [last] -> {last, [last]}
+          [next | rest] -> {next, rest}
+        end)
+
+      send(owner, {:ran, command})
+      {:ok, output}
+    end)
+  end
+
+  defp ci_widget(id), do: Session.widgets(id)[{"core", "panel:ci"}]
+
+  defp eventually(fun, tries \\ 100) do
+    cond do
+      fun.() -> true
+      tries == 0 -> flunk("condition never held")
+      true -> Process.sleep(10) && eventually(fun, tries - 1)
+    end
+  end
+
+  test "approved source updates the widget without a turn", %{tmp_dir: cwd} do
+    Mimic.reject(&Sycophant.generate_text/3)
+    stub_dialog({:ok, ["Approve"]})
+    stub_source([~s({"suite":"ok"})])
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, @ci)
+
+    assert {:ok, ~s(ci "CI": suite=- \(awaiting approval\))} = activate_ci(id)
+    assert_receive {:dialog, prompt}
+    assert prompt =~ "every 30s"
+    assert prompt =~ ~s("command":"ci-status")
+
+    assert_receive %Yach.Event{
+      type: :ui_widget,
+      data: %{
+        key: "panel:ci",
+        lines: [%{fields: [%{value: "ok"}], updated_by: "source", source_status: nil}]
+      }
+    }
+
+    assert_receive {:ran, "ci-status"}
+    assert_receive {:ran, "ci-status"}
+    assert [panel] = Session.panels(id)
+    refute Map.has_key?(panel, "approval_ref")
+    assert Session.history(id) == []
+    assert [%{values: %{"suite" => "ok"}, updated_by: "source"}] = Store.list_session_panels(id)
+  end
+
+  test "denied source never runs", %{tmp_dir: cwd} do
+    Mimic.reject(&Yach.Tools.Bash.call/2)
+    stub_dialog({:ok, ["Deny"]})
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, @ci)
+    {:ok, _} = activate_ci(id)
+    assert_receive {:dialog, _prompt}
+    eventually(fn -> match?([%{source_status: "not approved"}], ci_widget(id)) end)
+    assert [panel] = Session.panels(id)
+    refute Map.has_key?(panel, "approval_ref")
+  end
+
+  test "deactivate during an in-flight run kills it and stops polling", %{tmp_dir: cwd} do
+    owner = self()
+    stub_dialog({:ok, ["Approve"]})
+
+    Mimic.stub(Yach.Tools.Bash, :call, fn _args, _context ->
+      send(owner, {:running, self()})
+
+      receive do
+        :release -> {:ok, ~s({"suite":"ok"})}
+      end
+    end)
+
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, @ci)
+    {:ok, _} = activate_ci(id)
+    assert_receive {:running, run}
+    monitor = Process.monitor(run)
+    assert [_kill] = kill_timers(id)
+    assert {:ok, "deactivated ci"} = panel(id, %{"action" => "deactivate", "name" => "ci"})
+    assert_receive {:DOWN, ^monitor, :process, ^run, _reason}
+    assert kill_timers(id) == []
+    refute_receive {:running, _}, 100
+    assert ci_widget(id) == nil
+    assert Session.panels(id) == []
+    assert Store.list_session_panels(id) == []
+  end
+
+  test "invalid output keeps values and the next good run clears the error", %{tmp_dir: cwd} do
+    stub_dialog({:ok, ["Approve"]})
+    stub_source([~s({"suite":"ok"}), ~s({"suite":"ok","bogus":1}), ~s({"suite":"warn"})])
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, @ci)
+    {:ok, _} = activate_ci(id)
+
+    assert_receive %Yach.Event{
+      type: :ui_widget,
+      data: %{
+        key: "panel:ci",
+        lines: [%{fields: [%{value: "ok"}], source_status: "error: " <> _}]
+      }
+    }
+
+    eventually(fn ->
+      match?([%{fields: [%{value: "warn"}], source_status: nil}], ci_widget(id))
+    end)
+  end
+
+  test "yolo runs without a dialog; back in ask mode without a grant it stops", %{tmp_dir: cwd} do
+    Mimic.reject(&Yach.UI.select/4)
+    stub_source([~s({"suite":"ok"})])
+    id = start_root(cwd, panel_interval_ms: 10)
+    :ok = Session.set_mode(id, :yolo)
+    {:ok, _} = panel(id, @ci)
+    {:ok, _} = activate_ci(id)
+    assert_receive {:ran, _}
+    :ok = Session.set_mode(id, :ask)
+    eventually(fn -> match?([%{source_status: "not approved"}], ci_widget(id)) end)
+    flush_runs()
+    refute_receive {:ran, _}, 100
+  end
+
+  test "restart resumes granted polling without a dialog", %{tmp_dir: cwd} do
+    stub_dialog({:ok, ["Approve"]})
+    stub_source([~s({"suite":"ok"})])
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, @ci)
+    {:ok, _} = activate_ci(id)
+    assert_receive {:ran, _}
+    assert_receive {:dialog, _}
+    Process.exit(server(id), :kill)
+    assert_receive %Yach.Event{type: :session_started}
+    flush_runs()
+    assert_receive {:ran, _}
+    refute_received {:dialog, _}
+  end
+
+  test "one dialog for repeated activation; a late approval after deactivate is ignored",
+       %{tmp_dir: cwd} do
+    Mimic.reject(&Yach.Tools.Bash.call/2)
+    stub_blocking_dialog()
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, @ci)
+    {:ok, _} = activate_ci(id)
+    assert {:ok, text} = activate_ci(id)
+    assert text =~ "(awaiting approval)"
+    assert_receive {:dialog, dialog}
+    {:ok, _} = panel(id, %{"action" => "deactivate", "name" => "ci"})
+    monitor = Process.monitor(dialog)
+    send(dialog, {:answer, {:ok, ["Approve"]}})
+    assert_receive {:DOWN, ^monitor, :process, ^dialog, _reason}
+    assert Session.panels(id) == []
+    refute_received {:dialog, _}
+    refute Yach.Panels.granted?(cwd, "ci", @ci["source"])
+    assert ci_widget(id) == nil
+  end
+
+  test "a late approval after a redefine stores no grant and runs nothing", %{tmp_dir: cwd} do
+    Mimic.reject(&Yach.Tools.Bash.call/2)
+    stub_blocking_dialog()
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, @ci)
+    {:ok, _} = activate_ci(id)
+    assert_receive {:dialog, dialog}
+    {:ok, _} = panel(id, put_in(@ci, ["source", "arguments"], %{"command" => "other"}))
+    send(dialog, {:answer, {:ok, ["Approve"]}})
+    eventually(fn -> match?([%{source_status: "not approved"}], ci_widget(id)) end)
+    refute Yach.Panels.granted?(cwd, "ci", @ci["source"])
+  end
+
+  test "with safety off a PreToolUse ask fails a source run without a dialog", %{tmp_dir: cwd} do
+    File.write!(Path.join(cwd, ".yach/plugins.exs"), "%{plugins: [], safety: false}")
+
+    write_hook(cwd, "PreToolUse", %{
+      "hookEventName" => "PreToolUse",
+      "permissionDecision" => "ask",
+      "permissionDecisionReason" => "prod shell"
+    })
+
+    Mimic.reject(&Yach.UI.select/4)
+    Mimic.reject(&Yach.Tools.Bash.call/2)
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, @ci)
+    :ok = Yach.Panels.grant(cwd, "ci", @ci["source"])
+    {:ok, _} = activate_ci(id)
+
+    eventually(fn ->
+      case ci_widget(id) do
+        [%{source_status: "error: " <> reason}] -> reason =~ "panel sources cannot ask"
+        _other -> false
+      end
+    end)
+  end
+
+  test "changed source asks again and restart without a grant shows not approved",
+       %{tmp_dir: cwd} do
+    stub_dialog({:ok, ["Approve"]})
+    stub_source([~s({"suite":"ok"})])
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, @ci)
+    {:ok, _} = activate_ci(id)
+    assert_receive {:dialog, _}
+    assert_receive {:ran, _}
+
+    {:ok, _} = panel(id, put_in(@ci, ["source", "arguments"], %{"command" => "other"}))
+    Process.exit(server(id), :kill)
+    assert_receive %Yach.Event{type: :session_started}
+    eventually(fn -> match?([%{source_status: "not approved"}], ci_widget(id)) end)
+    refute_received {:dialog, _}
+
+    {:ok, _} = panel(id, %{"action" => "deactivate", "name" => "ci"})
+    {:ok, _} = activate_ci(id)
+    assert_receive {:dialog, prompt}
+    assert prompt =~ ~s("command":"other")
+    assert_receive {:ran, "other"}
+  end
+
+  test "panel run hook context never reaches the model", %{tmp_dir: cwd} do
+    write_hook(cwd, "PostToolUse", %{
+      "hookEventName" => "PostToolUse",
+      "additionalContext" => "panel secret"
+    })
+
+    owner = self()
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, _opts ->
+      send(owner, {:sent, inspect(messages)})
+      response(model, messages, "ok")
+    end)
+
+    stub_dialog({:ok, ["Approve"]})
+    stub_source([~s({"suite":"ok"})])
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, @ci)
+    {:ok, _} = activate_ci(id)
+    # The run task casts any hook context before its result, so once the
+    # widget shows the value a leaked context would already be queued.
+    eventually(fn -> match?([%{fields: [%{value: "ok"}]}], ci_widget(id)) end)
+    :ok = Session.prompt(id, "hello")
+    assert_receive {:sent, sent}, 2_000
+    refute sent =~ "panel secret"
+  end
+
+  test "a source asking to run in the background fails without a tool call", %{tmp_dir: cwd} do
+    Mimic.reject(&Yach.UI.select/4)
+    Mimic.reject(&Yach.Tools.Bash.call/2)
+    definition = put_in(@ci, ["source", "arguments", "background"], true)
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, definition)
+    :ok = Yach.Panels.grant(cwd, "ci", definition["source"])
+    {:ok, _} = activate_ci(id)
+
+    eventually(fn ->
+      match?(
+        [%{source_status: "error: panel runs cannot run in the background"}],
+        ci_widget(id)
+      )
+    end)
+  end
+
+  test "a hook adding background to a source run fails it without a tool call", %{tmp_dir: cwd} do
+    write_hook(cwd, "PreToolUse", %{
+      "hookEventName" => "PreToolUse",
+      "updatedInput" => %{"command" => "ci-status", "run_in_background" => true}
+    })
+
+    Mimic.reject(&Yach.UI.select/4)
+    Mimic.reject(&Yach.Tools.Bash.call/2)
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, @ci)
+    :ok = Yach.Panels.grant(cwd, "ci", @ci["source"])
+    {:ok, _} = activate_ci(id)
+
+    eventually(fn ->
+      match?(
+        [%{source_status: "error: panel runs cannot run in the background"}],
+        ci_widget(id)
+      )
+    end)
+  end
+
+  test "revoking project trust stops a granted source at its next tick and on restore",
+       %{tmp_dir: cwd} do
+    stub_dialog({:ok, ["Approve"]})
+    stub_source([~s({"suite":"ok"})])
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, @ci)
+    {:ok, _} = activate_ci(id)
+    assert_receive {:ran, _}
+    :ok = Yach.ProjectTrust.revoke(cwd)
+    eventually(fn -> match?([%{source_status: "not approved"}], ci_widget(id)) end)
+    flush_runs()
+    refute_receive {:ran, _}, 100
+
+    Process.exit(server(id), :kill)
+    assert_receive %Yach.Event{type: :session_started}
+    assert [%{source_status: "not approved"}] = ci_widget(id)
+    refute_receive {:ran, _}, 100
+  end
+
+  test "an answer to an earlier activation's dialog does not approve the current one",
+       %{tmp_dir: cwd} do
+    stub_blocking_dialog()
+    stub_source([~s({"suite":"ok"})])
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, @ci)
+    {:ok, _} = activate_ci(id)
+    assert_receive {:dialog, old}
+    {:ok, _} = panel(id, %{"action" => "deactivate", "name" => "ci"})
+    {:ok, _} = activate_ci(id)
+    assert_receive {:dialog, current}
+
+    monitor = Process.monitor(old)
+    send(old, {:answer, {:ok, ["Approve"]}})
+    assert_receive {:DOWN, ^monitor, :process, ^old, _reason}
+    assert [%{"source_status" => "awaiting approval"}] = Session.panels(id)
+    refute Yach.Panels.granted?(cwd, "ci", @ci["source"])
+    refute_received {:ran, _}
+
+    send(current, {:answer, {:ok, ["Approve"]}})
+    assert_receive {:ran, "ci-status"}
+  end
+
+  test "activating twice in yolo after a denial clears the status and never overlaps runs",
+       %{tmp_dir: cwd} do
+    owner = self()
+    stub_dialog({:ok, ["Deny"]})
+
+    Mimic.stub(Yach.Tools.Bash, :call, fn _args, _context ->
+      send(owner, {:running, self()})
+
+      receive do
+        :release -> {:ok, ~s({"suite":"ok"})}
+      end
+    end)
+
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, @ci)
+    {:ok, _} = activate_ci(id)
+    eventually(fn -> match?([%{source_status: "not approved"}], ci_widget(id)) end)
+    :ok = Session.set_mode(id, :yolo)
+    {:ok, _} = activate_ci(id)
+    assert_receive {:running, _run}
+    {:ok, _} = activate_ci(id)
+    refute_receive {:running, _}, 100
+    assert [%{"source_status" => nil}] = Session.panels(id)
+  end
+
+  test "the approval prompt shows a null argument as null", %{tmp_dir: cwd} do
+    stub_dialog({:ok, ["Deny"]})
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, put_in(@ci, ["source", "arguments", "env"], nil))
+    {:ok, _} = activate_ci(id)
+    assert_receive {:dialog, prompt}
+    assert prompt =~ ~s("env":null)
+  end
+
+  # The dialog waits for `{:answer, answer}` from the test.
+  defp stub_blocking_dialog do
+    owner = self()
+
+    Mimic.stub(Yach.UI, :select, fn _context, _prompt, _options, _opts ->
+      send(owner, {:dialog, self()})
+
+      receive do
+        {:answer, answer} -> answer
+      end
+    end)
+  end
+
+  defp write_hook(cwd, event, specific) do
+    output = JSON.encode!(%{"hookSpecificOutput" => specific})
+    hook = %{"type" => "command", "command" => "cat >/dev/null; printf '%s' '#{output}'"}
+
+    File.write!(
+      Path.join(cwd, ".yach/hooks.json"),
+      JSON.encode!(%{"hooks" => %{event => [%{"hooks" => [hook]}]}})
+    )
+  end
+
+  # Pending `{:panel_run, ref}` kill timers, read from gen_statem's status.
+  defp kill_timers(id) do
+    {:status, _pid, _module, [_pdict, _sys, _parent, _debug, [_header, {:data, items} | _]]} =
+      :sys.get_status(server(id))
+
+    {_key, {_count, timeouts}} = List.keyfind(items, ~c"Time-outs", 0)
+    for {{:timeout, {:panel_run, ref}}, :kill} <- timeouts, do: ref
+  end
+
+  defp flush_runs do
+    receive do
+      {:ran, _} -> flush_runs()
+    after
+      0 -> :ok
+    end
   end
 
   test "a teammate session refuses panel actions", %{tmp_dir: cwd} do

@@ -57,6 +57,8 @@ defmodule Yach.Session.Server do
       todo_saved: Yach.Todo.new(),
       panels: [],
       hidden_panels: [],
+      panel_runs: %{},
+      panel_interval_ms: nil,
       listeners: [],
       prepared: %{},
       permissions: %{},
@@ -131,7 +133,7 @@ defmodule Yach.Session.Server do
           started_at: System.monotonic_time(),
           tool_timeout: Yach.Settings.get("tools.timeout"),
           portable: PortableHooks.load(session.cwd)
-        ] ++ Keyword.take(opts, [:tool_timeout, :command_timeout])
+        ] ++ Keyword.take(opts, [:tool_timeout, :command_timeout, :panel_interval_ms])
       )
 
     data = Enum.reduce(orphans, data, &persist(&2, interrupted_result(&1)))
@@ -171,6 +173,13 @@ defmodule Yach.Session.Server do
     Yach.Plugins.subscribe(session.cwd)
     data = data |> sync_plugin_panels() |> refresh_listeners()
 
+    # Restore never prompts: a resumed session may have no client yet.
+    {data, panel_actions} =
+      Enum.reduce(data.panels, {data, []}, fn panel, {data, actions} ->
+        {data, more} = schedule_source(data, panel, false)
+        {data, actions ++ more}
+      end)
+
     broadcast(data, :session_started, %{
       recovered: history != [],
       repaired_orphans: length(orphans)
@@ -191,7 +200,10 @@ defmodule Yach.Session.Server do
 
     # Restored notices and prompts run as they would have without the restart.
     {:ok, :idle, data,
-     [{{:timeout, :vcs}, @vcs_interval, :vcs_poll}, {:next_event, :internal, :drain_queue}]}
+     [
+       {{:timeout, :vcs}, @vcs_interval, :vcs_poll},
+       {:next_event, :internal, :drain_queue} | panel_actions
+     ]}
   end
 
   @impl true
@@ -892,18 +904,66 @@ defmodule Yach.Session.Server do
   end
 
   defp handle_common(_state, {:call, from}, {:activate_panel, name}, data) do
-    {data, reply} = panel_action(data, %{"action" => "activate", "name" => name}, "operator")
-    {:keep_state, data, [{:reply, from, reply}]}
+    {data, reply, actions} =
+      panel_action(data, %{"action" => "activate", "name" => name}, "operator")
+
+    {:keep_state, data, [{:reply, from, reply} | actions]}
   end
 
   defp handle_common(_state, {:call, from}, {:deactivate_panel, name}, data) do
-    {data, reply} = panel_action(data, %{"action" => "deactivate", "name" => name}, "operator")
-    {:keep_state, data, [{:reply, from, reply}]}
+    {data, reply, actions} =
+      panel_action(data, %{"action" => "deactivate", "name" => name}, "operator")
+
+    {:keep_state, data, [{:reply, from, reply} | actions]}
   end
 
   defp handle_common(_state, {:call, from}, {:panel, args, by}, data) do
-    {data, reply} = panel_action(data, args, by)
-    {:keep_state, data, [{:reply, from, reply}]}
+    {data, reply, actions} = panel_action(data, args, by)
+    {:keep_state, data, [{:reply, from, reply} | actions]}
+  end
+
+  # An in-flight source run schedules the next tick when it finishes.
+  defp handle_common(_state, {:timeout, {:panel, name}}, :tick, data) do
+    with {:ok, %{"structure" => %{"source" => source}} = panel} <- find_panel(data, name),
+         false <- Enum.any?(data.panel_runs, &match?({_ref, %{name: ^name, kind: :source}}, &1)),
+         call = source_call(source),
+         {:granted, data} <- ensure_grant(data, panel, :source, call, false) do
+      timeout = min(source["interval"] * 1_000, data.tool_timeout)
+      {data, actions} = start_panel_run(data, name, :source, call, timeout)
+      {:keep_state, data, actions}
+    else
+      {:denied, data} -> {:keep_state, data}
+      _missing_or_running -> {:keep_state, data}
+    end
+  end
+
+  defp handle_common(_state, {:timeout, {:panel_run, ref}}, :kill, %{panel_runs: runs} = data)
+       when is_map_key(runs, ref) do
+    Task.Supervisor.terminate_child(data.tasks, runs[ref].pid)
+    Process.demonitor(ref, [:flush])
+    finish_panel_run(data, ref, {:error, "timed out"})
+  end
+
+  # The answer counts only for the request that is still pending, and only
+  # while the structure still defines the call.
+  defp handle_common(_state, :info, {:panel_approval, name, :source, ref, answer}, data) do
+    case find_panel(data, name) do
+      {:ok, %{"source_status" => "awaiting approval", "approval_ref" => ^ref} = panel} ->
+        call = source_call(panel["structure"]["source"])
+        defined? = defined_call?(data.session.cwd, name, Panel.digest(call))
+        panel = Map.delete(panel, "approval_ref")
+
+        if answer == {:ok, ["Approve"]} and defined? do
+          :ok = Yach.Panels.grant(data.session.cwd, name, call)
+          data = put_panel(data, Map.put(panel, "source_status", nil))
+          {:keep_state, data, [{{:timeout, {:panel, name}}, 0, :tick}]}
+        else
+          {:keep_state, put_panel(data, Map.put(panel, "source_status", "not approved"))}
+        end
+
+      _stale ->
+        {:keep_state, data}
+    end
   end
 
   defp handle_common(_state, {:call, from}, :vcs, data) do
@@ -1114,8 +1174,8 @@ defmodule Yach.Session.Server do
 
   defp handle_common(_state, {:call, from}, {:ui, :panel, source, name, values}, data)
        when is_binary(name) and (is_nil(values) or is_map(values)) do
-    {data, reply} = plugin_panel(data, "#{source}/#{name}", values, source)
-    {:keep_state, data, [{:reply, from, reply}]}
+    {data, reply, actions} = plugin_panel(data, "#{source}/#{name}", values, source)
+    {:keep_state, data, [{:reply, from, reply} | actions]}
   end
 
   defp handle_common(_state, {:call, from}, {:ui, kind, source, prompt, timeout, extra}, data)
@@ -1206,6 +1266,21 @@ defmodule Yach.Session.Server do
     stale = for {id, %{source: ^source}} <- data.requests, do: id
     {:keep_state, Enum.reduce(stale, data, &close_request(&2, &1, {:error, :cancelled}))}
   end
+
+  defp handle_common(_state, :info, {ref, {result, _audit}}, %{panel_runs: runs} = data)
+       when is_map_key(runs, ref) do
+    Process.demonitor(ref, [:flush])
+    finish_panel_run(data, ref, result)
+  end
+
+  defp handle_common(
+         _state,
+         :info,
+         {:DOWN, ref, :process, _pid, reason},
+         %{panel_runs: runs} = data
+       )
+       when is_map_key(runs, ref),
+       do: finish_panel_run(data, ref, {:error, "crashed: " <> Exception.format_exit(reason)})
 
   defp handle_common(_state, :info, {ref, {result, audit}}, %{pending: pending} = data)
        when is_map_key(pending, ref) do
@@ -1642,26 +1717,12 @@ defmodule Yach.Session.Server do
   end
 
   defp start_tool_tasks(data, calls, snapshot) do
-    %{id: session_id, cwd: cwd} = session = data.session
+    session = data.session
 
     timeout =
       Yach.Hooks.budget(snapshot, "before_tool_call") + tool_hook_budget(data) + data.tool_timeout
 
-    context =
-      data
-      |> hook_context()
-      |> Map.merge(agent_context(session))
-      |> Map.merge(%{
-        session_id: session_id,
-        cwd: cwd,
-        server: self(),
-        ui_server: ui_server(session),
-        source: "core",
-        deadline_ms: System.monotonic_time(:millisecond) + timeout,
-        mode: effective_mode(session),
-        model: session.model,
-        turn_id: data.turn_id
-      })
+    context = tool_context(data, timeout)
 
     pending =
       Map.new(calls, fn call ->
@@ -1676,6 +1737,23 @@ defmodule Yach.Session.Server do
 
     actions = for call <- calls, do: {{:timeout, call.id}, timeout, {:tool_timeout, timeout}}
     {%{data | pending: Map.merge(data.pending, pending)}, actions}
+  end
+
+  defp tool_context(%{session: session} = data, timeout) do
+    data
+    |> hook_context()
+    |> Map.merge(agent_context(session))
+    |> Map.merge(%{
+      session_id: session.id,
+      cwd: session.cwd,
+      server: self(),
+      ui_server: ui_server(session),
+      source: "core",
+      deadline_ms: System.monotonic_time(:millisecond) + timeout,
+      mode: effective_mode(session),
+      model: session.model,
+      turn_id: data.turn_id
+    })
   end
 
   defp fail_tools(data, calls, error) do
@@ -1702,7 +1780,8 @@ defmodule Yach.Session.Server do
     with {:ok, call, entry} <- Proxy.resolve(call, snapshot),
          :ok <- check_allowed(session, call.name),
          {:ok, call, context} <- pre_tool(call, entry, snapshot, context),
-         {:ok, arguments, hook_id} <- Yach.Hooks.before_tool(snapshot, entry, call, context) do
+         {:ok, arguments, hook_id} <- Yach.Hooks.before_tool(snapshot, entry, call, context),
+         :ok <- check_panel_background(context, arguments) do
       GenServer.cast(context.server, {:prepared, call.id, call.name, arguments})
       result = Yach.Tool.Entry.call(entry, arguments, context)
 
@@ -1725,6 +1804,14 @@ defmodule Yach.Session.Server do
       do: :ok,
       else: {:error, "tool #{name} is not available to agent #{session.handle}"}
   end
+
+  # Hooks may rewrite the arguments, so the effective ones are checked again:
+  # a background job would outlive the panel and report to the model.
+  defp check_panel_background(%{panel_run: run}, %{"background" => bg})
+       when run != nil and bg not in [nil, false],
+       do: {:error, "panel runs cannot run in the background"}
+
+  defp check_panel_background(_context, _arguments), do: :ok
 
   defp run_command(entry, args, context) do
     metadata = %{session_id: context.session_id, command_name: entry.name}
@@ -2103,7 +2190,7 @@ defmodule Yach.Session.Server do
 
   defp panel_action(%{session: %{parent_session_id: parent}} = data, _args, _by)
        when not is_nil(parent),
-       do: {data, {:error, "panels unavailable: root session not running"}}
+       do: {data, {:error, "panels unavailable: root session not running"}, []}
 
   defp panel_action(data, %{"action" => "define"} = args, _by) do
     scope = if args["scope"] == "global", do: :global, else: :project
@@ -2115,20 +2202,22 @@ defmodule Yach.Session.Server do
           do: "",
           else: "; active panels keep their current shape until re-activated"
 
-      {data, {:ok, "defined #{structure["name"]} (#{scope})#{note}"}}
+      {data, {:ok, "defined #{structure["name"]} (#{scope})#{note}"}, []}
     else
-      error -> {data, error}
+      error -> {data, error, []}
     end
   end
 
+  # Activating an active panel changes nothing, except that a source that is
+  # not approved asks again.
   defp panel_action(data, %{"action" => "activate", "name" => name}, _by) do
     with :error <- find_panel(data, name),
          {:ok, structure} <- Yach.Panels.fetch(data.session.cwd, name) do
-      panel = Panel.activate(structure)
-      {put_panel(data, panel), {:ok, Panel.describe(panel)}}
+      data |> put_panel(Panel.activate(structure)) |> activate_source(name)
     else
-      {:ok, panel} -> {data, {:ok, Panel.describe(panel)}}
-      :error -> {data, {:error, ~s(no structure "#{name}"; define it or check /panels)}}
+      {:ok, %{"source_status" => "not approved"}} -> activate_source(data, name)
+      {:ok, panel} -> {data, {:ok, Panel.describe(panel)}, []}
+      :error -> {data, {:error, ~s(no structure "#{name}"; define it or check /panels)}, []}
     end
   end
 
@@ -2136,16 +2225,18 @@ defmodule Yach.Session.Server do
     case find_panel(data, name) do
       {:ok, _panel} ->
         Store.delete_session_panel(data.session.id, name)
+        {data, cancels} = stop_panel_runs(data, name)
         data = put_widget(data, "core", "panel:" <> name, nil)
         panels = Enum.reject(data.panels, &(&1["name"] == name))
         # Renumber so a later activation never ties with a stored position.
         for {panel, position} <- Enum.with_index(panels, 1),
             do: persist_panel(data.session.id, panel, position)
 
-        {%{data | panels: panels}, {:ok, "deactivated #{name}"}}
+        {%{data | panels: panels}, {:ok, "deactivated #{name}"},
+         [{{:timeout, {:panel, name}}, :cancel} | cancels]}
 
       :error ->
-        {data, {:error, ~s(panel "#{name}" is not active)}}
+        {data, {:error, ~s(panel "#{name}" is not active)}, []}
     end
   end
 
@@ -2165,14 +2256,14 @@ defmodule Yach.Session.Server do
         entries -> Enum.map_join(entries, ", ", &"#{&1.structure["name"]} (#{&1.scope})")
       end
 
-    {data, {:ok, active <> "\navailable: " <> available}}
+    {data, {:ok, active <> "\navailable: " <> available}, []}
   end
 
   defp panel_action(data, %{"action" => action}, _by)
        when action in ["activate", "deactivate", "set"],
-       do: {data, {:error, "missing name"}}
+       do: {data, {:error, "missing name"}, []}
 
-  defp panel_action(data, _args, _by), do: {data, {:error, "unknown action"}}
+  defp panel_action(data, _args, _by), do: {data, {:error, "unknown action"}, []}
 
   # A plugin reaches only its own `<source>/<name>` panels. An empty map only
   # activates, so a plugin can show a panel only the model writes; removing a
@@ -2180,13 +2271,14 @@ defmodule Yach.Session.Server do
   defp plugin_panel(data, name, nil, _source) do
     case find_panel(data, name) do
       {:ok, _panel} -> panel_action(data, %{"action" => "deactivate", "name" => name}, nil)
-      :error -> {data, {:ok, "not active"}}
+      :error -> {data, {:ok, "not active"}, []}
     end
   end
 
+  # Plugin structures never have a source, so activating one schedules nothing.
   defp plugin_panel(data, name, values, source) do
     case panel_action(data, %{"action" => "activate", "name" => name}, source) do
-      {data, {:ok, _}} when map_size(values) > 0 ->
+      {data, {:ok, _}, []} when map_size(values) > 0 ->
         set_panel(data, name, values, source, "plugin")
 
       result ->
@@ -2199,10 +2291,10 @@ defmodule Yach.Session.Server do
     with {:ok, panel} <- find_panel(data, name),
          :ok <- may_write(panel, role),
          {:ok, panel} <- Panel.set(panel, values, by) do
-      {put_panel(data, panel), {:ok, Panel.describe(panel)}}
+      {put_panel(data, panel), {:ok, Panel.describe(panel)}, []}
     else
-      :error -> {data, {:error, ~s(panel "#{name}" is not active; activate it first)}}
-      {:error, _reason} = error -> {data, error}
+      :error -> {data, {:error, ~s(panel "#{name}" is not active; activate it first)}, []}
+      {:error, _reason} = error -> {data, error, []}
     end
   end
 
@@ -2291,6 +2383,164 @@ defmodule Yach.Session.Server do
 
   defp restore_panels(session_id),
     do: session_id |> Store.list_session_panels() |> Enum.map(&Panel.from_row/1)
+
+  defp activate_source(data, name) do
+    {:ok, panel} = find_panel(data, name)
+    {data, actions} = schedule_source(data, panel, true)
+    {:ok, panel} = find_panel(data, name)
+    {data, {:ok, Panel.describe(panel)}, actions}
+  end
+
+  # A granted source runs at once, clearing a stale status; otherwise it asks
+  # when `prompt?`, or shows "not approved".
+  defp schedule_source(data, %{"structure" => %{"source" => source}} = panel, prompt?) do
+    case ensure_grant(data, panel, :source, source_call(source), prompt?) do
+      {:granted, data} ->
+        data = if panel["source_status"], do: put_status(data, panel["name"], nil), else: data
+        {data, [{{:timeout, {:panel, panel["name"]}}, 0, :tick}]}
+
+      {_awaiting_or_denied, data} ->
+        {data, []}
+    end
+  end
+
+  defp schedule_source(data, _panel, _prompt?), do: {data, []}
+
+  defp source_call(source), do: Map.take(source, ["tool", "arguments"])
+
+  defp defined_call?(cwd, name, digest) do
+    case Yach.Panels.fetch(cwd, name) do
+      {:ok, structure} -> digest in Enum.map(Panel.calls(structure), &Panel.digest/1)
+      :error -> false
+    end
+  end
+
+  # A structure no longer visible from the project (trust revoked, deleted)
+  # never runs. Yolo or a stored grant runs the call. Otherwise the user is
+  # asked once through a task, whose answer arrives as `{:panel_approval, ...}`.
+  defp ensure_grant(data, panel, kind, call, prompt?) do
+    name = panel["name"]
+
+    cond do
+      Yach.Panels.fetch(data.session.cwd, name) == :error ->
+        {:denied, put_status(data, name, "not approved")}
+
+      effective_mode(data.session) == :yolo ->
+        {:granted, data}
+
+      Yach.Panels.granted?(data.session.cwd, name, call) ->
+        {:granted, data}
+
+      not prompt? ->
+        {:denied, put_status(data, name, "not approved")}
+
+      true ->
+        context = tool_context(data, 120_000)
+        prompt = approval_prompt(panel, kind, call)
+        ref = make_ref()
+        server = self()
+
+        Task.Supervisor.start_child(data.tasks, fn ->
+          options = [%{label: "Approve"}, %{label: "Deny"}]
+          answer = Yach.UI.select(context, prompt, options, timeout: 120_000)
+          send(server, {:panel_approval, name, kind, ref, answer})
+        end)
+
+        panel = Map.merge(panel, %{"source_status" => "awaiting approval", "approval_ref" => ref})
+        {:awaiting, put_panel(data, panel)}
+    end
+  end
+
+  # Shows the exact call, never clipped: the user approves what will run.
+  defp approval_prompt(%{"structure" => structure}, :source, call) do
+    """
+    Panel "#{structure["title"]}" wants to refresh its fields every \
+    #{structure["source"]["interval"]}s with this tool call:
+
+    tool: #{call["tool"]}
+    arguments:
+    #{JSON.encode!(call["arguments"])}
+    """
+  end
+
+  # Runs `call` through the tool pipeline in a task, outside turn state:
+  # never in `pending`, never in history. A background job would outlive the
+  # panel and report to the model, so it is refused.
+  defp start_panel_run(data, name, _kind, %{"arguments" => %{"background" => bg}}, _timeout)
+       when bg not in [nil, false],
+       do: {put_status(data, name, "error: panel runs cannot run in the background"), []}
+
+  defp start_panel_run(data, name, kind, %{"tool" => tool, "arguments" => args}, timeout) do
+    id = "panel:#{name}:#{System.unique_integer([:positive])}"
+    call = %Sycophant.ToolCall{id: id, name: tool, arguments: args}
+    run = if kind == :source, do: :source, else: :action
+    context = data |> tool_context(timeout) |> Map.put(:panel_run, run)
+    session = data.session
+
+    task =
+      Task.Supervisor.async_nolink(data.tasks, fn ->
+        case Yach.Plugins.snapshot(session.cwd) do
+          {:ok, snapshot} -> run_tool(call, context, snapshot, session)
+          {:error, error} -> {{:error, error}, %{policy: "unavailable", hook_id: nil}}
+        end
+      end)
+
+    runs = Map.put(data.panel_runs, task.ref, %{name: name, kind: kind, pid: task.pid})
+    {%{data | panel_runs: runs}, [{{:timeout, {:panel_run, task.ref}}, timeout, :kill}]}
+  end
+
+  # Values are kept on any failure; the next tick follows the finished run,
+  # so runs never overlap.
+  defp finish_panel_run(data, ref, result) do
+    {%{name: name, kind: :source}, runs} = Map.pop!(data.panel_runs, ref)
+    data = %{data | panel_runs: runs}
+
+    data =
+      with {:ok, panel} <- find_panel(data, name),
+           {:ok, text} <- source_text(result),
+           {:ok, panel} <- Panel.apply_output(panel, text) do
+        put_panel(data, Map.delete(panel, "source_status"))
+      else
+        :error -> data
+        {:error, reason} -> put_status(data, name, "error: " <> error_text(reason))
+      end
+
+    actions =
+      case find_panel(data, name) do
+        {:ok, %{"structure" => %{"source" => %{"interval" => interval}}}} ->
+          [{{:timeout, {:panel, name}}, data.panel_interval_ms || interval * 1_000, :tick}]
+
+        :error ->
+          []
+      end
+
+    {:keep_state, data, [{{:timeout, {:panel_run, ref}}, :cancel} | actions]}
+  end
+
+  defp source_text({:ok, text}) when is_binary(text), do: {:ok, text}
+  defp source_text({:ok, text, _images}) when is_binary(text), do: {:ok, text}
+  defp source_text({:error, error}), do: {:error, error}
+
+  # Kills the panel's runs and returns the actions cancelling their kill timers.
+  defp stop_panel_runs(data, name) do
+    {stopped, runs} = Map.split_with(data.panel_runs, fn {_ref, run} -> run.name == name end)
+
+    cancels =
+      for {ref, run} <- stopped do
+        Task.Supervisor.terminate_child(data.tasks, run.pid)
+        Process.demonitor(ref, [:flush])
+        {{:timeout, {:panel_run, ref}}, :cancel}
+      end
+
+    {%{data | panel_runs: runs}, cancels}
+  end
+
+  defp put_status(data, name, status) do
+    case find_panel(data, name) do
+      {:ok, panel} -> put_panel(data, Map.put(panel, "source_status", status))
+      :error -> data
+    end
+  end
 
   # Polling costs one process spawn per repository, so it only runs while a
   # client is attached and never overlaps a previous poll.
@@ -2581,7 +2831,7 @@ defmodule Yach.Session.Server do
       context = hook_context(data)
 
       Task.Supervisor.start_child(data.tasks, fn ->
-        config |> PortableHooks.run(event, fields, context, matcher) |> offer(context.server)
+        config |> PortableHooks.run(event, fields, context, matcher) |> offer(context)
       end)
     end
 
@@ -2589,8 +2839,11 @@ defmodule Yach.Session.Server do
   end
 
   # From a task: context goes before the next model request, and
-  # `continue: false` ends the turn once the running step finishes.
-  defp offer(result, server) do
+  # `continue: false` ends the turn once the running step finishes. Panel runs
+  # are not part of a turn, so both are dropped for them.
+  defp offer(result, %{panel_run: run}) when run != nil, do: result
+
+  defp offer(result, %{server: server}) do
     if result.contexts != [], do: GenServer.cast(server, {:hook_context, result.contexts})
 
     if not result.continue?,
@@ -2819,7 +3072,7 @@ defmodule Yach.Session.Server do
     if PortableHooks.active?(config, "PreToolUse") do
       config
       |> PortableHooks.run("PreToolUse", tool_fields(call), context, nil)
-      |> offer(context.server)
+      |> offer(context)
       |> apply_pre_tool(call, entry, snapshot.safety, context)
     else
       {:ok, call, context}
@@ -2847,6 +3100,14 @@ defmodule Yach.Session.Server do
   # An `ask` never skips the permission check: with safety on it forces the
   # dialog inside `Yach.Permissions`, where a Cedar deny still wins; without
   # safety the dialog is asked here.
+  defp ask_tool(_call, %{decision: :ask}, false, %{panel_run: :source}),
+    do:
+      {:error,
+       %Yach.Error.Hook.Denied{
+         hook_id: "PreToolUse",
+         reason: "panel sources cannot ask; run it as an action or adjust the hook"
+       }}
+
   defp ask_tool(call, %{decision: :ask} = result, safety?, context) do
     context = Map.put(context, :hook_ask, result.reason || "a PreToolUse hook asks first")
 
@@ -2892,7 +3153,7 @@ defmodule Yach.Session.Server do
           do: [hook.reason || "a #{event} hook objected"],
           else: []
 
-      offer(%{hook | contexts: hook.contexts ++ feedback}, context.server)
+      offer(%{hook | contexts: hook.contexts ++ feedback}, context)
       replace_output(result, hook.updated_output)
     else
       result

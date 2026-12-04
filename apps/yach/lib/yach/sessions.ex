@@ -281,7 +281,12 @@ defmodule Yach.Sessions do
            __MODULE__,
            {Yach.Session.Supervisor,
             [session: session] ++
-              Keyword.take(opts, [:tool_timeout, :command_timeout, :job_timeout])}
+              Keyword.take(opts, [
+                :tool_timeout,
+                :command_timeout,
+                :job_timeout,
+                :panel_interval_ms
+              ])}
          ) do
       {:ok, _pid} -> {:ok, session.id}
       {:error, {:already_started, _pid}} -> {:ok, session.id}
