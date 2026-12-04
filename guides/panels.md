@@ -45,7 +45,7 @@ The model manages panels with the `panel` tool:
 
 | Action | What it does |
 |---|---|
-| `define` | store a structure (name, title, instruction, fields, optional `source`, `scope` defaulting to `project`) |
+| `define` | store a structure (name, title, instruction, fields, optional `source` and `actions`, `scope` defaulting to `project`) |
 | `activate` | turn a structure into a panel in this session |
 | `set` | update values (`null` clears a field); replies with every current value |
 | `deactivate` | remove the panel |
@@ -98,6 +98,27 @@ timeout. A run error keeps the last values and shows `error: <reason>` in
 red in the title. The next successful run clears the error. Source runs do
 not appear in the session transcript. See
 [Panel grants](permissions.md#panel-grants) for permission and hook rules.
+
+## Actions
+
+Add `actions` to a structure's `define` call to give the operator tool calls
+they can run on demand. A structure can have up to six actions. Each has a
+unique `name` matching `[a-z][a-z0-9_-]{0,31}`, a `label` of up to 40
+characters, a `tool` name, and a JSON object of `arguments` (default `{}`).
+Plugin structures do not use actions.
+
+Open an active panel from `/panels`, select an action below the fields, and
+press **Enter** to run it. Outside yolo, the first run without a grant asks
+for approval and shows the exact tool and arguments. If either changes,
+deactivate and reactivate the panel, then approve the new call. A grant
+never overrides a Cedar denial. If a hook asks or a protected-path check
+requires approval, the action can still prompt you. Actions cannot run in
+the background. See [Panel grants](permissions.md#panel-grants).
+
+A successful action can return a JSON object keyed by field name to update
+the panel, marked `updated by action`. Other successful output leaves field
+values alone. An approved source refreshes after the action. The action and
+its output are not sent to the model.
 
 ## In the client
 

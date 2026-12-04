@@ -3,6 +3,7 @@ defmodule YachTui.ModelTest do
 
   alias ExRatatui.Event.Key
   alias ExRatatui.Event.Mouse
+  alias ExRatatui.Frame
   alias Sycophant.Message
   alias Sycophant.ToolCall
   alias Yach.Error.Invalid.SessionBusy
@@ -11,6 +12,7 @@ defmodule YachTui.ModelTest do
   alias YachTui.Picker
   alias YachTui.Selection
   alias YachTui.Transcript
+  alias YachTui.View
 
   @call %ToolCall{id: "c1", name: "read", arguments: %{"path" => "a.ex"}}
 
@@ -651,6 +653,65 @@ defmodule YachTui.ModelTest do
                Model.handle_key(armed, key("enter"))
 
       assert {:noreply, %{picker: nil}, []} = Model.handle_key(picker, key("esc"))
+    end
+  end
+
+  describe "/panels" do
+    test "Enter on an action runs it and returns to the main view", %{m: m} do
+      panel = %{
+        "name" => "ci",
+        "structure" => %{
+          "name" => "ci",
+          "title" => "CI",
+          "fields" => [%{"name" => "status", "label" => "Status", "type" => "text"}],
+          "actions" => [
+            %{"name" => "retry", "label" => "Retry CI", "tool" => "ci", "arguments" => %{}}
+          ]
+        },
+        "values" => %{"status" => "failed"}
+      }
+
+      {:noreply, m, [{:open_picker, :panels} = list]} = submit(m, "/panels")
+      {m, []} = Model.effect_result(m, list, {[panel], []})
+
+      {:noreply, m, [{:open_picker, {:panel, "ci"}} = detail]} =
+        Model.handle_key(m, key("enter"))
+
+      {m, []} = Model.effect_result(m, detail, [panel])
+      {:noreply, m, []} = Model.handle_key(m, key("down"))
+
+      assert {:noreply, %{picker: nil, focus: :input}, [{:run_panel_action, "ci", "retry"}]} =
+               Model.handle_key(m, key("enter"))
+    end
+
+    test "a rejected panel action shows the reason in the status line", %{m: m} do
+      effect = {:run_panel_action, "ci", "retry"}
+      {m, []} = Model.effect_result(m, effect, {:error, "action already running"})
+
+      assert m.notice == "action already running"
+    end
+
+    test "the panel footer advertises Enter only when there are actions", %{m: m} do
+      structure = %{
+        "name" => "ci",
+        "title" => "CI",
+        "fields" => [%{"name" => "status", "label" => "Status", "type" => "text"}]
+      }
+
+      panel = %{"name" => "ci", "structure" => structure, "values" => %{}, "updated_by" => nil}
+      frame = %Frame{width: 80, height: 24}
+      terminal = ExRatatui.init_test_terminal(80, 24)
+      detail = Model.open_picker(m, {:panel, "ci"}, [panel])
+      :ok = ExRatatui.draw(terminal, View.render(detail, frame))
+      screen = ExRatatui.get_buffer_content(terminal)
+      assert screen =~ "updated by -  [esc] back"
+      refute screen =~ "[enter] run action"
+
+      actions = [%{"name" => "retry", "label" => "Retry CI", "tool" => "ci", "arguments" => %{}}]
+      panel = put_in(panel, ["structure", "actions"], actions)
+      detail = Model.open_picker(m, {:panel, "ci"}, [panel])
+      :ok = ExRatatui.draw(terminal, View.render(detail, frame))
+      assert ExRatatui.get_buffer_content(terminal) =~ "[enter] run action"
     end
   end
 

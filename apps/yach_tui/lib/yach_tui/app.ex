@@ -197,6 +197,9 @@ defmodule YachTui.App do
   defp execute({:deactivate_panel, name}, model),
     do: Session.deactivate_panel(model.root_id, name)
 
+  defp execute({:run_panel_action, name, action}, model),
+    do: Session.run_panel_action(model.root_id, name, action)
+
   defp execute({:delete_panel_structure, scope, name}, model),
     do: Yach.Panels.delete(model.cwd, scope, name)
 

@@ -202,6 +202,7 @@ defmodule YachTui.Model do
           | {:kill_job, String.t()}
           | {:activate_panel, String.t()}
           | {:deactivate_panel, String.t()}
+          | {:run_panel_action, String.t(), String.t()}
           | {:delete_panel_structure, :global | :project, String.t()}
           | {:usage_report, Yach.Usage.period()}
           | {:mcp_server, String.t(), boolean()}
@@ -612,6 +613,11 @@ defmodule YachTui.Model do
     do: {notice(m, message(error)), [{:open_picker, :panels}]}
 
   defp result(m, {:deactivate_panel, _name}, {:error, error}), do: {notice(m, message(error)), []}
+
+  defp result(m, {:run_panel_action, _name, _action}, {:error, error}) do
+    text = if is_binary(error), do: error, else: message(error)
+    {notice(m, text), []}
+  end
 
   defp result(m, {:delete_panel_structure, _scope, name}, :ok),
     do: {notice(m, "deleted structure #{name}"), [{:open_picker, :panels}]}
@@ -1465,6 +1471,10 @@ defmodule YachTui.Model do
     do: {closed, [{:activate_panel, name}]}
 
   defp picker_enter(:panels, :header, _closed, m), do: {m, []}
+
+  defp picker_enter(:panel, {:action, action}, closed, %{picker: %{panel: %{"name" => name}}}),
+    do: {closed, [{:run_panel_action, name, action}]}
+
   defp picker_enter(:panel, _field, _closed, m), do: {m, [{:open_picker, :panels}]}
 
   defp picker_enter(:login, %{id: :chatgpt}, closed, _m), do: {closed, [{:login, :start}]}

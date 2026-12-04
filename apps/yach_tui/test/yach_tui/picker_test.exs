@@ -146,6 +146,29 @@ defmodule YachTui.PickerTest do
            ]
   end
 
+  test "panel actions are selectable by label after the fields" do
+    panel = %{
+      "name" => "ci",
+      "structure" => %{
+        "name" => "ci",
+        "title" => "CI",
+        "fields" => [%{"name" => "suite", "label" => "Suite", "type" => "status"}],
+        "actions" => [
+          %{"name" => "retry", "label" => "Retry CI", "tool" => "ci", "arguments" => %{}},
+          %{"name" => "refresh", "label" => "Refresh CI", "tool" => "ci", "arguments" => %{}}
+        ]
+      },
+      "values" => %{"suite" => "fail"}
+    }
+
+    picker = Picker.panel(panel)
+    assert labels(picker) == ["Suite: fail", "Retry CI", "Refresh CI"]
+
+    retry = Picker.move(picker, :down)
+    assert Picker.selected_value(retry) == {:action, "retry"}
+    assert retry |> Picker.move(:down) |> Picker.selected_value() == {:action, "refresh"}
+  end
+
   test "messages select the newest entry and movement clamps" do
     picker = Picker.messages([{"user  a", "1"}, {"assistant  b", "2"}, {"user  c", "3"}])
     assert picker.kind == :messages

@@ -478,8 +478,12 @@ defmodule YachTui.View do
   defp hint(%{kind: :panels}),
     do: "[enter] open/activate  [ctrl+x] deactivate  [del] delete saved  [esc] close"
 
-  defp hint(%{kind: :panel, panel: panel}),
-    do: "updated by #{panel["updated_by"] || "-"}  [esc] back"
+  defp hint(%{kind: :panel, panel: panel}) do
+    action =
+      if match?([_ | _], panel["structure"]["actions"]), do: "[enter] run action  ", else: ""
+
+    "updated by #{panel["updated_by"] || "-"}  #{action}[esc] back"
+  end
 
   defp hint(%{kind: :settings}),
     do: "[\u2190/\u2192] tab  [enter] toggle or edit  [del] reset  [esc] close"

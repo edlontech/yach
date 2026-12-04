@@ -76,7 +76,10 @@ off `tui.mouse_capture`.
   itself when the terminal is too narrow.
 - **Task list:** when the model plans multi-step work with its `todo` tool,
   the list sits above the input and survives `/resume`.
-- **Panels:** status boards the model keeps up to date. See [Panels](panels.md).
+- **Panels:** status boards above the input. In `/panels`, press Enter on an
+  active panel to open it. Action rows appear below the fields. Select one
+  and press Enter to run it and return to the main view. See
+  [Panel actions](panels.md#actions).
 - **Questions:** when the model calls `ask_user_question`, a panel opens below
   the input. Up/Down move, Space toggles in a multi-select, Enter answers, the
   last row lets you type your own answer, and Esc cancels.

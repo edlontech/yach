@@ -10,7 +10,7 @@ defmodule YachTui.Picker do
   (`server`) with their enabled state, auth providers for `/login` and
   `/logout`, the team for `/agents`, background jobs for `/jobs` and, one
   level down, the output lines of one job (`job`), active panels and
-  available structures for `/panels` and, one level down, the fields of one
+  available structures for `/panels` and, one level down, the fields and actions of one
   panel (`panel`), plugins for `/plugins` and, one level down, what one plugin
   provides and its settings (`plugin`), and `Yach.Settings.list/0` for
   `/settings`.
@@ -295,7 +295,8 @@ defmodule YachTui.Picker do
   @doc """
   Builds the full view of one panel: a row per field as `label: value`; list
   items, bars and table rows (after the column headers) one per row indented,
-  progress as its bar and numbers. Values are field names.
+  progress as its bar and numbers. Field rows use field names as values.
+  Action rows follow the fields and use `{:action, name}`.
   """
   @spec panel(Yach.Panel.t()) :: t()
   def panel(%{"structure" => structure, "values" => values} = panel) do
@@ -325,6 +326,11 @@ defmodule YachTui.Picker do
         end
       end)
 
+    actions =
+      for action <- Map.get(structure, "actions", []),
+          do: {action["label"], {:action, action["name"]}}
+
+    items = items ++ actions
     %__MODULE__{items: items, all: items, kind: :panel, panel: panel}
   end
 
