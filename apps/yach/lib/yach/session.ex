@@ -188,6 +188,16 @@ defmodule Yach.Session do
   def deactivate_panel(id, name), do: call(id, {:deactivate_panel, name})
 
   @doc """
+  Runs `action` of active panel `panel` in root session `id` on the
+  operator's behalf, asking for approval the first time. Returns `:ok` once
+  the run starts or the approval dialog is requested; results arrive as
+  widget updates.
+  """
+  @spec run_panel_action(String.t(), String.t(), String.t()) ::
+          :ok | {:error, String.t() | SessionNotFound.t()}
+  def run_panel_action(id, panel, action), do: call(id, {:run_panel_action, panel, action})
+
+  @doc """
   The last Git or Jujutsu snapshot read for the session's working copy, or
   `nil` before the first poll finishes. Refreshed while a client is attached
   and when a turn ends; also broadcast as a `:vcs_changed` event.

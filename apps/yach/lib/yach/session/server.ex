@@ -922,6 +922,11 @@ defmodule Yach.Session.Server do
     {:keep_state, data, [{:reply, from, reply} | actions]}
   end
 
+  defp handle_common(_state, {:call, from}, {:run_panel_action, name, action}, data) do
+    {data, reply, actions} = run_action(data, name, action)
+    {:keep_state, data, [{:reply, from, reply} | actions]}
+  end
+
   # An in-flight source run schedules the next tick when it finishes.
   defp handle_common(_state, {:timeout, {:panel, name}}, :tick, data) do
     with {:ok, %{"structure" => %{"source" => source}} = panel} <- find_panel(data, name),
@@ -952,12 +957,37 @@ defmodule Yach.Session.Server do
         call = Panel.source_call(panel["structure"])
         panel = Map.delete(panel, "approval_ref")
 
-        if answer == {:ok, ["Approve"]} and source_defined?(data.session.cwd, name, call) do
+        if answer == {:ok, ["Approve"]} and defined?(data.session.cwd, name, :source, call) do
           :ok = Yach.Panels.grant(data.session.cwd, name, call)
           data = put_panel(data, Map.put(panel, "source_status", nil))
           {:keep_state, data, [{{:timeout, {:panel, name}}, 0, :tick}]}
         else
           {:keep_state, put_panel(data, Map.put(panel, "source_status", "not approved"))}
+        end
+
+      _stale ->
+        {:keep_state, data}
+    end
+  end
+
+  # Same checks as for a source; an approved action runs once, at once.
+  defp handle_common(
+         _state,
+         :info,
+         {:panel_approval, name, {:action, action} = kind, ref, answer},
+         data
+       ) do
+    case find_panel(data, name) do
+      {:ok, %{"action_ref" => ^ref} = panel} ->
+        {:ok, call} = action_call(panel["structure"], action)
+        data = put_panel(data, Map.delete(panel, "action_ref"))
+
+        if answer == {:ok, ["Approve"]} and defined?(data.session.cwd, name, kind, call) do
+          :ok = Yach.Panels.grant(data.session.cwd, name, call)
+          {data, actions} = start_panel_run(data, name, kind, call, data.tool_timeout)
+          {:keep_state, data, actions}
+        else
+          {:keep_state, data}
         end
 
       _stale ->
@@ -2405,21 +2435,69 @@ defmodule Yach.Session.Server do
 
   defp schedule_source(data, _panel, _prompt?), do: {data, []}
 
-  defp source_defined?(cwd, name, %{} = call) do
+  # One action per panel at a time, from its request until its run finishes.
+  defp run_action(data, name, action) do
+    kind = {:action, action}
+
+    with {:ok, panel} <- find_panel(data, name),
+         {:ok, call} <- action_call(panel["structure"], action),
+         :ok <- action_idle(data, panel),
+         {:granted, data} <- ensure_grant(data, panel, kind, call, true) do
+      {data, actions} = start_panel_run(data, name, kind, call, data.tool_timeout)
+      {data, :ok, actions}
+    else
+      :error ->
+        {data, {:error, ~s(panel "#{name}" is not active)}, []}
+
+      {:error, _reason} = error ->
+        {data, error, []}
+
+      {:awaiting, data} ->
+        {data, :ok, []}
+
+      {:denied, data} ->
+        {data, {:error, ~s(action "#{action}" is no longer defined; re-activate panel "#{name}")},
+         []}
+    end
+  end
+
+  defp action_call(structure, action) do
+    case Enum.find(Map.get(structure, "actions", []), &(&1["name"] == action)) do
+      nil -> {:error, ~s(no action "#{action}")}
+      defined -> {:ok, Map.take(defined, ["tool", "arguments"])}
+    end
+  end
+
+  defp action_idle(_data, %{"action_ref" => _ref}), do: {:error, "action awaiting approval"}
+
+  defp action_idle(data, %{"name" => name}) do
+    if Enum.any?(data.panel_runs, &match?({_ref, %{name: ^name, kind: {:action, _}}}, &1)),
+      do: {:error, "action already running"},
+      else: :ok
+  end
+
+  # A source must still be the visible structure's source; an action call must
+  # still be the visible action of the same name.
+  defp defined?(cwd, name, kind, %{} = call) do
     case Yach.Panels.fetch(cwd, name) do
-      {:ok, structure} -> Panel.source_call(structure) === call
+      {:ok, structure} -> defined_call(structure, kind) === {:ok, call}
       :error -> false
     end
   end
 
-  # The visible structure must still define the active source call, even in yolo.
-  # Outside yolo, the call also needs a grant.
+  defp defined_call(structure, :source), do: {:ok, Panel.source_call(structure)}
+  defp defined_call(structure, {:action, action}), do: action_call(structure, action)
+
+  # The visible structure must still define the active call, even in yolo.
+  # Outside yolo, the call also needs a grant. Only a source shows its
+  # approval in `source_status`; an action keeps its pending request in
+  # `action_ref`. A crashed dialog still answers, releasing the request.
   defp ensure_grant(data, panel, kind, call, prompt?) do
     name = panel["name"]
 
     cond do
-      not source_defined?(data.session.cwd, name, call) ->
-        {:denied, put_status(data, name, "not approved")}
+      not defined?(data.session.cwd, name, kind, call) ->
+        {:denied, not_approved(data, name, kind)}
 
       effective_mode(data.session) == :yolo ->
         {:granted, data}
@@ -2428,7 +2506,7 @@ defmodule Yach.Session.Server do
         {:granted, data}
 
       not prompt? ->
-        {:denied, put_status(data, name, "not approved")}
+        {:denied, not_approved(data, name, kind)}
 
       true ->
         context = tool_context(data, 120_000)
@@ -2438,14 +2516,29 @@ defmodule Yach.Session.Server do
 
         Task.Supervisor.start_child(data.tasks, fn ->
           options = [%{label: "Approve"}, %{label: "Deny"}]
-          answer = Yach.UI.select(context, prompt, options, timeout: 120_000)
+
+          answer =
+            try do
+              Yach.UI.select(context, prompt, options, timeout: 120_000)
+            catch
+              _class, reason -> {:error, reason}
+            end
+
           send(server, {:panel_approval, name, kind, ref, answer})
         end)
 
-        panel = Map.merge(panel, %{"source_status" => "awaiting approval", "approval_ref" => ref})
+        panel =
+          if kind == :source,
+            do:
+              Map.merge(panel, %{"source_status" => "awaiting approval", "approval_ref" => ref}),
+            else: Map.put(panel, "action_ref", ref)
+
         {:awaiting, put_panel(data, panel)}
     end
   end
+
+  defp not_approved(data, name, :source), do: put_status(data, name, "not approved")
+  defp not_approved(data, _name, {:action, _action}), do: data
 
   # Shows the exact call, never clipped: the user approves what will run.
   defp approval_prompt(%{"structure" => structure}, :source, call) do
@@ -2459,12 +2552,32 @@ defmodule Yach.Session.Server do
     """
   end
 
+  defp approval_prompt(%{"structure" => structure}, {:action, action}, call) do
+    label = Enum.find(structure["actions"], &(&1["name"] == action))["label"]
+
+    """
+    Panel "#{structure["title"]}" wants to run its action "#{label}" \
+    with this tool call:
+
+    tool: #{call["tool"]}
+    arguments:
+    #{JSON.encode!(call["arguments"])}
+    """
+  end
+
   # Runs `call` through the tool pipeline in a task, outside turn state:
   # never in `pending`, never in history. A background job would outlive the
-  # panel and report to the model, so it is refused.
-  defp start_panel_run(data, name, _kind, %{"arguments" => %{"background" => bg}}, _timeout)
-       when bg not in [nil, false],
-       do: {put_status(data, name, "error: panel runs cannot run in the background"), []}
+  # panel and report to the model, so it is refused; an action's refusal
+  # finishes like any failed action.
+  defp start_panel_run(data, name, kind, %{"arguments" => %{"background" => bg}}, _timeout)
+       when bg not in [nil, false] do
+    reason = "panel runs cannot run in the background"
+
+    case kind do
+      :source -> {put_status(data, name, "error: " <> reason), []}
+      {:action, _action} -> finish_run(data, name, kind, {:error, reason})
+    end
+  end
 
   defp start_panel_run(data, name, kind, %{"tool" => tool, "arguments" => args}, timeout) do
     id = "panel:#{name}:#{System.unique_integer([:positive])}"
@@ -2488,9 +2601,12 @@ defmodule Yach.Session.Server do
   # Values are kept on any failure; the next tick follows the finished run,
   # so runs never overlap.
   defp finish_panel_run(data, ref, result) do
-    {%{name: name, kind: :source}, runs} = Map.pop!(data.panel_runs, ref)
-    data = %{data | panel_runs: runs}
+    {%{name: name, kind: kind}, runs} = Map.pop!(data.panel_runs, ref)
+    {data, actions} = finish_run(%{data | panel_runs: runs}, name, kind, result)
+    {:keep_state, data, [{{:timeout, {:panel_run, ref}}, :cancel} | actions]}
+  end
 
+  defp finish_run(data, name, :source, result) do
     data =
       with {:ok, panel} <- find_panel(data, name),
            {:ok, text} <- source_text(result),
@@ -2501,16 +2617,54 @@ defmodule Yach.Session.Server do
         {:error, reason} -> put_status(data, name, "error: " <> error_text(reason))
       end
 
-    actions =
-      case find_panel(data, name) do
-        {:ok, %{"structure" => %{"source" => %{"interval" => interval}}}} ->
-          [{{:timeout, {:panel, name}}, data.panel_interval_ms || interval * 1_000, :tick}]
+    case find_panel(data, name) do
+      {:ok, %{"structure" => %{"source" => %{"interval" => interval}}}} ->
+        {data, [{{:timeout, {:panel, name}}, data.panel_interval_ms || interval * 1_000, :tick}]}
 
-        :error ->
-          []
+      :error ->
+        {data, []}
+    end
+  end
+
+  # A success clears an error and an error shows, unless the source waits on
+  # an approval: then its status and schedule stay and an error is a notice.
+  # A live source refreshes at once; when its run is in flight, the tick finds
+  # it running and skips.
+  defp finish_run(data, name, {:action, action}, result) do
+    with {:ok, panel} <- find_panel(data, name) do
+      {panel, status} =
+        case action_output(panel, result) do
+          {:ok, panel} -> {panel, nil}
+          {:error, reason} -> {panel, "error: " <> error_text(reason)}
+        end
+
+      if panel["source_status"] in ["awaiting approval", "not approved"] do
+        if status,
+          do:
+            broadcast(data, :ui_notify, %{text: ~s(panel "#{name}" action "#{action}" #{status})})
+
+        {put_panel(data, panel), []}
+      else
+        refresh =
+          if panel["structure"]["source"],
+            do: [{{:timeout, {:panel, name}}, 0, :tick}],
+            else: []
+
+        {put_panel(data, Map.put(panel, "source_status", status)), refresh}
       end
+    else
+      :error -> {data, []}
+    end
+  end
 
-    {:keep_state, data, [{{:timeout, {:panel_run, ref}}, :cancel} | actions]}
+  # Output that is not a JSON object is a plain success and changes nothing.
+  defp action_output(panel, result) do
+    with {:ok, text} <- source_text(result) do
+      case JSON.decode(text) do
+        {:ok, values} when is_map(values) -> Panel.set(panel, values, "action")
+        _not_an_object -> {:ok, panel}
+      end
+    end
   end
 
   defp source_text({:ok, text}) when is_binary(text), do: {:ok, text}
