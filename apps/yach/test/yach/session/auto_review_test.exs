@@ -117,6 +117,52 @@ defmodule Yach.Session.AutoReviewTest do
     refute declined =~ "review rationale"
   end
 
+  test "remembering an MCP tool saves a project rule that allows the whole tool", ctx do
+    cedar =
+      Path.join([Application.fetch_env!(:yach, :plugins_home), ".yach", "permissions.cedar"])
+
+    notes = Yach.Permissions.Notes.path(ctx.cwd)
+    on_exit(fn -> Enum.each([cedar, notes], &File.rm/1) end)
+    owner = self()
+    proxy = Yach.Tool.Entry.from_module(Yach.Tools.MCP)
+
+    Mimic.stub(Yach.MCP.Catalog, :entry, fn _scopes, name ->
+      {:ok,
+       %{proxy | spec: %{proxy.spec | name: name}, dispatch: {__MODULE__, :mcp_tool, [owner]}}}
+    end)
+
+    Mimic.stub(Yach.MCP.Catalog, :policy, fn _, _ -> :confirm end)
+    Mimic.expect(Reviewer, :review, fn _, _, _ -> {:ok, verdict(:deny)} end)
+
+    calls =
+      for query <- ["a", "b"],
+          do: %Sycophant.ToolCall{
+            id: query,
+            name: "mcp",
+            arguments: %{"call" => "fake__save", "args" => %{"query" => query}}
+          }
+
+    id = start(ctx, 2, calls)
+    {:ok, _} = Session.attach_client(id)
+    :ok = Session.prompt(id, "run")
+    assert_receive %Yach.Event{type: :ui_request, data: request}, 2_000
+    remember = Enum.find(request.options, &(&1.label == "Remember for this project"))
+    assert remember.description =~ "permissions.cedar"
+    :ok = Session.ui_reply(id, request.request_id, {:ok, ["Remember for this project"]})
+    assert_receive %Yach.Event{type: :turn_finished}, 2_000
+
+    assert_received {:mcp_called, %{"query" => "a"}}
+    assert_received {:mcp_called, %{"query" => "b"}}
+    refute_received %Yach.Event{type: :ui_request}
+    assert File.read!(cedar) =~ ~s|resource == Yach::Tool::"fake__save"|
+    refute File.exists?(notes)
+  end
+
+  def mcp_tool(owner, arguments, _context) do
+    send(owner, {:mcp_called, arguments})
+    {:ok, "saved"}
+  end
+
   test "a remembered write outside the project keeps the full path in the note", ctx do
     notes = Yach.Permissions.Notes.path(ctx.cwd)
     path = Path.join(Path.dirname(ctx.cwd), String.duplicate("spec-", 30) <> "ledger.md")

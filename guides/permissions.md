@@ -174,8 +174,10 @@ Cedar rule, your decision becomes a note the reviewer reads as precedent for
 similar calls:
 
 - **Remember for this project** allows the call and appends an `allowed`
-  line with the full path, or a short copy of the command or MCP arguments.
-  The reviewer then allows similar calls.
+  line with the full path or a short copy of the command. The reviewer then
+  allows similar calls. For an MCP tool it instead adds a Cedar rule to
+  `~/.yach/permissions.cedar` that allows that tool in this project with any
+  arguments, so it never reaches the reviewer again.
 - Typing an answer denies the call and appends a `declined` line with what
   you wrote. The reviewer follows your words, so `never push from here` and
   `reading ../other-repo is always fine` both work.

@@ -163,7 +163,8 @@ defmodule Yach.Permissions do
     end
   end
 
-  # In auto mode decisions become review notes for the reviewer; ask mode saves exact Cedar rules.
+  # In auto mode decisions become review notes for the reviewer, except that remembering an MCP
+  # tool saves its project-wide Cedar rule; ask mode saves exact Cedar rules.
   # Notes hold only what the user decided, never the reviewer's concern: a quoted concern reads
   # as project policy to the reviewer, whatever label it carries.
   defp ask_user(request, args, context, ids, broken, verdict \\ nil) do
@@ -221,15 +222,20 @@ defmodule Yach.Permissions do
 
   defp dialog(request, args, context, ids, broken, verdict) do
     notes? = context[:mode] == :auto and not Request.protected?(request)
-    rule = if notes?, do: :none, else: Rule.for_request(request)
+    rule = Rule.for_request(request)
+    tool_rule? = notes? and request.context["kind"] == "mcp" and match?({:ok, _}, rule)
     prompt = prompt_text(request, args, dialog_note(verdict, context), broken)
+    options = options_for(rule, notes?, tool_rule?)
 
     result =
-      case Yach.UI.select(context, prompt, options_for(rule, notes?), timeout: remaining(context)) do
+      case Yach.UI.select(context, prompt, options, timeout: remaining(context)) do
         {:ok, ["Allow once"]} ->
           :ok
 
-        {:ok, ["Always allow"]} when elem(rule, 0) == :ok ->
+        {:ok, ["Always allow"]} when not notes? and elem(rule, 0) == :ok ->
+          allow_always(rule, context)
+
+        {:ok, ["Remember for this project"]} when tool_rule? ->
           allow_always(rule, context)
 
         {:ok, ["Remember for this project"]} when notes? ->
@@ -267,9 +273,17 @@ defmodule Yach.Permissions do
 
   defp dialog_note(nil, _context), do: nil
 
-  defp options_for(rule, notes?) do
+  defp options_for(rule, notes?, tool_rule?) do
     always =
       cond do
+        tool_rule? ->
+          [
+            %{
+              label: "Remember for this project",
+              description: "allow this tool here via ~/.yach/permissions.cedar"
+            }
+          ]
+
         notes? ->
           [
             %{
