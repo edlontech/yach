@@ -21,6 +21,11 @@ defmodule Yach.PermissionsTest do
 
     def handle_call({:ui, :segment, _, _, _}, _from, state), do: {:reply, :ok, state}
     @impl true
+    def handle_cast({:permission, _, decision}, {owner, _} = state) do
+      send(owner, {:permission, decision})
+      {:noreply, state}
+    end
+
     def handle_cast(_, state), do: {:noreply, state}
   end
 
@@ -118,6 +123,106 @@ defmodule Yach.PermissionsTest do
 
     assert Permissions.call("before_model_request", %{}, context(cwd, {:ok, ["Deny"]})) == :ok
     refute_received {:select, _, _}
+  end
+
+  describe "granted panel runs" do
+    test "sources and actions skip approval when no rule matches", %{cwd: cwd} do
+      for run <- [:source, :action] do
+        ctx = Map.merge(context(cwd, {:ok, ["Deny"]}), %{mode: :ask, panel_run: run})
+
+        assert :ok =
+                 Permissions.call("before_tool_call", payload("bash", %{"command" => "ls"}), ctx)
+
+        assert_receive {:permission, %{"by" => "panel grant", "policies" => []}}
+      end
+
+      refute_received {:select, _, _}
+    end
+
+    test "an unknown panel run marker still requires approval", %{cwd: cwd} do
+      ctx = Map.merge(context(cwd, {:ok, ["Deny"]}), %{mode: :ask, panel_run: :pending})
+
+      assert {:deny, "user declined"} =
+               Permissions.call("before_tool_call", payload("bash", %{"command" => "ls"}), ctx)
+
+      assert_received {:select, "Run command?\nls", _}
+      assert_receive {:permission, %{"by" => "user"}}
+    end
+
+    for mode <- [:ask, :yolo] do
+      test "a source denies a hook-induced prompt in #{mode} mode", %{cwd: cwd} do
+        ctx =
+          Map.merge(context(cwd, {:ok, ["Allow once"]}), %{
+            mode: unquote(mode),
+            panel_run: :source,
+            hook_ask: "confirm first"
+          })
+
+        assert {:deny, "panel sources cannot ask; run it as an action or adjust the hook"} =
+                 Permissions.call("before_tool_call", payload("bash", %{"command" => "ls"}), ctx)
+
+        assert_receive {:permission, %{"by" => "panel", "policies" => []}}
+        refute_received {:select, _, _}
+      end
+    end
+
+    test "a source denies a protected write without a dialog", %{cwd: cwd} do
+      ctx = Map.put(context(cwd, {:ok, ["Allow once"]}), :panel_run, :source)
+      call = payload("write", %{"path" => ".yach/permissions.cedar"})
+
+      assert {:deny, "panel sources cannot ask; run it as an action or adjust the hook"} =
+               Permissions.call("before_tool_call", call, ctx)
+
+      assert_receive {:permission, %{"by" => "panel", "policies" => ["baseline#policy2"]}}
+      refute_received {:select, _, _}
+    end
+
+    test "a Cedar forbid still denies a granted action", %{cwd: cwd} do
+      home = Path.join(cwd, "home")
+      dir = Path.join(home, ".yach")
+      File.mkdir_p!(dir)
+
+      File.write!(
+        Path.join(dir, "permissions.cedar"),
+        ~s|forbid(principal, action, resource == Yach::Tool::"bash");|
+      )
+
+      {:ok, policies} = start_supervised({Permissions.Policies, name: nil, home: home})
+
+      Mimic.stub(Permissions.Policies, :evaluate, fn ^cwd, request ->
+        Permissions.Policies.evaluate(policies, cwd, request)
+      end)
+
+      ctx = Map.put(context(cwd, {:ok, ["Allow once"]}), :panel_run, :action)
+      call = payload("bash", %{"command" => "ls"})
+
+      assert {:deny, "denied by permission rule global#policy0"} =
+               Permissions.call("before_tool_call", call, ctx)
+
+      assert_receive {:permission, %{"by" => "rule", "policies" => ["global#policy0"]}}
+      refute_received {:select, _, _}
+    end
+
+    test "a granted action still prompts for a protected write", %{cwd: cwd} do
+      ctx = Map.put(context(cwd, {:ok, ["Deny"]}), :panel_run, :action)
+      call = payload("write", %{"path" => ".yach/permissions.cedar"})
+
+      assert {:deny, "user declined"} = Permissions.call("before_tool_call", call, ctx)
+      assert_received {:select, "Edit Yach control file?\n" <> _, _}
+    end
+
+    test "a granted action still prompts when a hook asks", %{cwd: cwd} do
+      ctx =
+        Map.merge(context(cwd, {:ok, ["Deny"]}), %{
+          panel_run: :action,
+          hook_ask: "confirm first"
+        })
+
+      assert {:deny, "user declined"} =
+               Permissions.call("before_tool_call", payload("bash", %{"command" => "ls"}), ctx)
+
+      assert_received {:select, "A hook asks first: confirm first\n\nRun command?\nls", _}
+    end
   end
 
   describe "MCP tools" do

@@ -21,9 +21,18 @@ defmodule Yach.Permissions do
       fn ->
         {result, by, ids, rationale} =
           cond do
-            mode == :yolo and context[:hook_ask] -> ask_only(tool, args, context)
-            mode == :yolo -> {:ok, "yolo", [], nil}
-            true -> evaluate(tool, args, context)
+            match?(%{panel_run: :source, hook_ask: ask} when ask not in [nil, false], context) ->
+              {{:deny, "panel sources cannot ask; run it as an action or adjust the hook"},
+               "panel", [], nil}
+
+            mode == :yolo and context[:hook_ask] ->
+              ask_only(tool, args, context)
+
+            mode == :yolo ->
+              {:ok, "yolo", [], nil}
+
+            true ->
+              evaluate(tool, args, context)
           end
 
         outcome =
@@ -78,6 +87,21 @@ defmodule Yach.Permissions do
       outcome == :deny ->
         {{:deny, deny_reason(request, ids)}, "rule", ids, nil}
 
+      context[:panel_run] == :source and Request.protected?(request) ->
+        {{:deny, "panel sources cannot ask; run it as an action or adjust the hook"}, "panel",
+         ids, nil}
+
+      context[:panel_run] in [:source, :action] and !context[:hook_ask] and
+          !Request.protected?(request) ->
+        {:ok, "panel grant", ids, nil}
+
+      true ->
+        evaluate_without_grant(request, args, context, {outcome, ids, broken})
+    end
+  end
+
+  defp evaluate_without_grant(request, args, context, {outcome, ids, broken}) do
+    cond do
       context[:hook_ask] ->
         ask_user(request, args, context, ids, broken)
 
