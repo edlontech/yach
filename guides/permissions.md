@@ -94,6 +94,22 @@ protected writes cannot be saved. If saving fails, the call is allowed once
 and a notice tells you why. In auto mode the dialog offers **Remember for this
 project** instead; see [Review notes](#review-notes).
 
+## Panel grants
+
+Approving a [panel source](panels.md#sources) grants its exact tool call for
+that structure in the current project. A grant replaces only an `ask`
+outcome. A Cedar `forbid` still denies when Cedar checks are enabled and the
+session is not in yolo. Source ticks never open a permission dialog. A hook's
+`ask` decision fails the run in any mode, even with `safety: false`. A protected
+path also fails when the built-in checks would require approval. The reason
+in either case is `panel sources cannot ask; run it as an action or adjust the
+hook`. Hook denials and argument rewrites still apply, but additional hook
+context from panel runs never reaches the model. Panel runs cannot use
+`background: true`.
+
+A source tool (for example, a plugin tool) can still open its own dialog, so
+prefer non-interactive tools as sources.
+
 ## Protected files
 
 Outside yolo, `edit` and `write` on Yach's own control files always need a

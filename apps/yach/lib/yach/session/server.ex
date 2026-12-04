@@ -2415,14 +2415,19 @@ defmodule Yach.Session.Server do
     end
   end
 
-  # A structure no longer visible from the project (trust revoked, deleted)
-  # never runs. Yolo or a stored grant runs the call. Otherwise the user is
-  # asked once through a task, whose answer arrives as `{:panel_approval, ...}`.
+  # The visible structure must still define the active call, even in yolo.
+  # Outside yolo, the call also needs a grant.
   defp ensure_grant(data, panel, kind, call, prompt?) do
     name = panel["name"]
 
+    visible? =
+      case Yach.Panels.fetch(data.session.cwd, name) do
+        {:ok, structure} -> Panel.calls(structure) == [call]
+        :error -> false
+      end
+
     cond do
-      Yach.Panels.fetch(data.session.cwd, name) == :error ->
+      not visible? ->
         {:denied, put_status(data, name, "not approved")}
 
       effective_mode(data.session) == :yolo ->

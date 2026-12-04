@@ -1,8 +1,9 @@
 defmodule YachTui.PanelView do
   @moduledoc """
   Draws a core `panel:<name>` widget, which the runtime sends as a map with
-  the panel's title, typed fields and last writer (`Yach.Panel.widget_line/1`),
-  as a bordered block titled with the panel's title and last writer.
+  the panel's title, typed fields, last writer and source status
+  (`Yach.Panel.widget_line/1`), as a bordered block with the last writer and
+  any source status in its title.
 
   Inline fields (text, number, status, progress, list, and any unset field)
   share the first row as `label value` joined by ` · `, cut to the width with
@@ -51,7 +52,10 @@ defmodule YachTui.PanelView do
       borders: [:all],
       border_type: :rounded,
       border_style: @dim,
-      titles: [%Title{content: Span.new(" #{title} ", style: @bold)} | writer(panel)]
+      titles: [
+        %Title{content: Span.new(" #{title} ", style: @bold)}
+        | source_title(panel) ++ writer(panel)
+      ]
     }
 
     inner = %Rect{
@@ -97,6 +101,14 @@ defmodule YachTui.PanelView do
     String.duplicate("▰", filled) <>
       String.duplicate("▱", @bar_cells - filled) <> " #{current}/#{total}"
   end
+
+  defp source_title(%{source_status: status}) when is_binary(status) do
+    style = if String.starts_with?(status, "error: "), do: @status["fail"], else: @dim
+    status = String.replace(status, ["\r\n", "\r", "\n"], " ")
+    [%Title{content: " #{status} ", style: style}]
+  end
+
+  defp source_title(_panel), do: []
 
   defp writer(%{updated_by: by}) when is_binary(by),
     do: [%Title{content: " #{by} ", alignment: :right, style: @dim}]

@@ -1,7 +1,6 @@
 # Panels
 
-Panels are small status boards the model keeps above the input while it
-works. Think of a test board showing the suite status, the failure count and
+Panels are small status boards shown above the input while the model works. Think of a test board showing the suite status, the failure count and
 a progress bar, updated as the model fixes things.
 
 Panels belong to the team: the root and all its agents read and update the
@@ -46,14 +45,15 @@ The model manages panels with the `panel` tool:
 
 | Action | What it does |
 |---|---|
-| `define` | store a structure (name, title, instruction, fields, `scope` defaulting to `project`) |
+| `define` | store a structure (name, title, instruction, fields, optional `source`, `scope` defaulting to `project`) |
 | `activate` | turn a structure into a panel in this session |
 | `set` | update values (`null` clears a field); replies with every current value |
 | `deactivate` | remove the panel |
 | `list` | show active panels and available structures |
 
-A panel keeps a snapshot of its structure, so redefining a structure changes
-nothing until the panel is activated again.
+A panel keeps a snapshot of its structure. To pick up a redefinition,
+deactivate the panel and activate it again. A redefinition can still revoke
+approval for an active source.
 
 Active panels and their values are saved with the session and come back on
 `/resume` and after a crash. `/new` and `/fork` start without panels.
@@ -62,10 +62,48 @@ The system prompt describes each active panel (title, instruction, fields) but
 never its values, so updates don't invalidate the prompt cache. The model
 reads values from `set` replies or `list`.
 
+## Sources
+
+Add `source` to a structure's `define` call to refresh its fields from a tool
+instead of using `set`. Set `tool` to the tool name, `arguments` to a JSON
+object (default `{}`), and `interval` to a whole number of seconds from 5 to
+3600 (default 30). `codemode`, `agents`, `panel`, and `ask_user_question`
+cannot be sources. Plugin structures do not use sources.
+
+The tool must return a JSON object keyed by field name, such as
+`{"suite":"ok","failures":0}`. Omitted fields keep their values and `null`
+clears a field. If any field is invalid, none of the values change.
+
+Outside yolo, activating a source without a grant opens an **Approve** or
+**Deny** dialog showing the exact tool and arguments. The title shows
+`awaiting approval` while the dialog is open, and `not approved` if you deny
+or no client is attached. Approving saves a grant for this project, structure
+name, and exact tool and arguments, even for a global structure. Changing only
+the interval does not change the grant.
+
+Resume and restart never ask for source approval. Outside yolo, only granted
+sources resume polling. Reactivate a `not approved` panel to ask again.
+Redefining the structure with a different call or deleting it drops the old
+grant. Outside yolo, an active source with a dropped grant stops at the next
+tick and shows `not approved`. Deactivate and activate again to use a new
+definition.
+Revoking project trust stops a project panel's source at the next tick unless
+a global structure with the same name defines the same tool and arguments.
+In yolo, a source can run without a grant. If it is polling when you leave
+yolo without a grant, it stops at the next tick and shows `not approved`.
+
+A source runs as soon as it can, then waits the interval after each run.
+Runs never overlap and time out at the shorter of the interval and the tool
+timeout. A run error keeps the last values and shows `error: <reason>` in
+red in the title. The next successful run clears the error. Source runs do
+not appear in the session transcript. See
+[Panel grants](permissions.md#panel-grants) for permission and hook rules.
+
 ## In the client
 
 Each panel is a bordered block above the input, titled with the panel's title
-and who last wrote to it. Simple fields share the first row, for example
+and who last wrote to it. Approval statuses are dimmed. Simple fields share
+the first row, for example
 `suite ok · failures 0 · progress ▰▰▰▱ 12/16`. Gauges, sparklines, bar charts
 and tables get rows of their own. Panels take at most half the screen, and
 rows that don't fit are cut from the bottom.

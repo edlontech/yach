@@ -697,6 +697,34 @@ defmodule Yach.Session.PanelsTest do
     refute_receive {:ran, _}, 100
   end
 
+  test "revoking project trust stops a granted source that shadows a different global call",
+       %{tmp_dir: cwd} do
+    stub_dialog({:ok, ["Approve"]})
+    stub_source([~s({"suite":"ok"})])
+    id = start_root(cwd, panel_interval_ms: 250)
+
+    global = put_in(@ci, ["source", "arguments", "command"], "global-ci-status")
+    assert {:ok, "defined ci (global)"} = panel(id, Map.put(global, "scope", "global"))
+    assert {:ok, "defined ci (project)"} = panel(id, @ci)
+    assert {:ok, _} = activate_ci(id)
+    assert_receive {:ran, "ci-status"}, 1_000
+
+    assert :ok = Yach.ProjectTrust.revoke(cwd)
+
+    assert_receive %Yach.Event{
+                     type: :ui_widget,
+                     data: %{key: "panel:ci", lines: [%{source_status: "not approved"}]}
+                   },
+                   1_000
+
+    refute_receive {:ran, _}, 300
+
+    Process.exit(server(id), :kill)
+    assert_receive %Yach.Event{type: :session_started}, 1_000
+    assert [%{source_status: "not approved"}] = ci_widget(id)
+    refute_receive {:ran, _}, 300
+  end
+
   test "an answer to an earlier activation's dialog does not approve the current one",
        %{tmp_dir: cwd} do
     stub_blocking_dialog()

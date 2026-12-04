@@ -40,4 +40,23 @@ defmodule Yach.Tools.PanelTest do
     assert params["properties"]["scope"]["enum"] == ~w(project global)
     assert params["required"] == ["action"]
   end
+
+  test "the spec exposes an optional source with an exact call and polling interval" do
+    %Sycophant.Tool{parameters: params} = Panel.spec()
+
+    assert %{
+             "type" => "object",
+             "required" => ["tool"],
+             "properties" => %{
+               "tool" => %{"type" => "string"},
+               "arguments" => %{"type" => "object", "default" => %{}},
+               "interval" => %{
+                 "type" => "integer",
+                 "default" => 30,
+                 "minimum" => 5,
+                 "maximum" => 3600
+               }
+             }
+           } = params["properties"]["source"]
+  end
 end

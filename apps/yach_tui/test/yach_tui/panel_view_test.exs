@@ -54,6 +54,46 @@ defmodule YachTui.PanelViewTest do
     assert text(PanelView.line(@panel.fields, 200)) == text(PanelView.line(@panel.fields, 120))
   end
 
+  test "shows a dimmed source approval status in the block title" do
+    panel = Map.put(@panel, :source_status, "not approved")
+    area = %ExRatatui.Layout.Rect{x: 0, y: 0, width: 60, height: 3}
+    terminal = ExRatatui.init_test_terminal(60, 3)
+
+    [{block, ^area} | _] = widgets = PanelView.widgets(panel, area)
+    :ok = ExRatatui.draw(terminal, widgets)
+    [title | _] = terminal |> ExRatatui.get_buffer_content() |> String.split("\n")
+
+    assert title =~ "Test board"
+    assert title =~ "not approved"
+    assert title =~ "reviewer"
+
+    assert Enum.any?(
+             block.titles,
+             &match?(%{content: " not approved ", style: %Style{modifiers: [:dim]}}, &1)
+           )
+  end
+
+  test "shows source errors in red in the block title" do
+    panel = Map.put(@panel, :source_status, "error: boom")
+    area = %ExRatatui.Layout.Rect{x: 0, y: 0, width: 60, height: 3}
+    [{block, ^area} | _] = PanelView.widgets(panel, area)
+
+    assert Enum.any?(
+             block.titles,
+             &match?(%{content: " error: boom ", style: %Style{fg: :red}}, &1)
+           )
+  end
+
+  test "keeps a multiline source error on one title row" do
+    panel = Map.put(@panel, :source_status, "error: boom\nmore details")
+    area = %ExRatatui.Layout.Rect{x: 0, y: 0, width: 60, height: 3}
+    terminal = ExRatatui.init_test_terminal(60, 3)
+
+    :ok = ExRatatui.draw(terminal, PanelView.widgets(panel, area))
+    [title | _] = terminal |> ExRatatui.get_buffer_content() |> String.split("\n")
+    assert title =~ "error: boom more details"
+  end
+
   describe "chart fields" do
     @charts %{
       title: "Loop",

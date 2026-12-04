@@ -39,7 +39,7 @@ defmodule Yach.Tools.Panel do
       description:
         "Panels are status boards the user watches above the input, shared by the whole " <>
           "team. Use one for work the user will follow for a while (a test loop, a " <>
-          "migration, a review of many files). Keep active panels current with set as you " <>
+          "migration, a review of many files). Keep active panels without a source current with set as you " <>
           "work; set replies with all current values. Use list after a resume or before " <>
           "relying on a board a teammate maintains. When a task deserves a board, define a " <>
           "structure (name, title, instruction saying what to keep in it, fields with types " <>
@@ -50,8 +50,10 @@ defmodule Yach.Tools.Panel do
           "sessions. Inline types share one row; gauge, sparkline, bar_chart and table " <>
           "take rows of their own, so use them where the shape matters. Plugins bring " <>
           "structures named plugin/name; activate them like any other, but set fails on " <>
-          "those only their plugin writes. " <>
-          "Actions: define (name, title, instruction, fields, scope: project (default, " <>
+          "those only their plugin writes. A source refreshes the panel by running a tool " <>
+          "with the user's approval (not required in yolo). It must return a JSON object " <>
+          "of field values. Do not set sourced fields. " <>
+          "Actions: define (name, title, instruction, fields, optional source, scope: project (default, " <>
           "needs a trusted project) or global), activate (name), deactivate (name), set " <>
           "(name, values: object of field name to value, null clears a field), list.",
       parameters: %{
@@ -71,6 +73,25 @@ defmodule Yach.Tools.Panel do
             "description" => "What to keep in the panel; shown to every teammate"
           },
           "fields" => %{"type" => "array", "items" => field},
+          "source" => %{
+            "type" => "object",
+            "description" => "Optional tool call that refreshes the panel's fields",
+            "properties" => %{
+              "tool" => %{
+                "type" => "string",
+                "description" => "Tool name; not codemode, agents, panel or ask_user_question"
+              },
+              "arguments" => %{"type" => "object", "default" => %{}},
+              "interval" => %{
+                "type" => "integer",
+                "description" => "Seconds between runs",
+                "default" => 30,
+                "minimum" => 5,
+                "maximum" => 3600
+              }
+            },
+            "required" => ["tool"]
+          },
           "scope" => %{"type" => "string", "enum" => ~w(project global), "default" => "project"},
           "values" => %{"type" => "object", "description" => "Field name to value"}
         },
