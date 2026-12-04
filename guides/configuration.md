@@ -19,12 +19,13 @@ are marked with a yellow dot next to their default.
 |---|---|---|
 | `defaults.model`, `defaults.mode`, `defaults.effort` | unset | model, permission mode and effort for new sessions; unset reuses the last session's |
 | `defaults.reviewer_model` | unset | model for the auto-mode reviewer |
-| `tools.timeout` | 5m | deadline for one tool call |
-| `tools.output_max_lines`, `tools.output_max_bytes` | 2000, 50000 | how much tool output is kept, from the end |
+| `tools.timeout` | 5m | deadline for one tool call; a `bash` call's own `timeout_s` kills its command after that many seconds and adds them to this deadline |
+| `tools.output_max_lines`, `tools.output_max_bytes` | 2000, 50000 | how much tool output is kept, from the end; `bash` saves a cut output in full under `~/.yach/tmp/output` (never pruned, safe to delete) and names the file in the result |
 | `tools.codemode` | off | the [codemode](codemode.md) tool |
+| `tools.hide_secret_env` | off | leave variables whose name contains `KEY`, `SECRET` or `TOKEN` out of shell commands, so they do not show up in output the model reads; not a security boundary |
 | `jobs.timeout` | 30m | deadline for a [background job](background-jobs.md) |
 | `model.retries` | 3 | retries after a rate limit, server error, timeout or dropped connection, waiting 2s, 4s, 8s (or the provider's `retry-after`); 0 fails the turn at once |
-| `compaction.threshold` | 0.8 | compact when the context reaches this share of the window |
+| `compaction.threshold` | 0.8 | compact when the context reaches this share of the window; from half that share, the model also gets a line like `context: 61k of 128k tokens (47%), compaction at 80%` after tool results, which the TUI hides |
 | `compaction.tail_tokens` | 20000 | recent tokens kept verbatim when compacting |
 | `prompt_cache.*` | | see [Models and Sign-in](models-and-sign-in.md#prompt-cache) |
 | `team.*` | | see [Agents](agents.md#limits) |

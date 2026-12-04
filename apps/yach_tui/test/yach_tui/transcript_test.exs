@@ -92,6 +92,14 @@ defmodule YachTui.TranscriptTest do
       end
     end
 
+    test "hides a persisted context meter row" do
+      meter = row("m1", %{Message.user("context: 13k tokens") | metadata: %{"meter" => true}})
+      history = Transcript.from_history([meter], 80, 20, true)
+      live = Transcript.replace_open(Transcript.from_history([], 80, 20, true), meter)
+
+      for t <- [history, live], do: assert(t.entries == [])
+    end
+
     test "keeps a user row without job metadata as a user entry" do
       user = row("u1", Message.user("[job j1 finished: exit 0]\nout"))
       history = Transcript.from_history([user], 80, 20, true)

@@ -47,6 +47,8 @@ defmodule Yach.Settings do
     {"tools.output_max_lines", :pos_integer, 2000, "lines kept from a tool's output"},
     {"tools.output_max_bytes", :pos_integer, 50_000, "bytes kept from a tool's output"},
     {"tools.codemode", :boolean, false, "offer the codemode script tool"},
+    {"tools.hide_secret_env", :boolean, false,
+     "drop *KEY*, *SECRET* and *TOKEN* environment variables from shell commands"},
     {"jobs.timeout", :duration, :timer.minutes(30),
      "deadline of a background job; applies to sessions started afterwards"},
     {"model.retries", :non_neg_integer, 3,

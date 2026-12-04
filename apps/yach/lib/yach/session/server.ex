@@ -1476,7 +1476,7 @@ defmodule Yach.Session.Server do
   defp request_model(data) do
     data = %{data | steps: data.steps + 1}
     {line, tool_choice} = budget_decoration(data)
-    data = persist_budget_line(data, line)
+    data = persist_budget_line(data, line, meter_line(data))
     server = self()
     stream_ref = make_ref()
     stream = &send(server, {:chunk, stream_ref, &1})
@@ -1651,15 +1651,45 @@ defmodule Yach.Session.Server do
   # The step line is persisted so every request extends the previous one's
   # prefix: a trailing unpersisted line would end each Anthropic cache entry
   # on text the next request never repeats. A retry that already ends on the
-  # same line does not add it again.
-  defp persist_budget_line(data, nil), do: data
+  # same line does not add it again. The meter rides on the same row, or on a
+  # "meter" row of its own, which clients hide.
+  defp persist_budget_line(data, nil, nil), do: data
 
-  defp persist_budget_line(data, text) do
+  defp persist_budget_line(data, step, meter) do
+    {text, key} =
+      case {step, meter} do
+        {nil, meter} -> {meter, "meter"}
+        {step, nil} -> {step, "budget"}
+        {step, meter} -> {step <> "; " <> meter, "budget"}
+      end
+
     case List.last(Compaction.model_view(data.history)) do
-      %{message: %{metadata: %{"budget" => true}, content: ^text}} -> data
-      _ -> persist(data, %{Sycophant.Message.user(text) | metadata: %{"budget" => true}})
+      %{message: %{metadata: %{^key => true}, content: ^text}} -> data
+      _ -> persist(data, %{Sycophant.Message.user(text) | metadata: %{key => true}})
     end
   end
+
+  # What the model knows of its own context, so it can decide when to trim or
+  # delegate. It follows tool results only, so a typed prompt stays the last
+  # message, and starts at half the compaction threshold, when it matters.
+  # Status rows are left out of the size so a retry computes the same line,
+  # and nothing in it changes with time.
+  defp meter_line(%{history: history, session: %{model: model}}) do
+    rows = Enum.reject(history, &(&1.message.metadata["meter"] || &1.message.metadata["budget"]))
+    threshold = Yach.Settings.get("compaction.threshold")
+
+    with %{message: %{role: :tool_result}} <- List.last(rows),
+         size when is_integer(size) <- Compaction.context_size(rows, model),
+         window when is_integer(window) <- Yach.Models.context_window(model),
+         true <- size >= threshold / 2 * window do
+      "context: #{kilo(size)} of #{kilo(window)} tokens (#{round(size * 100 / window)}%), " <>
+        "compaction at #{round(threshold * 100)}%"
+    else
+      _ -> nil
+    end
+  end
+
+  defp kilo(tokens), do: "#{div(tokens + 500, 1_000)}k"
 
   defp max_turns(%{agent_config: %{"max_turns" => max_turns}}), do: max_turns
   defp max_turns(_session), do: nil
@@ -1748,25 +1778,38 @@ defmodule Yach.Session.Server do
   defp start_tool_tasks(data, calls, snapshot) do
     session = data.session
 
-    timeout =
-      Yach.Hooks.budget(snapshot, "before_tool_call") + tool_hook_budget(data) + data.tool_timeout
+    base = Yach.Hooks.budget(snapshot, "before_tool_call") + tool_hook_budget(data)
 
-    context = tool_context(data, timeout)
+    started =
+      Enum.map(calls, fn call ->
+        timeout = base + call_timeout(call, data.tool_timeout)
+        context = tool_context(data, timeout)
 
-    pending =
-      Map.new(calls, fn call ->
         task =
           Task.Supervisor.async_nolink(data.tasks, fn ->
             run_tool(call, context, snapshot, session)
           end)
 
         broadcast(data, :tool_call_started, %{tool_call: call})
-        {task.ref, {call, task.pid}}
+        {task, call, timeout}
       end)
 
-    actions = for call <- calls, do: {{:timeout, call.id}, timeout, {:tool_timeout, timeout}}
+    pending = Map.new(started, fn {task, call, _} -> {task.ref, {call, task.pid}} end)
+
+    actions =
+      for {_task, call, timeout} <- started,
+          do: {{:timeout, call.id}, timeout, {:tool_timeout, timeout}}
+
     {%{data | pending: Map.merge(data.pending, pending)}, actions}
   end
+
+  # A bash call's own `timeout_s` runs on top of the session deadline, which
+  # still covers the permission check before the command starts.
+  defp call_timeout(%{name: "bash", arguments: %{"timeout_s" => seconds}}, timeout)
+       when is_integer(seconds) and seconds > 0,
+       do: timeout + seconds * 1_000
+
+  defp call_timeout(_call, timeout), do: timeout
 
   defp tool_context(%{session: session} = data, timeout) do
     data

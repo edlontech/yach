@@ -5,6 +5,9 @@ defmodule Yach.Tool.Output do
   and summaries usually are. A leading note says how much was dropped.
   """
 
+  # NOTE: saved outputs are never pruned; `~/.yach/tmp` is safe to delete.
+  @saved_dir [".yach", "tmp", "output"]
+
   @doc "The line and byte limits."
   @spec limits() :: {pos_integer(), pos_integer()}
   def limits,
@@ -14,9 +17,13 @@ defmodule Yach.Tool.Output do
   @spec size() :: String.t()
   def size, do: "#{div(elem(limits(), 1), 1000)}KB"
 
-  @doc "Keeps the last lines of `output` within the limits."
-  @spec tail(String.t()) :: String.t()
-  def tail(output) do
+  @doc """
+  Keeps the last lines of `output` within the limits. With `save: true`, a
+  cut output is also written in full under `~/.yach/tmp/output`, and the
+  leading note gives its path.
+  """
+  @spec tail(String.t(), keyword()) :: String.t()
+  def tail(output, opts \\ []) do
     lines = String.split(output, ~r/(?<=\n)/, trim: true)
     total = length(lines)
     {max_lines, max_bytes} = limits()
@@ -25,7 +32,22 @@ defmodule Yach.Tool.Output do
     if length(kept) == total,
       do: output,
       else:
-        "[output truncated: showing last #{length(kept)} of #{total} lines]\n" <> Enum.join(kept)
+        "[output truncated: showing last #{length(kept)} of #{total} lines#{save(output, opts)}]\n" <>
+          Enum.join(kept)
+  end
+
+  defp save(output, opts) do
+    home = Application.get_env(:yach, :plugins_home) || System.user_home!()
+    name = "#{System.os_time(:millisecond)}-#{System.unique_integer([:positive])}.txt"
+    path = Path.join([home | @saved_dir] ++ [name])
+
+    with true <- Keyword.get(opts, :save, false),
+         :ok <- File.mkdir_p(Path.dirname(path)),
+         :ok <- File.write(path, output) do
+      "; full output: #{path}"
+    else
+      _ -> ""
+    end
   end
 
   defp take([line | rest], limit, max, bytes, acc)

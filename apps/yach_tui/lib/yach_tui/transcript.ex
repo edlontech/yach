@@ -163,6 +163,7 @@ defmodule YachTui.Transcript do
   def replace_open(t, %{id: id, message: message} = row) do
     cond do
       Enum.any?(t.entries, &(&1.row_id == id)) -> t
+      message.metadata["meter"] -> t
       message.role == :user -> append(t, user_entry(row))
       message.role == :assistant -> replace_assistant(t, id, assistant_text(message.content))
       true -> t
@@ -517,6 +518,9 @@ defmodule YachTui.Transcript do
   end
 
   defp append(t, entry), do: follow(%{t | entries: t.entries ++ [measure(entry, t)]})
+
+  # The model's context meter; the footer already shows it to the user.
+  defp history_entry(%{message: %{metadata: %{"meter" => true}}}, acc), do: acc
 
   defp history_entry(%{message: %{role: :user}} = row, acc),
     do: [user_entry(row) | acc]

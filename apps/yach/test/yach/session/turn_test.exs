@@ -216,6 +216,32 @@ defmodule Yach.Session.TurnTest do
   end
 
   @tag :tmp_dir
+  test "a bash timeout_s extends the tool deadline", %{tmp_dir: cwd} do
+    call = %Sycophant.ToolCall{
+      id: "long-call",
+      name: "bash",
+      arguments: %{"command" => "sleep 0.5; echo done", "timeout_s" => 5}
+    }
+
+    Mimic.expect(Sycophant, :generate_text, 2, fn model, messages, _opts ->
+      if List.last(messages).role == :user,
+        do: response(model, messages, nil, [call]),
+        else: response(model, messages, "finished")
+    end)
+
+    id = start_session(cwd: cwd, tool_timeout: 200)
+    assert :ok = Session.prompt(id, "wait")
+
+    assert_receive %Yach.Event{
+                     type: :tool_call_finished,
+                     data: %{result: {:ok, "done\n"}}
+                   },
+                   2_000
+
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+  end
+
+  @tag :tmp_dir
   test "a killed tool task becomes a failed result and a later prompt still works", %{
     tmp_dir: cwd
   } do

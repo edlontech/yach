@@ -14,11 +14,43 @@ defmodule Yach.Tools.BashTest do
   end
 
   @tag :tmp_dir
-  test "keeps only the tail of long output", %{tmp_dir: cwd} do
+  test "keeps only the tail of long output and saves the whole of it", %{tmp_dir: cwd} do
     ctx = %{session_id: "s", tool_call_id: "c", cwd: cwd}
     assert {:ok, out} = Bash.call(%{"command" => "seq 1 2500"}, ctx)
-    assert String.starts_with?(out, "[output truncated: showing last 2000 of 2500 lines]\n501\n")
+
+    assert [_, path] =
+             Regex.run(
+               ~r/\A\[output truncated: showing last 2000 of 2500 lines; full output: (.+)\]\n501\n/,
+               out
+             )
+
     assert String.ends_with?(out, "2500\n")
+    assert File.read!(path) == Enum.map_join(1..2500, &"#{&1}\n")
+    File.rm!(path)
+  end
+
+  @tag :tmp_dir
+  test "timeout_s kills the command's process tree and keeps its output", %{tmp_dir: cwd} do
+    ctx = %{session_id: "s", tool_call_id: "c", cwd: cwd}
+    command = "echo started; sleep 30 & echo $! > pid; wait"
+
+    assert {:ok, "started\n\n[killed after 1s timeout]"} =
+             Bash.call(%{"command" => command, "timeout_s" => 1}, ctx)
+
+    sleep = cwd |> Path.join("pid") |> File.read!() |> String.trim()
+    assert wait_for(fn -> not alive?(sleep) end)
+  end
+
+  @tag :tmp_dir
+  test "rejects a bad timeout_s without running the command", %{tmp_dir: cwd} do
+    ctx = %{session_id: "s", tool_call_id: "c", cwd: cwd}
+
+    for bad <- [0, -1, 1.5, "10"] do
+      assert {:error, "timeout_s must be" <> _} =
+               Bash.call(%{"command" => "touch ran", "timeout_s" => bad}, ctx)
+    end
+
+    refute File.exists?(Path.join(cwd, "ran"))
   end
 
   @tag :tmp_dir

@@ -146,6 +146,47 @@ defmodule Yach.Session.BudgetTest do
     assert_receive %Yach.Event{type: :turn_finished}, 2_000
   end
 
+  test "a meter row follows tool results once context passes half the threshold", ctx do
+    owner = self()
+    counter = :counters.new(1, [])
+
+    Mimic.stub(Sycophant, :generate_text, fn model, messages, opts ->
+      :counters.add(counter, 1, 1)
+      n = :counters.get(counter, 1)
+      send(owner, {:request, messages, opts})
+      calls = if n <= 2, do: [bash(n)], else: []
+      assistant = %Sycophant.Message{role: :assistant, content: "done", tool_calls: calls}
+      input = if n == 1, do: 1_000, else: 60_000
+
+      {:ok,
+       %Sycophant.Response{
+         model: model,
+         text: "done",
+         tool_calls: calls,
+         usage: %Sycophant.Usage{input_tokens: input, output_tokens: 500},
+         context: %Sycophant.Context{messages: messages ++ [assistant]}
+       }}
+    end)
+
+    {:ok, id} = Sessions.start(model: "openai:gpt-4o-mini", cwd: ctx.cwd, mode: :yolo)
+    on_exit(fn -> Sessions.stop(id) end)
+    :ok = Session.subscribe(id)
+    :ok = Session.prompt(id, "work")
+
+    assert_receive {:request, first, _}, 2_000
+    assert List.last(first).content == "work"
+    assert_receive {:request, second, _}, 2_000
+    assert %{role: :tool_result} = List.last(second)
+    assert_receive {:request, third, _}, 2_000
+    meter = "context: 61k of 128k tokens (47%), compaction at 80%"
+    assert %{role: :user, content: ^meter} = List.last(third)
+    assert starts_with?(third, second)
+    assert_receive %Yach.Event{type: :turn_finished}, 2_000
+
+    rows = for %{message: %{metadata: %{"meter" => true}}} = row <- Session.history(id), do: row
+    assert [%{message: %{content: ^meter}}] = rows
+  end
+
   defp assert_step(n, line, tool_choice) do
     assert_receive {:request, messages, opts}, 2_000, "missing request #{n}"
     assert %{role: :user, content: ^line} = List.last(messages)

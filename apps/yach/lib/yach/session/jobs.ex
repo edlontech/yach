@@ -292,6 +292,8 @@ defmodule Yach.Session.Jobs do
   @doc """
   Opens `sh -c command` in `cwd` on a port owned by the caller, with stdin
   closed and stderr merged into stdout. Returns the port and the shell's OS pid.
+  With the `tools.hide_secret_env` setting on, variables whose name contains
+  KEY, SECRET or TOKEN are left out of the command's environment.
   """
   @spec open_shell(String.t(), Path.t()) :: {port(), non_neg_integer() | nil}
   def open_shell(command, cwd) do
@@ -303,12 +305,26 @@ defmodule Yach.Session.Jobs do
         :use_stdio,
         :hide,
         args: ["-c", "(#{command}\n) </dev/null"],
-        cd: cwd
+        cd: cwd,
+        env: hidden_env()
       ])
 
     case Port.info(port, :os_pid) do
       {:os_pid, os_pid} -> {port, os_pid}
       nil -> {port, nil}
+    end
+  end
+
+  # Not a security boundary: it keeps keys out of command output the model
+  # reads, for people who ask for that.
+  defp hidden_env do
+    if Yach.Settings.get("tools.hide_secret_env") do
+      for {name, _value} <- System.get_env(),
+          upper = String.upcase(name),
+          Enum.any?(~w(KEY SECRET TOKEN), &String.contains?(upper, &1)),
+          do: {String.to_charlist(name), false}
+    else
+      []
     end
   end
 
