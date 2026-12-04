@@ -16,6 +16,7 @@ defmodule Yach.Panels do
 
   alias Yach.Panel
   alias Yach.ProjectTrust
+  alias Yach.Repo
   alias Yach.Store
 
   @type entry :: %{structure: Panel.structure(), scope: :global | :project | :plugin}
@@ -24,14 +25,7 @@ defmodule Yach.Panels do
   @spec define(Path.t(), :global | :project, Panel.structure()) :: :ok | {:error, String.t()}
   def define(cwd, scope, structure) do
     with {:ok, scope_key} <- scope_key(cwd, scope),
-         {:ok, _row} <-
-           Store.upsert_panel_structure(%{
-             scope_key: scope_key,
-             name: structure["name"],
-             title: structure["title"],
-             instruction: structure["instruction"],
-             fields: structure["fields"]
-           }) do
+         {:ok, :ok} <- Repo.transact(fn -> store_definition(scope_key, structure) end) do
       :ok
     else
       {:error, %Ecto.Changeset{} = changeset} ->
@@ -42,16 +36,53 @@ defmodule Yach.Panels do
     end
   end
 
-  @doc "Deletes a saved definition in `scope`, leaving active panels unchanged."
+  defp store_definition(scope_key, structure) do
+    name = structure["name"]
+
+    with {:ok, _row} <-
+           Store.upsert_panel_structure(%{
+             scope_key: scope_key,
+             name: name,
+             title: structure["title"],
+             instruction: structure["instruction"],
+             fields: structure["fields"],
+             source: structure["source"],
+             actions: structure["actions"]
+           }) do
+      kept = Enum.map(Panel.calls(structure), &Panel.digest/1)
+      {:ok, Store.prune_panel_grants(grant_projects(scope_key), name, kept)}
+    end
+  end
+
+  @doc "Deletes a saved definition in `scope`, leaving active panel snapshots unchanged."
   @spec delete(Path.t(), :global | :project, String.t()) :: :ok | {:error, String.t()}
   def delete(cwd, scope, name) do
     with {:ok, scope_key} <- scope_key(cwd, scope),
-         :ok <- Store.delete_panel_structure(scope_key, name) do
+         {:ok, :ok} <- Repo.transact(fn -> delete_definition(scope_key, name) end) do
       :ok
     else
-      :error -> {:error, "no #{scope} structure named #{name}"}
+      {:error, :not_found} -> {:error, "no #{scope} structure named #{name}"}
       {:error, reason} -> {:error, reason}
     end
+  end
+
+  defp delete_definition(scope_key, name) do
+    case Store.delete_panel_structure(scope_key, name) do
+      :ok -> {:ok, Store.prune_panel_grants(grant_projects(scope_key), name, [])}
+      :error -> {:error, :not_found}
+    end
+  end
+
+  @doc "Whether `call` for `name` has been approved in the project at `cwd`."
+  @spec granted?(Path.t(), String.t(), Panel.call()) :: boolean()
+  def granted?(cwd, name, call) do
+    Store.panel_grant?(ProjectTrust.scope_key(cwd), name, Panel.digest(call))
+  end
+
+  @doc "Records approval of `call` for `name` in the project at `cwd`."
+  @spec grant(Path.t(), String.t(), Panel.call()) :: :ok
+  def grant(cwd, name, call) do
+    Store.put_panel_grant(ProjectTrust.scope_key(cwd), name, Panel.digest(call))
   end
 
   @doc "The structures visible from `cwd`, sorted by name."
@@ -71,11 +102,14 @@ defmodule Yach.Panels do
 
   @doc """
   The panels of plugin `id`'s wire `manifest` as structures, or the first
-  invalid one. The host checks them when it installs the plugin.
+  invalid one. The host checks them when it installs the plugin. Plugin
+  panels ignore `"source"` and `"actions"`.
   """
   @spec plugin_structures(String.t(), map()) :: {:ok, [Panel.structure()]} | {:error, String.t()}
   def plugin_structures(id, manifest) do
     Enum.reduce_while(manifest["panels"], {:ok, []}, fn entry, {:ok, acc} ->
+      entry = if is_map(entry), do: Map.drop(entry, ["source", "actions"]), else: entry
+
       case Panel.structure(entry) do
         {:ok, structure} ->
           own = %{
@@ -109,16 +143,24 @@ defmodule Yach.Panels do
   end
 
   defp entry(row) do
-    %{
-      scope: if(row.scope_key == "global", do: :global, else: :project),
-      structure: %{
-        "name" => row.name,
-        "title" => row.title,
-        "instruction" => row.instruction,
-        "fields" => row.fields
-      }
+    structure = %{
+      "name" => row.name,
+      "title" => row.title,
+      "instruction" => row.instruction,
+      "fields" => row.fields
     }
+
+    structure =
+      Enum.reduce([{"source", row.source}, {"actions", row.actions}], structure, fn
+        {_key, nil}, acc -> acc
+        {key, value}, acc -> Map.put(acc, key, value)
+      end)
+
+    %{scope: if(row.scope_key == "global", do: :global, else: :project), structure: structure}
   end
+
+  defp grant_projects("global"), do: :all
+  defp grant_projects(project_key), do: [project_key]
 
   defp scope_key(_cwd, :global), do: {:ok, "global"}
 

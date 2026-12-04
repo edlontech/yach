@@ -1,8 +1,8 @@
 defmodule Yach.Store.PanelStructure do
   @moduledoc """
   One reusable panel structure in one scope: its title, the instruction the
-  model keeps it by, and its typed fields as `Yach.Panel.structure/1` returns
-  them.
+  model keeps it by, its typed fields, and optional source and actions as
+  `Yach.Panel.structure/1` returns them.
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -14,19 +14,21 @@ defmodule Yach.Store.PanelStructure do
     field :title, :string
     field :instruction, :string
     field :fields, {:array, :map}
+    field :source, :map
+    field :actions, {:array, :map}
     field :updated_at, :utc_datetime_usec
   end
 
   @type t :: %__MODULE__{}
 
-  @fields [:scope_key, :name, :title, :instruction, :fields]
+  @required_fields [:scope_key, :name, :title, :instruction, :fields]
 
   @doc "Validates and timestamps a structure change."
   @spec changeset(t(), map()) :: Ecto.Changeset.t()
   def changeset(structure, attrs) do
     structure
-    |> cast(attrs, @fields, empty_values: [])
-    |> validate_required(@fields)
+    |> cast(attrs, @required_fields ++ [:source, :actions], empty_values: [])
+    |> validate_required(@required_fields)
     |> put_change(:updated_at, DateTime.utc_now())
   end
 end

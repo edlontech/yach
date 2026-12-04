@@ -83,6 +83,32 @@ defmodule Yach.PanelsTest do
     assert {:error, "panel build: " <> _} = Panels.plugin_structures("ci", bad)
   end
 
+  test "plugin structures discard manifest sources and actions" do
+    board =
+      structure("board", "Board")
+      |> Map.put("source", %{"tool" => "test_status", "arguments" => %{}, "interval" => 30})
+      |> Map.put("actions", [
+        %{"name" => "refresh", "label" => "Refresh", "tool" => "test_status", "arguments" => %{}}
+      ])
+
+    assert {:ok, [%{"name" => "ci/board"} = panel]} =
+             Panels.plugin_structures("ci", %{"panels" => [board]})
+
+    refute Map.has_key?(panel, "source")
+    refute Map.has_key?(panel, "actions")
+  end
+
+  for {label, source} <- [{"null", nil}, {"disallowed", %{"tool" => "codemode"}}] do
+    test "plugin structures ignore a #{label} manifest source" do
+      board = Map.put(structure("board", "Board"), "source", unquote(Macro.escape(source)))
+
+      assert {:ok, [%{"name" => "ci/board"} = panel]} =
+               Panels.plugin_structures("ci", %{"panels" => [board]})
+
+      refute Map.has_key?(panel, "source")
+    end
+  end
+
   test "deleting a project structure leaves the same-named global structure", %{tmp_dir: cwd} do
     :ok = ProjectTrust.grant(cwd)
     :ok = Panels.define(cwd, :global, structure("board", "Global board"))
@@ -106,6 +132,102 @@ defmodule Yach.PanelsTest do
 
     :ok = ProjectTrust.grant(cwd)
     assert {:ok, %{"title" => "Project board"}} = Panels.fetch(cwd, "board")
+  end
+
+  test "a global structure's grant is specific to the project, even without trust", %{
+    tmp_dir: cwd
+  } do
+    other = Path.join(cwd, "other")
+    File.mkdir_p!(other)
+    call = %{"tool" => "test_status", "arguments" => %{}}
+    board = Map.put(structure("board", "Board"), "source", Map.put(call, "interval", 30))
+    assert :ok = Panels.define(cwd, :global, board)
+
+    refute Panels.granted?(cwd, "board", call)
+    assert :ok = Panels.grant(cwd, "board", call)
+    assert Panels.granted?(cwd, "board", call)
+    refute Panels.granted?(other, "board", call)
+  end
+
+  test "project redefinition keeps unchanged calls and removes stale grants only in that project",
+       %{tmp_dir: cwd} do
+    other = Path.join(cwd, "other")
+    File.mkdir_p!(other)
+    :ok = ProjectTrust.grant(cwd)
+    old_call = %{"tool" => "test_status", "arguments" => %{"branch" => "main"}}
+    new_call = %{old_call | "arguments" => %{"branch" => "dev"}}
+    board = Map.put(structure("board", "Board"), "source", Map.put(old_call, "interval", 30))
+    assert :ok = Panels.define(cwd, :project, board)
+    assert :ok = Panels.grant(cwd, "board", old_call)
+    assert :ok = Panels.grant(other, "board", old_call)
+
+    assert :ok = Panels.define(cwd, :project, board)
+    assert Panels.granted?(cwd, "board", old_call)
+
+    assert :ok =
+             Panels.define(cwd, :project, %{board | "source" => Map.put(new_call, "interval", 30)})
+
+    refute Panels.granted?(cwd, "board", old_call)
+    assert Panels.granted?(other, "board", old_call)
+  end
+
+  test "global redefinition prunes stale grants in every project", %{tmp_dir: cwd} do
+    other = Path.join(cwd, "other")
+    File.mkdir_p!(other)
+    call = %{"tool" => "test_status", "arguments" => %{}}
+    board = structure("board", "Board")
+
+    assert :ok =
+             Panels.define(cwd, :global, Map.put(board, "source", Map.put(call, "interval", 30)))
+
+    assert :ok = Panels.grant(cwd, "board", call)
+    assert :ok = Panels.grant(other, "board", call)
+
+    assert :ok = Panels.define(cwd, :global, board)
+    refute Panels.granted?(cwd, "board", call)
+    refute Panels.granted?(other, "board", call)
+  end
+
+  test "delete prunes the name's grants in the deleted scope", %{tmp_dir: cwd} do
+    other = Path.join(cwd, "other")
+    File.mkdir_p!(other)
+    :ok = ProjectTrust.grant(cwd)
+    call = %{"tool" => "test_status", "arguments" => %{}}
+    board = Map.put(structure("board", "Board"), "source", Map.put(call, "interval", 30))
+    assert :ok = Panels.define(cwd, :global, board)
+    assert :ok = Panels.define(cwd, :project, board)
+    assert :ok = Panels.grant(cwd, "board", call)
+    assert :ok = Panels.grant(other, "board", call)
+
+    assert :ok = Panels.delete(cwd, :project, "board")
+    refute Panels.granted?(cwd, "board", call)
+    assert Panels.granted?(other, "board", call)
+
+    assert :ok = Panels.delete(cwd, :global, "board")
+    refute Panels.granted?(other, "board", call)
+  end
+
+  test "fetch returns stored source and actions only when set", %{tmp_dir: cwd} do
+    board = structure("board", "Board")
+    source = %{"tool" => "test_status", "arguments" => %{}, "interval" => 30}
+
+    actions = [
+      %{"name" => "refresh", "label" => "Refresh", "tool" => "test_status", "arguments" => %{}}
+    ]
+
+    assert :ok =
+             Panels.define(
+               cwd,
+               :global,
+               Map.merge(board, %{"source" => source, "actions" => actions})
+             )
+
+    assert {:ok, %{"source" => ^source, "actions" => ^actions}} = Panels.fetch(cwd, "board")
+
+    assert :ok = Panels.define(cwd, :global, board)
+    assert {:ok, fetched} = Panels.fetch(cwd, "board")
+    refute Map.has_key?(fetched, "source")
+    refute Map.has_key?(fetched, "actions")
   end
 
   test "fetch of an unknown name is :error", %{tmp_dir: cwd} do

@@ -27,6 +27,23 @@ defmodule Yach.Store.PanelsTest do
     assert Store.list_panel_structures(["project:/other"]) == []
   end
 
+  test "optional source and actions are stored and cleared when omitted on replacement" do
+    attrs = structure("board", "Board")
+    source = %{"tool" => "test_status", "arguments" => %{}, "interval" => 30}
+
+    actions = [
+      %{"name" => "refresh", "label" => "Refresh", "tool" => "test_status", "arguments" => %{}}
+    ]
+
+    assert {:ok, _} =
+             Store.upsert_panel_structure(Map.merge(attrs, %{source: source, actions: actions}))
+
+    assert [%{source: ^source, actions: ^actions}] = Store.list_panel_structures(["global"])
+
+    assert {:ok, _} = Store.upsert_panel_structure(attrs)
+    assert [%{source: nil, actions: nil}] = Store.list_panel_structures(["global"])
+  end
+
   test "session panels list in position order, upsert replaces and delete removes" do
     row = fn name, position, values ->
       %{

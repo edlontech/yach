@@ -5,6 +5,7 @@ defmodule Yach.Store do
   alias Yach.Repo
   alias Yach.Store.McpCatalog
   alias Yach.Store.Message
+  alias Yach.Store.PanelGrant
   alias Yach.Store.PanelStructure
   alias Yach.Store.PluginInstall
   alias Yach.Store.Session
@@ -177,6 +178,37 @@ defmodule Yach.Store do
       {0, _} -> :error
       {1, _} -> :ok
     end
+  end
+
+  @doc "Records approval for a panel call; approving it again is a no-op."
+  @spec put_panel_grant(String.t(), String.t(), String.t()) :: :ok
+  def put_panel_grant(project_key, name, digest) do
+    %PanelGrant{}
+    |> PanelGrant.changeset(%{project_key: project_key, name: name, digest: digest})
+    |> Repo.insert!(on_conflict: :nothing, conflict_target: [:project_key, :name, :digest])
+
+    :ok
+  end
+
+  @doc "Whether the exact panel call has been approved in the project."
+  @spec panel_grant?(String.t(), String.t(), String.t()) :: boolean()
+  def panel_grant?(project_key, name, digest) do
+    Repo.exists?(
+      from g in PanelGrant,
+        where: g.project_key == ^project_key and g.name == ^name and g.digest == ^digest
+    )
+  end
+
+  @doc "Removes grants for `name` outside the kept digests in the selected projects."
+  @spec prune_panel_grants([String.t()] | :all, String.t(), [String.t()]) :: :ok
+  def prune_panel_grants(project_keys, name, kept) do
+    query = from g in PanelGrant, where: g.name == ^name and g.digest not in ^kept
+
+    query =
+      if project_keys == :all, do: query, else: where(query, [g], g.project_key in ^project_keys)
+
+    Repo.delete_all(query)
+    :ok
   end
 
   @doc "The panels active in root session `session_id`, in strip order."
