@@ -22,6 +22,12 @@ defmodule Yach.Panel do
   @type structure :: %{String.t() => term()}
   @type t :: %{String.t() => term()}
 
+  @typedoc ~S|A tool call: `%{"tool" => String.t(), "arguments" => map()}`.|
+  @type call :: %{String.t() => String.t() | map()}
+
+  @typedoc ~S|A source: `%{"tool" => String.t(), "arguments" => map(), "interval" => pos_integer()}`.|
+  @type source :: %{String.t() => String.t() | map() | pos_integer()}
+
   @name ~r/^[a-z][a-z0-9_-]{0,31}$/
   @types ~w(text number status progress list gauge sparkline bar_chart table)
   @statuses ~w(ok warn fail pending)
@@ -37,8 +43,9 @@ defmodule Yach.Panel do
   @doc """
   Validates a `define` request and returns the structure to store, with every
   field carrying `"label"` (defaulting to its name) and `"unit"` (`nil` unless
-  given on a `number`), and table fields their `"columns"`. Errors name the
-  offending part.
+  given on a `number`), and table fields their `"columns"`. An optional
+  `"source"` defaults to empty arguments and a 30-second interval. Errors
+  name the offending part.
   """
   @spec structure(map()) :: {:ok, structure()} | {:error, String.t()}
   def structure(args) when is_map(args) do
@@ -46,11 +53,67 @@ defmodule Yach.Panel do
          {:ok, title} <- bounded(args["title"], "title", 60, required: true),
          {:ok, instruction} <- bounded(args["instruction"] || "", "instruction", 500),
          {:ok, fields} <- fields(args["fields"]) do
-      {:ok, %{"name" => name, "title" => title, "instruction" => instruction, "fields" => fields}}
+      structure = %{
+        "name" => name,
+        "title" => title,
+        "instruction" => instruction,
+        "fields" => fields
+      }
+
+      source(structure, Map.fetch(args, "source"))
     end
   end
 
   def structure(_args), do: {:error, "definition must be an object"}
+
+  defp source(structure, :error), do: {:ok, structure}
+
+  defp source(structure, {:ok, source}) when is_non_struct_map(source) do
+    arguments = Map.get(source, "arguments", %{})
+    interval = Map.get(source, "interval", 30)
+
+    with {:ok, tool} <- bounded(source["tool"], "source tool:", :infinity, required: true) do
+      cond do
+        tool in ~w(codemode agents panel ask_user_question) ->
+          {:error, "source tool: #{tool} is not allowed"}
+
+        not is_non_struct_map(arguments) ->
+          {:error, "source arguments: must be an object"}
+
+        not is_integer(interval) or interval not in 5..3600 ->
+          {:error, "source interval: must be an integer from 5 to 3600 seconds"}
+
+        true ->
+          {:ok,
+           Map.put(structure, "source", %{
+             "tool" => tool,
+             "arguments" => arguments,
+             "interval" => interval
+           })}
+      end
+    end
+  end
+
+  defp source(_structure, {:ok, _source}), do: {:error, "source: must be an object"}
+
+  @doc "The tool call configured by the structure's source, if any."
+  @spec calls(structure()) :: [call()]
+  def calls(%{"source" => %{"tool" => tool, "arguments" => arguments}}),
+    do: [%{"tool" => tool, "arguments" => arguments}]
+
+  def calls(_structure), do: []
+
+  @doc "The lowercase SHA-256 digest of the tool and arguments as JSON with sorted keys."
+  @spec digest(call()) :: String.t()
+  def digest(%{"tool" => tool, "arguments" => arguments}) do
+    json = JSON.encode!([tool, arguments], &encode_sorted/2)
+    :sha256 |> :crypto.hash(json) |> Base.encode16(case: :lower)
+  end
+
+  defp encode_sorted(value, encoder) when is_non_struct_map(value),
+    do: value |> Enum.sort() |> :json.encode_key_value_list(encoder)
+
+  defp encode_sorted(value, encoder), do: JSON.protocol_encode(value, encoder)
 
   @doc "A panel for `structure` with no values set."
   @spec activate(structure()) :: t()
@@ -95,6 +158,15 @@ defmodule Yach.Panel do
 
   def set(_panel, _changes, _by), do: {:error, "values must be an object"}
 
+  @doc "Applies a source's JSON object as a field update from `source`."
+  @spec apply_output(t(), String.t()) :: {:ok, t()} | {:error, String.t()}
+  def apply_output(panel, output) do
+    case JSON.decode(output) do
+      {:ok, values} when is_map(values) -> set(panel, values, "source")
+      _ -> {:error, "source output is not a JSON object"}
+    end
+  end
+
   defp put_value(structure, values, name, value) do
     case Enum.find(structure["fields"], &(&1["name"] == name)) do
       nil ->
@@ -115,12 +187,13 @@ defmodule Yach.Panel do
   @doc """
   What a client draws for the panel: the title, every field in structure
   order with its label, type, value (`nil` when unset), the unit for numbers
-  and the columns for tables, and the last writer.
+  and the columns for tables, plus the last writer and source status.
   """
   @spec widget_line(t()) :: %{
           title: String.t(),
           fields: [%{label: String.t(), type: String.t(), value: term()}],
-          updated_by: String.t() | nil
+          updated_by: String.t() | nil,
+          source_status: String.t() | nil
         }
   def widget_line(%{"structure" => structure, "values" => values} = panel) do
     fields =
@@ -134,7 +207,12 @@ defmodule Yach.Panel do
         end
       end
 
-    %{title: structure["title"], fields: fields, updated_by: panel["updated_by"]}
+    %{
+      title: structure["title"],
+      fields: fields,
+      updated_by: panel["updated_by"],
+      source_status: panel["source_status"]
+    }
   end
 
   @doc """
@@ -161,7 +239,8 @@ defmodule Yach.Panel do
             &"#{&1["name"]} (#{&1["type"]}#{unit(&1)}#{columns(&1)})"
           )
 
-        ~s(- #{s["name"]} "#{escape(s["title"])}": #{escape(s["instruction"])}\n  fields: #{fields})
+        ~s(- #{s["name"]} "#{escape(s["title"])}": #{escape(s["instruction"])}\n  fields: #{fields}) <>
+          source_prompt(s["source"])
       end)
 
     """
@@ -179,15 +258,21 @@ defmodule Yach.Panel do
     """
   end
 
-  @doc ~S|The panel as the tool reports it: `name "Title": field=value, ...` with `-` for unset fields.|
+  defp source_prompt(%{"tool" => tool, "interval" => interval}),
+    do: "\n  refreshed by `#{escape(tool)}` every #{interval}s; do not set these fields"
+
+  defp source_prompt(nil), do: ""
+
+  @doc ~S|Reports `name "Title": field=value, ...` with `-` for unset fields and any source status at the end.|
   @spec describe(t()) :: String.t()
-  def describe(%{"structure" => structure, "values" => values}) do
+  def describe(%{"structure" => structure, "values" => values} = panel) do
     fields =
       Enum.map_join(structure["fields"], ", ", fn field ->
         "#{field["name"]}=#{format(field, values[field["name"]])}"
       end)
 
-    ~s(#{structure["name"]} "#{structure["title"]}": #{fields})
+    line = ~s(#{structure["name"]} "#{structure["title"]}": #{fields})
+    if status = panel["source_status"], do: line <> " (#{status})", else: line
   end
 
   defp format(_field, nil), do: "-"
@@ -322,9 +407,14 @@ defmodule Yach.Panel do
 
   defp bounded(value, what, max, opts) when is_binary(value) do
     cond do
-      opts[:required] && value == "" -> {:error, "#{what} must not be empty"}
-      String.length(value) > max -> {:error, "#{what} must be at most #{max} characters"}
-      true -> {:ok, value}
+      opts[:required] && value == "" ->
+        {:error, "#{what} must not be empty"}
+
+      max != :infinity and String.length(value) > max ->
+        {:error, "#{what} must be at most #{max} characters"}
+
+      true ->
+        {:ok, value}
     end
   end
 

@@ -73,6 +73,67 @@ defmodule Yach.PanelTest do
              Panel.structure(%{@definition | "fields" => fields})
   end
 
+  test "structure keeps an optional source and defaults its arguments and interval" do
+    assert {:ok, %{"source" => source}} =
+             Panel.structure(Map.put(@definition, "source", %{"tool" => "test_status"}))
+
+    assert source == %{"tool" => "test_status", "arguments" => %{}, "interval" => 30}
+
+    assert {:ok, structure} = Panel.structure(@definition)
+    refute Map.has_key?(structure, "source")
+  end
+
+  test "structure rejects invalid source settings" do
+    define = &Panel.structure(Map.put(@definition, "source", &1))
+
+    for interval <- [4, 3601, 5.0, nil] do
+      assert {:error, "source interval:" <> _} =
+               define.(%{"tool" => "test_status", "interval" => interval})
+    end
+
+    for interval <- [5, 3600] do
+      assert {:ok, %{"source" => %{"interval" => ^interval}}} =
+               define.(%{"tool" => "test_status", "interval" => interval})
+    end
+
+    for tool <- ["codemode", "agents", "panel", "ask_user_question", "", nil, 1] do
+      assert {:error, "source tool:" <> _} = define.(%{"tool" => tool})
+    end
+
+    assert {:error, "source arguments:" <> _} =
+             define.(%{"tool" => "test_status", "arguments" => []})
+
+    assert {:error, "source:" <> _} = define.(nil)
+  end
+
+  test "calls returns the source's tool and arguments without its interval" do
+    call = %{"tool" => "test_status", "arguments" => %{"suite" => "unit"}}
+    assert {:ok, structure} = Panel.structure(Map.put(@definition, "source", call))
+    assert Panel.calls(structure) == [call]
+
+    assert {:ok, structure} = Panel.structure(@definition)
+    assert Panel.calls(structure) == []
+  end
+
+  test "digest signs the tool and arguments as JSON with recursively sorted keys" do
+    args = %{"a" => 1, "b" => %{"x" => 1, "y" => 2}}
+    reordered = Enum.into([{"b", Enum.into([{"y", 2}, {"x", 1}], %{})}, {"a", 1}], %{})
+    call = %{"tool" => "test_status", "arguments" => args}
+    digest = Panel.digest(call)
+
+    assert digest == "e64e7c07b34156fb5f3f5cff2ad256af377c076b810afa4059a42713162dcc5c"
+    assert digest == Panel.digest(%{call | "arguments" => reordered})
+    refute digest == Panel.digest(%{call | "arguments" => put_in(args["b"]["x"], 2)})
+    refute digest == Panel.digest(%{call | "tool" => "other"})
+
+    keys = for i <- 101..133, do: "key#{i}"
+    nested = %{"array" => [Map.new(keys, &{&1, 0})]}
+    json = ~s(["test_status",{"array":[{#{Enum.map_join(keys, ",", &~s("#{&1}":0))}}]}])
+
+    assert Panel.digest(%{call | "arguments" => nested}) ==
+             Base.encode16(:crypto.hash(:sha256, json), case: :lower)
+  end
+
   test "set casts every type and clears with nil" do
     values = %{
       "suite" => "ok",
@@ -124,6 +185,41 @@ defmodule Yach.PanelTest do
              Panel.set(panel, %{}, "b")
 
     assert {:error, "values must be an object"} = Panel.set(panel, "x", "b")
+  end
+
+  test "apply_output applies a JSON object as the source writer" do
+    panel = panel()
+
+    assert {:ok, %{"values" => %{"suite" => "ok"}, "updated_by" => "source"}} =
+             Panel.apply_output(panel, ~s({"suite":"ok"}))
+
+    for output <- ["[1]", "not json"] do
+      assert {:error, "source output is not a JSON object"} = Panel.apply_output(panel, output)
+    end
+  end
+
+  test "apply_output with one unknown field changes nothing" do
+    assert {:ok, panel} = Panel.set(panel(), %{"suite" => "warn"}, "root")
+    assert {:error, _} = Panel.apply_output(panel, ~s({"suite":"ok","bogus":1}))
+    assert %{"values" => %{"suite" => "warn"}, "updated_by" => "root"} = panel
+  end
+
+  test "sourced panels show refresh instructions and surface their status" do
+    source = %{"tool" => "test_status", "interval" => 15, "arguments" => %{"id" => "private-id"}}
+    assert {:ok, structure} = Panel.structure(Map.put(@definition, "source", source))
+
+    assert {:ok, panel} =
+             Panel.set(Panel.activate(structure), %{"note" => "secret-value"}, "source")
+
+    panel = Map.put(panel, "source_status", "not approved")
+
+    prompt = Panel.prompt([panel])
+    assert prompt =~ "refreshed by `test_status` every 15s; do not set these fields"
+    refute prompt =~ "secret-value"
+    refute prompt =~ "private-id"
+    assert Panel.describe(panel) =~ " (not approved)"
+    assert %{source_status: "not approved"} = Panel.widget_line(panel)
+    assert %{source_status: nil} = Panel.widget_line(panel())
   end
 
   test "prompt lists structure and fields but never values" do
