@@ -926,7 +926,7 @@ defmodule Yach.Session.Server do
   defp handle_common(_state, {:timeout, {:panel, name}}, :tick, data) do
     with {:ok, %{"structure" => %{"source" => source}} = panel} <- find_panel(data, name),
          false <- Enum.any?(data.panel_runs, &match?({_ref, %{name: ^name, kind: :source}}, &1)),
-         call = source_call(source),
+         call = Panel.source_call(panel["structure"]),
          {:granted, data} <- ensure_grant(data, panel, :source, call, false) do
       timeout = min(source["interval"] * 1_000, data.tool_timeout)
       {data, actions} = start_panel_run(data, name, :source, call, timeout)
@@ -945,15 +945,14 @@ defmodule Yach.Session.Server do
   end
 
   # The answer counts only for the request that is still pending, and only
-  # while the structure still defines the call.
+  # while the visible structure still defines the call as its source.
   defp handle_common(_state, :info, {:panel_approval, name, :source, ref, answer}, data) do
     case find_panel(data, name) do
       {:ok, %{"source_status" => "awaiting approval", "approval_ref" => ^ref} = panel} ->
-        call = source_call(panel["structure"]["source"])
-        defined? = defined_call?(data.session.cwd, name, Panel.digest(call))
+        call = Panel.source_call(panel["structure"])
         panel = Map.delete(panel, "approval_ref")
 
-        if answer == {:ok, ["Approve"]} and defined? do
+        if answer == {:ok, ["Approve"]} and source_defined?(data.session.cwd, name, call) do
           :ok = Yach.Panels.grant(data.session.cwd, name, call)
           data = put_panel(data, Map.put(panel, "source_status", nil))
           {:keep_state, data, [{{:timeout, {:panel, name}}, 0, :tick}]}
@@ -2393,8 +2392,8 @@ defmodule Yach.Session.Server do
 
   # A granted source runs at once, clearing a stale status; otherwise it asks
   # when `prompt?`, or shows "not approved".
-  defp schedule_source(data, %{"structure" => %{"source" => source}} = panel, prompt?) do
-    case ensure_grant(data, panel, :source, source_call(source), prompt?) do
+  defp schedule_source(data, %{"structure" => %{"source" => _} = structure} = panel, prompt?) do
+    case ensure_grant(data, panel, :source, Panel.source_call(structure), prompt?) do
       {:granted, data} ->
         data = if panel["source_status"], do: put_status(data, panel["name"], nil), else: data
         {data, [{{:timeout, {:panel, panel["name"]}}, 0, :tick}]}
@@ -2406,28 +2405,20 @@ defmodule Yach.Session.Server do
 
   defp schedule_source(data, _panel, _prompt?), do: {data, []}
 
-  defp source_call(source), do: Map.take(source, ["tool", "arguments"])
-
-  defp defined_call?(cwd, name, digest) do
+  defp source_defined?(cwd, name, %{} = call) do
     case Yach.Panels.fetch(cwd, name) do
-      {:ok, structure} -> digest in Enum.map(Panel.calls(structure), &Panel.digest/1)
+      {:ok, structure} -> Panel.source_call(structure) === call
       :error -> false
     end
   end
 
-  # The visible structure must still define the active call, even in yolo.
+  # The visible structure must still define the active source call, even in yolo.
   # Outside yolo, the call also needs a grant.
   defp ensure_grant(data, panel, kind, call, prompt?) do
     name = panel["name"]
 
-    visible? =
-      case Yach.Panels.fetch(data.session.cwd, name) do
-        {:ok, structure} -> Panel.calls(structure) == [call]
-        :error -> false
-      end
-
     cond do
-      not visible? ->
+      not source_defined?(data.session.cwd, name, call) ->
         {:denied, put_status(data, name, "not approved")}
 
       effective_mode(data.session) == :yolo ->

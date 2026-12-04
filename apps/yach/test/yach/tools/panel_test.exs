@@ -41,6 +41,28 @@ defmodule Yach.Tools.PanelTest do
     assert params["required"] == ["action"]
   end
 
+  test "the spec exposes up to six user-run actions with exact calls" do
+    %Sycophant.Tool{description: description, parameters: params} = Panel.spec()
+
+    assert %{
+             "type" => "array",
+             "maxItems" => 6,
+             "items" => %{
+               "type" => "object",
+               "required" => ["name", "label", "tool"],
+               "properties" => %{
+                 "name" => %{"type" => "string", "pattern" => "^[a-z][a-z0-9_-]{0,31}$"},
+                 "label" => %{"type" => "string", "minLength" => 1, "maxLength" => 40},
+                 "tool" => %{"type" => "string"},
+                 "arguments" => %{"type" => "object", "default" => %{}}
+               }
+             }
+           } = params["properties"]["actions"]
+
+    assert description =~ "run by the user"
+    assert description =~ "results never reach the model"
+  end
+
   test "the spec exposes an optional source with an exact call and polling interval" do
     %Sycophant.Tool{parameters: params} = Panel.spec()
 

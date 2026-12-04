@@ -28,7 +28,12 @@ defmodule Yach.Panel do
   @typedoc ~S|A source: `%{"tool" => String.t(), "arguments" => map(), "interval" => pos_integer()}`.|
   @type source :: %{String.t() => String.t() | map() | pos_integer()}
 
-  @name ~r/^[a-z][a-z0-9_-]{0,31}$/
+  @typedoc ~S|An action: `%{"name" => String.t(), "label" => String.t(), "tool" => String.t(), "arguments" => map()}`.|
+  @type action :: %{String.t() => String.t() | map()}
+
+  @name ~r/^[a-z][a-z0-9_-]{0,31}\z/
+  @max_actions 6
+  @max_action_label 40
   @types ~w(text number status progress list gauge sparkline bar_chart table)
   @statuses ~w(ok warn fail pending)
   @max_fields 12
@@ -44,21 +49,28 @@ defmodule Yach.Panel do
   Validates a `define` request and returns the structure to store, with every
   field carrying `"label"` (defaulting to its name) and `"unit"` (`nil` unless
   given on a `number`), and table fields their `"columns"`. An optional
-  `"source"` defaults to empty arguments and a 30-second interval. Errors
-  name the offending part.
+  `"source"` defaults to empty arguments and a 30-second interval. Optional
+  `"actions"` default each call's arguments to an empty object. Errors name
+  the offending part.
   """
   @spec structure(map()) :: {:ok, structure()} | {:error, String.t()}
   def structure(args) when is_map(args) do
     with {:ok, name} <- name(args["name"], "name"),
          {:ok, title} <- bounded(args["title"], "title", 60, required: true),
          {:ok, instruction} <- bounded(args["instruction"] || "", "instruction", 500),
-         {:ok, fields} <- fields(args["fields"]) do
+         {:ok, fields} <- fields(args["fields"]),
+         {:ok, actions} <- actions(Map.get(args, "actions", [])) do
       structure = %{
         "name" => name,
         "title" => title,
         "instruction" => instruction,
         "fields" => fields
       }
+
+      structure =
+        if Map.has_key?(args, "actions"),
+          do: Map.put(structure, "actions", actions),
+          else: structure
 
       source(structure, Map.fetch(args, "source"))
     end
@@ -69,39 +81,79 @@ defmodule Yach.Panel do
   defp source(structure, :error), do: {:ok, structure}
 
   defp source(structure, {:ok, source}) when is_non_struct_map(source) do
-    arguments = Map.get(source, "arguments", %{})
     interval = Map.get(source, "interval", 30)
 
-    with {:ok, tool} <- bounded(source["tool"], "source tool:", :infinity, required: true) do
-      cond do
-        tool in ~w(codemode agents panel ask_user_question) ->
-          {:error, "source tool: #{tool} is not allowed"}
-
-        not is_non_struct_map(arguments) ->
-          {:error, "source arguments: must be an object"}
-
-        not is_integer(interval) or interval not in 5..3600 ->
-          {:error, "source interval: must be an integer from 5 to 3600 seconds"}
-
-        true ->
-          {:ok,
-           Map.put(structure, "source", %{
-             "tool" => tool,
-             "arguments" => arguments,
-             "interval" => interval
-           })}
-      end
+    with {:ok, call} <- tool_call(source, "source") do
+      if is_integer(interval) and interval in 5..3600,
+        do: {:ok, Map.put(structure, "source", Map.put(call, "interval", interval))},
+        else: {:error, "source interval: must be an integer from 5 to 3600 seconds"}
     end
   end
 
   defp source(_structure, {:ok, _source}), do: {:error, "source: must be an object"}
 
-  @doc "The tool call configured by the structure's source, if any."
-  @spec calls(structure()) :: [call()]
-  def calls(%{"source" => %{"tool" => tool, "arguments" => arguments}}),
-    do: [%{"tool" => tool, "arguments" => arguments}]
+  defp actions(actions) when is_list(actions) and length(actions) <= @max_actions do
+    Enum.reduce_while(actions, {:ok, []}, fn action, {:ok, acc} ->
+      case add_action(acc, action) do
+        {:ok, acc} -> {:cont, {:ok, acc}}
+        {:error, _reason} = error -> {:halt, error}
+      end
+    end)
+  end
 
-  def calls(_structure), do: []
+  defp actions(_actions), do: {:error, "actions must be a list of up to #{@max_actions} actions"}
+
+  defp add_action(acc, action) do
+    with {:ok, %{"name" => name} = action} <- action(action) do
+      if Enum.any?(acc, &(&1["name"] == name)),
+        do: {:error, ~s(duplicate action "#{name}")},
+        else: {:ok, acc ++ [action]}
+    end
+  end
+
+  defp action(action) when is_non_struct_map(action) do
+    with {:ok, name} <- name(action["name"], "action name"),
+         {:ok, label} <-
+           bounded(action["label"], "action label", @max_action_label, required: true),
+         {:ok, call} <- tool_call(action, "action") do
+      {:ok, Map.merge(call, %{"name" => name, "label" => label})}
+    end
+  end
+
+  defp action(_action), do: {:error, "action must be an object"}
+
+  defp tool_call(call, what) do
+    arguments = Map.get(call, "arguments", %{})
+
+    with {:ok, tool} <- bounded(call["tool"], "#{what} tool:", :infinity, required: true) do
+      cond do
+        tool in ~w(codemode agents panel ask_user_question) ->
+          {:error, "#{what} tool: #{tool} is not allowed"}
+
+        not is_non_struct_map(arguments) ->
+          {:error, "#{what} arguments: must be an object"}
+
+        true ->
+          {:ok, %{"tool" => tool, "arguments" => arguments}}
+      end
+    end
+  end
+
+  @doc "The source's tool and arguments without its interval, or `nil` if there is no source."
+  @spec source_call(structure()) :: call() | nil
+  def source_call(structure) do
+    case structure["source"] do
+      nil -> nil
+      source -> Map.take(source, ["tool", "arguments"])
+    end
+  end
+
+  @doc "The source call, if present, followed by action calls in definition order."
+  @spec calls(structure()) :: [call()]
+  def calls(structure) do
+    calls = List.wrap(structure["source"]) ++ Map.get(structure, "actions", [])
+    Enum.map(calls, &Map.take(&1, ["tool", "arguments"]))
+  end
 
   @doc "The lowercase SHA-256 digest of the tool and arguments as JSON with sorted keys."
   @spec digest(call()) :: String.t()
@@ -187,11 +239,13 @@ defmodule Yach.Panel do
   @doc """
   What a client draws for the panel: the title, every field in structure
   order with its label, type, value (`nil` when unset), the unit for numbers
-  and the columns for tables, plus the last writer and source status.
+  and the columns for tables, plus action names and labels, the last writer
+  and source status.
   """
   @spec widget_line(t()) :: %{
           title: String.t(),
           fields: [%{label: String.t(), type: String.t(), value: term()}],
+          actions: [%{name: String.t(), label: String.t()}],
           updated_by: String.t() | nil,
           source_status: String.t() | nil
         }
@@ -207,9 +261,15 @@ defmodule Yach.Panel do
         end
       end
 
+    actions =
+      for action <- Map.get(structure, "actions", []) do
+        %{name: action["name"], label: action["label"]}
+      end
+
     %{
       title: structure["title"],
       fields: fields,
+      actions: actions,
       updated_by: panel["updated_by"],
       source_status: panel["source_status"]
     }
@@ -217,9 +277,10 @@ defmodule Yach.Panel do
 
   @doc """
   The `# Panels` system prompt section for the active `panels`: their titles,
-  instructions and fields, never their values, so the prompt stays cacheable
-  across updates. Panels only their plugin writes are left out, since the
-  model cannot keep them current. `""` when none remain.
+  instructions, fields and action labels. Field values and action arguments
+  are omitted so the prompt stays cacheable across updates. Panels only their
+  plugin writes are left out, since the model cannot keep them current.
+  `""` when none remain.
   """
   @spec prompt([t()]) :: String.t()
   def prompt(panels) do
@@ -240,7 +301,7 @@ defmodule Yach.Panel do
           )
 
         ~s(- #{s["name"]} "#{escape(s["title"])}": #{escape(s["instruction"])}\n  fields: #{fields}) <>
-          source_prompt(s["source"])
+          source_prompt(s["source"]) <> actions_prompt(s["actions"])
       end)
 
     """
@@ -263,6 +324,11 @@ defmodule Yach.Panel do
     do: "\n  refreshed by `#{escape(tool)}` every #{interval}s; do not set these fields"
 
   defp source_prompt(nil), do: ""
+
+  defp actions_prompt([_ | _] = actions),
+    do: "\n  actions: " <> Enum.map_join(actions, ", ", &escape(&1["label"]))
+
+  defp actions_prompt(_actions), do: ""
 
   @doc ~S|Reports `name "Title": field=value, ...` with `-` for unset fields and any source status at the end.|
   @spec describe(t()) :: String.t()

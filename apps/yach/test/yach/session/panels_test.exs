@@ -446,6 +446,50 @@ defmodule Yach.Session.PanelsTest do
     assert [%{values: %{"suite" => "ok"}, updated_by: "source"}] = Store.list_session_panels(id)
   end
 
+  test "a granted source refreshes a panel that also has an action", %{tmp_dir: cwd} do
+    Mimic.reject(&Yach.UI.select/4)
+    stub_source([~s({"suite":"ok"}), ~s({"suite":"warn"})])
+    id = start_root(cwd, panel_interval_ms: 10)
+    action = %{"name" => "details", "label" => "Details", "tool" => "bash"}
+    assert {:ok, _} = panel(id, Map.put(@ci, "actions", [action]))
+    assert :ok = Yach.Panels.grant(cwd, "ci", @ci["source"])
+
+    assert {:ok, _} = activate_ci(id)
+
+    assert_receive %Yach.Event{
+                     type: :ui_widget,
+                     data: %{
+                       key: "panel:ci",
+                       lines: [%{fields: [%{value: "warn"}], source_status: nil}]
+                     }
+                   },
+                   1_000
+  end
+
+  test "moving a granted source to an identical action stops polling", %{tmp_dir: cwd} do
+    Mimic.reject(&Yach.UI.select/4)
+    stub_source([~s({"suite":"ok"})])
+    id = start_root(cwd, panel_interval_ms: 100)
+    assert {:ok, _} = panel(id, @ci)
+    assert :ok = Yach.Panels.grant(cwd, "ci", @ci["source"])
+    assert {:ok, _} = activate_ci(id)
+    assert_receive {:ran, "ci-status"}, 1_000
+
+    action = Map.merge(@ci["source"], %{"name" => "refresh", "label" => "Refresh"})
+    definition = @ci |> Map.delete("source") |> Map.put("actions", [action])
+    assert {:ok, _} = panel(id, definition)
+    assert Yach.Panels.granted?(cwd, "ci", @ci["source"])
+
+    assert_receive %Yach.Event{
+                     type: :ui_widget,
+                     data: %{key: "panel:ci", lines: [%{source_status: "not approved"}]}
+                   },
+                   1_000
+
+    flush_runs()
+    refute_receive {:ran, "ci-status"}, 150
+  end
+
   test "denied source never runs", %{tmp_dir: cwd} do
     Mimic.reject(&Yach.Tools.Bash.call/2)
     stub_dialog({:ok, ["Deny"]})

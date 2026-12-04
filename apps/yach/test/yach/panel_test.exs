@@ -106,6 +106,61 @@ defmodule Yach.PanelTest do
     assert {:error, "source:" <> _} = define.(nil)
   end
 
+  test "structure round-trips six actions with exact arguments and defaults" do
+    label = String.duplicate("é", 40)
+    actions = for i <- 1..6, do: %{"name" => "check-#{i}", "label" => label, "tool" => "check"}
+    [first | rest] = actions
+    first = Map.put(first, "arguments", %{"suite" => "unit"})
+
+    assert {:ok, %{"actions" => stored} = structure} =
+             Panel.structure(Map.put(@definition, "actions", [first | rest]))
+
+    assert stored == [first | Enum.map(rest, &Map.put(&1, "arguments", %{}))]
+    assert {:ok, ^structure} = Panel.structure(structure)
+  end
+
+  test "structure rejects more than six actions" do
+    actions = for i <- 1..7, do: %{"name" => "check-#{i}", "label" => "Check", "tool" => "check"}
+    assert {:error, _} = Panel.structure(Map.put(@definition, "actions", actions))
+  end
+
+  test "structure rejects duplicate action names even with different labels" do
+    action = %{"name" => "check", "label" => "Check", "tool" => "check"}
+    actions = [action, %{action | "label" => "Check again"}]
+
+    assert {:error, _} = Panel.structure(Map.put(@definition, "actions", actions))
+  end
+
+  test "structure rejects invalid action settings" do
+    action = %{"name" => "check", "label" => "Check", "tool" => "check"}
+    define = &Panel.structure(Map.put(@definition, "actions", &1))
+
+    for changes <- [
+          %{"name" => "Check"},
+          %{"name" => "check\n"},
+          %{"name" => String.duplicate("a", 33)},
+          %{"label" => ""},
+          %{"label" => String.duplicate("a", 41)},
+          %{"tool" => "agents"},
+          %{"arguments" => []}
+        ] do
+      assert {:error, _} = define.([Map.merge(action, changes)]), inspect(changes)
+    end
+
+    assert {:error, _} = define.([nil])
+    assert {:error, _} = define.(%{})
+  end
+
+  test "source_call returns only the source tool and arguments, or nil for actions alone" do
+    action = %{"name" => "check", "label" => "Check", "tool" => "check"}
+    call = %{"tool" => "test_status", "arguments" => %{"suite" => "unit"}}
+    assert {:ok, structure} = Panel.structure(Map.put(@definition, "actions", [action]))
+    assert Panel.source_call(structure) == nil
+
+    assert {:ok, sourced} = Panel.structure(Map.put(structure, "source", call))
+    assert Panel.source_call(sourced) == call
+  end
+
   test "calls returns the source's tool and arguments without its interval" do
     call = %{"tool" => "test_status", "arguments" => %{"suite" => "unit"}}
     assert {:ok, structure} = Panel.structure(Map.put(@definition, "source", call))
@@ -113,6 +168,24 @@ defmodule Yach.PanelTest do
 
     assert {:ok, structure} = Panel.structure(@definition)
     assert Panel.calls(structure) == []
+  end
+
+  test "calls returns source then action calls in definition order with distinct argument digests" do
+    unit = %{"tool" => "check", "arguments" => %{"suite" => "unit"}}
+    smoke = %{"tool" => "check", "arguments" => %{"suite" => "smoke"}}
+    source = %{"tool" => "test_status", "arguments" => %{}}
+
+    actions = [
+      Map.merge(unit, %{"name" => "unit", "label" => "Unit"}),
+      Map.merge(smoke, %{"name" => "smoke", "label" => "Smoke"})
+    ]
+
+    assert {:ok, structure} = Panel.structure(Map.put(@definition, "actions", actions))
+    assert Panel.calls(structure) == [unit, smoke]
+    assert {:ok, sourced} = Panel.structure(Map.put(structure, "source", source))
+    assert [^source, first, second] = Panel.calls(sourced)
+    assert [first, second] == [unit, smoke]
+    refute Panel.digest(first) == Panel.digest(second)
   end
 
   test "digest signs the tool and arguments as JSON with recursively sorted keys" do
@@ -220,6 +293,35 @@ defmodule Yach.PanelTest do
     assert Panel.describe(panel) =~ " (not approved)"
     assert %{source_status: "not approved"} = Panel.widget_line(panel)
     assert %{source_status: nil} = Panel.widget_line(panel())
+  end
+
+  test "actions expose only display metadata to the widget and labels to the prompt" do
+    actions = [
+      %{
+        "name" => "run-check",
+        "label" => "Run <check>\nnow",
+        "tool" => "internal-check",
+        "arguments" => %{"id" => "private-id"}
+      },
+      %{"name" => "refresh", "label" => "Refresh", "tool" => "internal-check"}
+    ]
+
+    assert {:ok, structure} = Panel.structure(Map.put(@definition, "actions", actions))
+
+    assert {:ok, panel} =
+             Panel.set(Panel.activate(structure), %{"note" => "secret-value"}, "root")
+
+    assert Panel.widget_line(panel).actions == [
+             %{name: "run-check", label: "Run <check>\nnow"},
+             %{name: "refresh", label: "Refresh"}
+           ]
+
+    assert Panel.widget_line(panel()).actions == []
+    prompt = Panel.prompt([panel])
+    assert prompt =~ "actions: Run &lt;check&gt; now, Refresh"
+    refute prompt =~ "private-id"
+    refute prompt =~ "internal-check"
+    refute prompt =~ "secret-value"
   end
 
   test "prompt lists structure and fields but never values" do

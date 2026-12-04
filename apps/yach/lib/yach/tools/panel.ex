@@ -34,6 +34,14 @@ defmodule Yach.Tools.Panel do
       "required" => ["name", "type"]
     }
 
+    call_properties = %{
+      "tool" => %{
+        "type" => "string",
+        "description" => "Tool name; not codemode, agents, panel or ask_user_question"
+      },
+      "arguments" => %{"type" => "object", "default" => %{}}
+    }
+
     %Sycophant.Tool{
       name: "panel",
       description:
@@ -53,7 +61,8 @@ defmodule Yach.Tools.Panel do
           "those only their plugin writes. A source refreshes the panel by running a tool " <>
           "with the user's approval (not required in yolo). It must return a JSON object " <>
           "of field values. Do not set sourced fields. " <>
-          "Actions: define (name, title, instruction, fields, optional source, scope: project (default, " <>
+          "Panel actions are run by the user; results never reach the model. " <>
+          "Actions: define (name, title, instruction, fields, optional source and actions, scope: project (default, " <>
           "needs a trusted project) or global), activate (name), deactivate (name), set " <>
           "(name, values: object of field name to value, null clears a field), list.",
       parameters: %{
@@ -76,21 +85,29 @@ defmodule Yach.Tools.Panel do
           "source" => %{
             "type" => "object",
             "description" => "Optional tool call that refreshes the panel's fields",
-            "properties" => %{
-              "tool" => %{
-                "type" => "string",
-                "description" => "Tool name; not codemode, agents, panel or ask_user_question"
-              },
-              "arguments" => %{"type" => "object", "default" => %{}},
-              "interval" => %{
+            "properties" =>
+              Map.put(call_properties, "interval", %{
                 "type" => "integer",
                 "description" => "Seconds between runs",
                 "default" => 30,
                 "minimum" => 5,
                 "maximum" => 3600
-              }
-            },
+              }),
             "required" => ["tool"]
+          },
+          "actions" => %{
+            "type" => "array",
+            "description" => "Optional user-run tool calls with unique names",
+            "maxItems" => 6,
+            "items" => %{
+              "type" => "object",
+              "properties" =>
+                Map.merge(call_properties, %{
+                  "name" => %{"type" => "string", "pattern" => "^[a-z][a-z0-9_-]{0,31}$"},
+                  "label" => %{"type" => "string", "minLength" => 1, "maxLength" => 40}
+                }),
+              "required" => ["name", "label", "tool"]
+            }
           },
           "scope" => %{"type" => "string", "enum" => ~w(project global), "default" => "project"},
           "values" => %{"type" => "object", "description" => "Field name to value"}
