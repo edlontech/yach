@@ -67,8 +67,10 @@ reads values from `set` replies or `list`.
 Add `source` to a structure's `define` call to refresh its fields from a tool
 instead of using `set`. Set `tool` to the tool name, `arguments` to a JSON
 object (default `{}`), and `interval` to a whole number of seconds from 5 to
-3600 (default 30). `codemode`, `agents`, `panel`, and `ask_user_question`
-cannot be sources. Plugin structures do not use sources.
+3600 (default 30). `codemode`, `agents`, `panel`, `ask_user_question`, and
+`todo` cannot be sources or actions. Name an MCP tool directly as
+`<server>__<tool>`, or through the `mcp` proxy with `call` and `args`. Plugin
+structures do not use sources.
 
 The tool must return a JSON object keyed by field name, such as
 `{"suite":"ok","failures":0}`. Omitted fields keep their values and `null`
@@ -79,7 +81,10 @@ Outside yolo, activating a source without a grant opens an **Approve** or
 `awaiting approval` while the dialog is open, and `not approved` if you deny
 or no client is attached. Approving saves a grant for this project, structure
 name, and exact tool and arguments, even for a global structure. Changing only
-the interval does not change the grant.
+the interval does not change the grant. Source and action grants are separate:
+approving an action never lets the same call run as a source. If a hook
+changes the call before it runs, the grant no longer applies, so the source
+run fails and the action asks again.
 
 Resume and restart never ask for source approval. Outside yolo, only granted
 sources resume polling. Reactivate a `not approved` panel to ask again.
@@ -117,8 +122,15 @@ the background. See [Panel grants](permissions.md#panel-grants).
 
 A successful action can return a JSON object keyed by field name to update
 the panel, marked `updated by action`. Other successful output leaves field
-values alone. An approved source refreshes after the action. The action and
-its output are not sent to the model.
+values alone. A nonzero `bash` exit counts as a failure (`error: exit N`).
+After the action, an approved source is asked to refresh; the request is
+skipped while a source run is already in flight. The action and its output
+are not sent to the model.
+
+Action failures show in three places: an immediate rejection (for example,
+`action already running`) is a status-line notice, a run error shows in the
+panel title, and while the source awaits approval or is not approved, a run
+error is a notice in the transcript instead.
 
 ## In the client
 

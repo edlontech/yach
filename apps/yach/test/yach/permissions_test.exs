@@ -127,8 +127,15 @@ defmodule Yach.PermissionsTest do
 
   describe "granted panel runs" do
     test "sources and actions skip approval when no rule matches", %{cwd: cwd} do
+      digest = Yach.Panel.digest(%{"tool" => "bash", "arguments" => %{"command" => "ls"}})
+
       for run <- [:source, :action] do
-        ctx = Map.merge(context(cwd, {:ok, ["Deny"]}), %{mode: :ask, panel_run: run})
+        ctx =
+          Map.merge(context(cwd, {:ok, ["Deny"]}), %{
+            mode: :ask,
+            panel_run: run,
+            panel_digest: digest
+          })
 
         assert :ok =
                  Permissions.call("before_tool_call", payload("bash", %{"command" => "ls"}), ctx)
@@ -137,6 +144,25 @@ defmodule Yach.PermissionsTest do
       end
 
       refute_received {:select, _, _}
+    end
+
+    test "a call that differs from the approved one is denied for a source and asks for an action",
+         %{cwd: cwd} do
+      digest = Yach.Panel.digest(%{"tool" => "bash", "arguments" => %{"command" => "ls"}})
+      call = payload("bash", %{"command" => "rm -rf ."})
+      base = Map.merge(context(cwd, {:ok, ["Deny"]}), %{mode: :ask, panel_digest: digest})
+
+      assert {:deny, "panel run changed after approval"} =
+               Permissions.call("before_tool_call", call, Map.put(base, :panel_run, :source))
+
+      assert_receive {:permission, %{"by" => "panel"}}
+      refute_received {:select, _, _}
+
+      assert {:deny, "user declined"} =
+               Permissions.call("before_tool_call", call, Map.put(base, :panel_run, :action))
+
+      assert_received {:select, "Run command?\nrm -rf .", _}
+      assert_receive {:permission, %{"by" => "user"}}
     end
 
     test "an unknown panel run marker still requires approval", %{cwd: cwd} do

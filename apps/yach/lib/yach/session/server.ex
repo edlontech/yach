@@ -955,10 +955,10 @@ defmodule Yach.Session.Server do
     case find_panel(data, name) do
       {:ok, %{"source_status" => "awaiting approval", "approval_ref" => ^ref} = panel} ->
         call = Panel.source_call(panel["structure"])
-        panel = Map.delete(panel, "approval_ref")
+        panel = Map.drop(panel, ["approval_ref", "approval_pid"])
 
         if answer == {:ok, ["Approve"]} and defined?(data.session.cwd, name, :source, call) do
-          :ok = Yach.Panels.grant(data.session.cwd, name, call)
+          :ok = Yach.Panels.grant(data.session.cwd, name, "source", call)
           data = put_panel(data, Map.put(panel, "source_status", nil))
           {:keep_state, data, [{{:timeout, {:panel, name}}, 0, :tick}]}
         else
@@ -980,10 +980,10 @@ defmodule Yach.Session.Server do
     case find_panel(data, name) do
       {:ok, %{"action_ref" => ^ref} = panel} ->
         {:ok, call} = action_call(panel["structure"], action)
-        data = put_panel(data, Map.delete(panel, "action_ref"))
+        data = put_panel(data, Map.drop(panel, ["action_ref", "action_pid"]))
 
         if answer == {:ok, ["Approve"]} and defined?(data.session.cwd, name, kind, call) do
-          :ok = Yach.Panels.grant(data.session.cwd, name, call)
+          :ok = Yach.Panels.grant(data.session.cwd, name, "action", call)
           {data, actions} = start_panel_run(data, name, kind, call, data.tool_timeout)
           {:keep_state, data, actions}
         else
@@ -2252,7 +2252,8 @@ defmodule Yach.Session.Server do
 
   defp panel_action(data, %{"action" => "deactivate", "name" => name}, _by) do
     case find_panel(data, name) do
-      {:ok, _panel} ->
+      {:ok, panel} ->
+        stop_dialogs(data, panel, ["approval_pid", "action_pid"])
         Store.delete_session_panel(data.session.id, name)
         {data, cancels} = stop_panel_runs(data, name)
         data = put_widget(data, "core", "panel:" <> name, nil)
@@ -2502,7 +2503,7 @@ defmodule Yach.Session.Server do
       effective_mode(data.session) == :yolo ->
         {:granted, data}
 
-      Yach.Panels.granted?(data.session.cwd, name, call) ->
+      Yach.Panels.granted?(data.session.cwd, name, grant_kind(kind), call) ->
         {:granted, data}
 
       not prompt? ->
@@ -2513,29 +2514,44 @@ defmodule Yach.Session.Server do
         prompt = approval_prompt(panel, kind, call)
         ref = make_ref()
         server = self()
+        if kind == :source, do: stop_dialogs(data, panel, ["approval_pid"])
 
-        Task.Supervisor.start_child(data.tasks, fn ->
-          options = [%{label: "Approve"}, %{label: "Deny"}]
+        {:ok, pid} =
+          Task.Supervisor.start_child(data.tasks, fn ->
+            options = [%{label: "Approve"}, %{label: "Deny"}]
 
-          answer =
-            try do
-              Yach.UI.select(context, prompt, options, timeout: 120_000)
-            catch
-              _class, reason -> {:error, reason}
-            end
+            answer =
+              try do
+                Yach.UI.select(context, prompt, options, timeout: 120_000)
+              catch
+                _class, reason -> {:error, reason}
+              end
 
-          send(server, {:panel_approval, name, kind, ref, answer})
-        end)
+            send(server, {:panel_approval, name, kind, ref, answer})
+          end)
 
         panel =
           if kind == :source,
             do:
-              Map.merge(panel, %{"source_status" => "awaiting approval", "approval_ref" => ref}),
-            else: Map.put(panel, "action_ref", ref)
+              Map.merge(panel, %{
+                "source_status" => "awaiting approval",
+                "approval_ref" => ref,
+                "approval_pid" => pid
+              }),
+            else: Map.merge(panel, %{"action_ref" => ref, "action_pid" => pid})
 
         {:awaiting, put_panel(data, panel)}
     end
   end
+
+  # Killing a dialog task closes its client request through the caller monitor.
+  defp stop_dialogs(data, panel, keys) do
+    for {_key, pid} <- Map.take(panel, keys),
+        do: Task.Supervisor.terminate_child(data.tasks, pid)
+  end
+
+  defp grant_kind(:source), do: "source"
+  defp grant_kind({:action, _action}), do: "action"
 
   defp not_approved(data, name, :source), do: put_status(data, name, "not approved")
   defp not_approved(data, _name, {:action, _action}), do: data
@@ -2589,13 +2605,30 @@ defmodule Yach.Session.Server do
     task =
       Task.Supervisor.async_nolink(data.tasks, fn ->
         case Yach.Plugins.snapshot(session.cwd) do
-          {:ok, snapshot} -> run_tool(call, context, snapshot, session)
-          {:error, error} -> {{:error, error}, %{policy: "unavailable", hook_id: nil}}
+          {:ok, snapshot} ->
+            run_tool(call, put_panel_digest(context, call, snapshot), snapshot, session)
+
+          {:error, error} ->
+            {{:error, error}, %{policy: "unavailable", hook_id: nil}}
         end
       end)
 
     runs = Map.put(data.panel_runs, task.ref, %{name: name, kind: kind, pid: task.pid})
     {%{data | panel_runs: runs}, [{{:timeout, {:panel_run, task.ref}}, timeout, :kill}]}
+  end
+
+  # The digest of the approved call as `Proxy.resolve/2` rewrites it, which
+  # `Yach.Permissions` compares with the final call so a hook rewrite voids
+  # the grant. An unresolvable call fails when `run_tool/4` resolves it.
+  defp put_panel_digest(context, call, snapshot) do
+    case Proxy.resolve(call, snapshot) do
+      {:ok, resolved, _entry} ->
+        digest = Panel.digest(%{"tool" => resolved.name, "arguments" => resolved.arguments})
+        Map.put(context, :panel_digest, digest)
+
+      {:error, _error} ->
+        context
+    end
   end
 
   # Values are kept on any failure; the next tick follows the finished run,
@@ -2659,11 +2692,20 @@ defmodule Yach.Session.Server do
 
   # Output that is not a JSON object is a plain success and changes nothing.
   defp action_output(panel, result) do
-    with {:ok, text} <- source_text(result) do
+    with {:ok, text} <- source_text(result),
+         :ok <- exit_status(text) do
       case JSON.decode(text) do
         {:ok, values} when is_map(values) -> Panel.set(panel, values, "action")
         _not_an_object -> {:ok, panel}
       end
+    end
+  end
+
+  # The bash tool reports a nonzero exit as success text ending in its marker.
+  defp exit_status(text) do
+    case Regex.run(~r/\n\[exit (\d+)\]\z/, text) do
+      [_marker, code] -> {:error, "exit " <> code}
+      nil -> :ok
     end
   end
 

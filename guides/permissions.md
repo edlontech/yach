@@ -96,8 +96,13 @@ project** instead; see [Review notes](#review-notes).
 
 ## Panel grants
 
-Approving a [panel source](panels.md#sources) grants its exact tool call for
-that structure in the current project. A grant replaces only an `ask`
+Approving a [panel source](panels.md#sources) or action grants its exact tool
+call for that structure in the current project. Grants are per kind: approving
+an action never approves the same call as a source. A grant covers the exact
+final call: if a hook changes the tool or arguments, the grant does not apply.
+A source run then fails with `panel run changed after approval`, and an action
+asks as any other call would. With `safety: false` this exact-call check is
+off, like every other built-in check. A grant replaces only an `ask`
 outcome. A Cedar `forbid` still denies when Cedar checks are enabled and the
 session is not in yolo. Source ticks never open a permission dialog. A hook's
 `ask` decision fails the run in any mode, even with `safety: false`. A protected

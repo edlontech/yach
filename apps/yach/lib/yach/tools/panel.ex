@@ -37,7 +37,7 @@ defmodule Yach.Tools.Panel do
     call_properties = %{
       "tool" => %{
         "type" => "string",
-        "description" => "Tool name; not codemode, agents, panel or ask_user_question"
+        "description" => "Tool name; not codemode, agents, panel, ask_user_question or todo"
       },
       "arguments" => %{"type" => "object", "default" => %{}}
     }

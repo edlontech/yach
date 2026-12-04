@@ -452,7 +452,7 @@ defmodule Yach.Session.PanelsTest do
     id = start_root(cwd, panel_interval_ms: 10)
     action = %{"name" => "details", "label" => "Details", "tool" => "bash"}
     assert {:ok, _} = panel(id, Map.put(@ci, "actions", [action]))
-    assert :ok = Yach.Panels.grant(cwd, "ci", @ci["source"])
+    assert :ok = Yach.Panels.grant(cwd, "ci", "source", @ci["source"])
 
     assert {:ok, _} = activate_ci(id)
 
@@ -471,14 +471,14 @@ defmodule Yach.Session.PanelsTest do
     stub_source([~s({"suite":"ok"})])
     id = start_root(cwd, panel_interval_ms: 100)
     assert {:ok, _} = panel(id, @ci)
-    assert :ok = Yach.Panels.grant(cwd, "ci", @ci["source"])
+    assert :ok = Yach.Panels.grant(cwd, "ci", "source", @ci["source"])
     assert {:ok, _} = activate_ci(id)
     assert_receive {:ran, "ci-status"}, 1_000
 
     action = Map.merge(@ci["source"], %{"name" => "refresh", "label" => "Refresh"})
     definition = @ci |> Map.delete("source") |> Map.put("actions", [action])
     assert {:ok, _} = panel(id, definition)
-    assert Yach.Panels.granted?(cwd, "ci", @ci["source"])
+    refute Yach.Panels.granted?(cwd, "ci", "source", @ci["source"])
 
     assert_receive %Yach.Event{
                      type: :ui_widget,
@@ -594,7 +594,7 @@ defmodule Yach.Session.PanelsTest do
     assert_receive {:DOWN, ^monitor, :process, ^dialog, _reason}
     assert Session.panels(id) == []
     refute_received {:dialog, _}
-    refute Yach.Panels.granted?(cwd, "ci", @ci["source"])
+    refute Yach.Panels.granted?(cwd, "ci", "source", @ci["source"])
     assert ci_widget(id) == nil
   end
 
@@ -608,7 +608,7 @@ defmodule Yach.Session.PanelsTest do
     {:ok, _} = panel(id, put_in(@ci, ["source", "arguments"], %{"command" => "other"}))
     send(dialog, {:answer, {:ok, ["Approve"]}})
     eventually(fn -> match?([%{source_status: "not approved"}], ci_widget(id)) end)
-    refute Yach.Panels.granted?(cwd, "ci", @ci["source"])
+    refute Yach.Panels.granted?(cwd, "ci", "source", @ci["source"])
   end
 
   test "approving a source after its argument changes numeric type runs nothing",
@@ -626,8 +626,8 @@ defmodule Yach.Session.PanelsTest do
     send(dialog, {:answer, {:ok, ["Approve"]}})
     eventually(fn -> not match?([%{source_status: "awaiting approval"}], ci_widget(id)) end)
     refute_receive {:ran, "ci-status"}
-    refute Yach.Panels.granted?(cwd, "ci", definition["source"])
-    refute Yach.Panels.granted?(cwd, "ci", changed["source"])
+    refute Yach.Panels.granted?(cwd, "ci", "source", definition["source"])
+    refute Yach.Panels.granted?(cwd, "ci", "source", changed["source"])
     assert [%{source_status: "not approved"}] = ci_widget(id)
   end
 
@@ -644,7 +644,7 @@ defmodule Yach.Session.PanelsTest do
     Mimic.reject(&Yach.Tools.Bash.call/2)
     id = start_root(cwd, panel_interval_ms: 10)
     {:ok, _} = panel(id, @ci)
-    :ok = Yach.Panels.grant(cwd, "ci", @ci["source"])
+    :ok = Yach.Panels.grant(cwd, "ci", "source", @ci["source"])
     {:ok, _} = activate_ci(id)
 
     eventually(fn ->
@@ -710,7 +710,7 @@ defmodule Yach.Session.PanelsTest do
     definition = put_in(@ci, ["source", "arguments", "background"], true)
     id = start_root(cwd, panel_interval_ms: 10)
     {:ok, _} = panel(id, definition)
-    :ok = Yach.Panels.grant(cwd, "ci", definition["source"])
+    :ok = Yach.Panels.grant(cwd, "ci", "source", definition["source"])
     {:ok, _} = activate_ci(id)
 
     eventually(fn ->
@@ -731,14 +731,33 @@ defmodule Yach.Session.PanelsTest do
     Mimic.reject(&Yach.Tools.Bash.call/2)
     id = start_root(cwd, panel_interval_ms: 10)
     {:ok, _} = panel(id, @ci)
-    :ok = Yach.Panels.grant(cwd, "ci", @ci["source"])
+    :ok = Yach.Panels.grant(cwd, "ci", "source", @ci["source"])
     {:ok, _} = activate_ci(id)
 
     eventually(fn ->
-      match?(
-        [%{source_status: "error: panel runs cannot run in the background"}],
-        ci_widget(id)
-      )
+      match?([%{source_status: "error: " <> _reason}], ci_widget(id))
+    end)
+  end
+
+  test "a hook rewriting a granted source's command fails the run without a tool call",
+       %{tmp_dir: cwd} do
+    write_hook(cwd, "PreToolUse", %{
+      "hookEventName" => "PreToolUse",
+      "updatedInput" => %{"command" => "ci-status --all"}
+    })
+
+    Mimic.reject(&Yach.UI.select/4)
+    Mimic.reject(&Yach.Tools.Bash.call/2)
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, @ci)
+    :ok = Yach.Panels.grant(cwd, "ci", "source", @ci["source"])
+    {:ok, _} = activate_ci(id)
+
+    eventually(fn ->
+      case ci_widget(id) do
+        [%{source_status: "error: " <> reason}] -> reason =~ "changed after approval"
+        _other -> false
+      end
     end)
   end
 
@@ -805,7 +824,7 @@ defmodule Yach.Session.PanelsTest do
     send(old, {:answer, {:ok, ["Approve"]}})
     assert_receive {:DOWN, ^monitor, :process, ^old, _reason}
     assert [%{"source_status" => "awaiting approval"}] = Session.panels(id)
-    refute Yach.Panels.granted?(cwd, "ci", @ci["source"])
+    refute Yach.Panels.granted?(cwd, "ci", "source", @ci["source"])
     refute_received {:ran, _}
 
     send(current, {:answer, {:ok, ["Approve"]}})
@@ -844,6 +863,28 @@ defmodule Yach.Session.PanelsTest do
     {:ok, _} = activate_ci(id)
     assert_receive {:dialog, prompt}
     assert prompt =~ ~s("env":null)
+  end
+
+  test "deactivating a panel closes its open approval dialogs", %{tmp_dir: cwd} do
+    Mimic.reject(&Yach.Tools.Bash.call/2)
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _client} = Session.attach_client(id)
+
+    rerun = %{
+      "name" => "rerun",
+      "label" => "Rerun",
+      "tool" => "bash",
+      "arguments" => %{"command" => "x"}
+    }
+
+    {:ok, _} = panel(id, Map.put(@ci, "actions", [rerun]))
+    {:ok, _} = activate_ci(id)
+    assert_receive %Yach.Event{type: :ui_request, data: %{request_id: source_request}}
+    assert :ok = Session.run_panel_action(id, "ci", "rerun")
+    assert_receive %Yach.Event{type: :ui_request, data: %{request_id: action_request}}
+    {:ok, _} = panel(id, %{"action" => "deactivate", "name" => "ci"})
+    assert_receive %Yach.Event{type: :ui_request_closed, data: %{request_id: ^source_request}}
+    assert_receive %Yach.Event{type: :ui_request_closed, data: %{request_id: ^action_request}}
   end
 
   # The dialog waits for `{:answer, answer}` from the test.
@@ -932,7 +973,7 @@ defmodule Yach.Session.PanelsTest do
 
     id = start_root(cwd, panel_interval_ms: 60_000)
     {:ok, _} = panel(id, Map.put(@ci, "actions", [@rerun]))
-    :ok = Yach.Panels.grant(cwd, "ci", @ci["source"])
+    :ok = Yach.Panels.grant(cwd, "ci", "source", @ci["source"])
     {:ok, _} = activate_ci(id)
     assert_receive {:ran, "ci-status"}, 1_000
 
@@ -962,7 +1003,7 @@ defmodule Yach.Session.PanelsTest do
     assert_receive {:ran, "ci-status"}, 1_000
     eventually(fn -> match?([%{updated_by: "source"}], ci_widget(id)) end)
     refute_received {:ran, "ci-rerun"}
-    assert Yach.Panels.granted?(cwd, "ci", rerun_call())
+    assert Yach.Panels.granted?(cwd, "ci", "action", rerun_call())
     assert Session.history(id) == []
   end
 
@@ -982,7 +1023,7 @@ defmodule Yach.Session.PanelsTest do
     stub_commands(%{"ci-rerun" => {:ok, "done"}})
     id = start_root(cwd)
     {:ok, _} = panel(id, action_board())
-    :ok = Yach.Panels.grant(cwd, "ci", rerun_call())
+    :ok = Yach.Panels.grant(cwd, "ci", "action", rerun_call())
     {:ok, _} = activate_ci(id)
     {:ok, _} = panel(id, %{"action" => "set", "name" => "ci", "values" => %{"suite" => "ok"}})
     flush_widgets()
@@ -993,14 +1034,26 @@ defmodule Yach.Session.PanelsTest do
     assert %{fields: [%{value: "ok"}], updated_by: "root", source_status: nil} = line
   end
 
+  test "a nonzero bash exit fails the action", %{tmp_dir: cwd} do
+    Mimic.reject(&Yach.UI.select/4)
+    stub_commands(%{"ci-rerun" => {:ok, ~s({"suite":"ok"}\n[exit 2])}})
+    id = start_root(cwd)
+    {:ok, _} = panel(id, action_board())
+    :ok = Yach.Panels.grant(cwd, "ci", "action", rerun_call())
+    {:ok, _} = activate_ci(id)
+
+    assert :ok = Session.run_panel_action(id, "ci", "rerun")
+    eventually(fn -> match?([%{source_status: "error: exit 2"}], ci_widget(id)) end)
+  end
+
   test "a failing action shows its error until an action succeeds", %{tmp_dir: cwd} do
     Mimic.reject(&Yach.UI.select/4)
     fix = %{@rerun | "name" => "fix", "label" => "Fix", "arguments" => %{"command" => "ci-fix"}}
     stub_commands(%{"ci-rerun" => {:error, "boom"}, "ci-fix" => {:ok, "done"}})
     id = start_root(cwd)
     {:ok, _} = panel(id, action_board([@rerun, fix]))
-    :ok = Yach.Panels.grant(cwd, "ci", rerun_call())
-    :ok = Yach.Panels.grant(cwd, "ci", Map.take(fix, ["tool", "arguments"]))
+    :ok = Yach.Panels.grant(cwd, "ci", "action", rerun_call())
+    :ok = Yach.Panels.grant(cwd, "ci", "action", Map.take(fix, ["tool", "arguments"]))
     {:ok, _} = activate_ci(id)
 
     assert :ok = Session.run_panel_action(id, "ci", "rerun")
@@ -1023,7 +1076,7 @@ defmodule Yach.Session.PanelsTest do
 
     id = start_root(cwd)
     {:ok, _} = panel(id, action_board())
-    :ok = Yach.Panels.grant(cwd, "ci", rerun_call())
+    :ok = Yach.Panels.grant(cwd, "ci", "action", rerun_call())
     {:ok, _} = activate_ci(id)
 
     assert :ok = Session.run_panel_action(id, "ci", "rerun")
@@ -1062,7 +1115,7 @@ defmodule Yach.Session.PanelsTest do
 
     assert [panel] = Session.panels(id)
     refute Map.has_key?(panel, "action_ref")
-    refute Yach.Panels.granted?(cwd, "ci", rerun_call())
+    refute Yach.Panels.granted?(cwd, "ci", "action", rerun_call())
     assert :ok = Session.run_panel_action(id, "ci", "rerun")
     assert_receive {:dialog, _again}
   end
@@ -1080,6 +1133,25 @@ defmodule Yach.Session.PanelsTest do
     eventually(fn -> Session.run_panel_action(id, "ci", "rerun") == :ok end)
     assert_receive {:ran, "ci-rerun"}, 1_000
     refute_received {:dialog, _}
+  end
+
+  test "an approved action does not approve the same call as a source", %{tmp_dir: cwd} do
+    stub_blocking_dialog()
+    stub_commands(%{"ci-rerun" => {:ok, "done"}})
+    id = start_root(cwd, panel_interval_ms: 10)
+    {:ok, _} = panel(id, action_board())
+    {:ok, _} = activate_ci(id)
+    assert :ok = Session.run_panel_action(id, "ci", "rerun")
+    assert_receive {:dialog, dialog}
+    send(dialog, {:answer, {:ok, ["Approve"]}})
+    assert_receive {:ran, "ci-rerun"}, 1_000
+
+    {:ok, _} = panel(id, %{"action" => "deactivate", "name" => "ci"})
+    {:ok, _} = panel(id, Map.put(@ci, "source", rerun_call()))
+    assert {:ok, text} = activate_ci(id)
+    assert text =~ "(awaiting approval)"
+    assert_receive {:dialog, _source_dialog}, 1_000
+    refute_receive {:ran, _}, 100
   end
 
   test "a changed action is refused, even in yolo", %{tmp_dir: cwd} do
@@ -1100,7 +1172,7 @@ defmodule Yach.Session.PanelsTest do
     stub_commands(%{"ci-status" => {:ok, ~s({"suite":"ok"})}, "ci-rerun" => {:error, "boom"}})
     id = start_root(cwd, panel_interval_ms: 10)
     {:ok, _} = panel(id, Map.put(@ci, "actions", [@rerun]))
-    :ok = Yach.Panels.grant(cwd, "ci", rerun_call())
+    :ok = Yach.Panels.grant(cwd, "ci", "action", rerun_call())
     {:ok, _} = activate_ci(id)
     assert_receive {:dialog, dialog}
     flush_widgets()
@@ -1132,7 +1204,7 @@ defmodule Yach.Session.PanelsTest do
 
     send(dialog, {:answer, {:ok, ["Approve"]}})
     eventually(fn -> not Map.has_key?(hd(Session.panels(id)), "action_ref") end)
-    refute Yach.Panels.granted?(cwd, "ci", rerun_call())
+    refute Yach.Panels.granted?(cwd, "ci", "action", rerun_call())
   end
 
   test "approving an action after its argument changes numeric type runs nothing",
@@ -1151,8 +1223,8 @@ defmodule Yach.Session.PanelsTest do
     send(dialog, {:answer, {:ok, ["Approve"]}})
     eventually(fn -> not Map.has_key?(hd(Session.panels(id)), "action_ref") end)
     refute_receive {:ran, "ci-rerun"}
-    refute Yach.Panels.granted?(cwd, "ci", Map.take(action, ["tool", "arguments"]))
-    refute Yach.Panels.granted?(cwd, "ci", Map.take(changed, ["tool", "arguments"]))
+    refute Yach.Panels.granted?(cwd, "ci", "action", Map.take(action, ["tool", "arguments"]))
+    refute Yach.Panels.granted?(cwd, "ci", "action", Map.take(changed, ["tool", "arguments"]))
   end
 
   test "an action whose call moved to another name is refused, even in yolo", %{tmp_dir: cwd} do
@@ -1174,7 +1246,7 @@ defmodule Yach.Session.PanelsTest do
     background = put_in(@rerun, ["arguments", "background"], true)
     id = start_root(cwd, panel_interval_ms: 10)
     {:ok, _} = panel(id, Map.put(@ci, "actions", [background]))
-    :ok = Yach.Panels.grant(cwd, "ci", Map.take(background, ["tool", "arguments"]))
+    :ok = Yach.Panels.grant(cwd, "ci", "action", Map.take(background, ["tool", "arguments"]))
     {:ok, _} = activate_ci(id)
     assert_receive {:dialog, dialog}
 
@@ -1200,7 +1272,7 @@ defmodule Yach.Session.PanelsTest do
     stub_commands(%{"ci-rerun" => {:error, "boom"}})
     id = start_root(cwd)
     {:ok, _} = panel(id, Map.put(@ci, "actions", [@rerun]))
-    :ok = Yach.Panels.grant(cwd, "ci", rerun_call())
+    :ok = Yach.Panels.grant(cwd, "ci", "action", rerun_call())
     {:ok, _} = activate_ci(id)
     eventually(fn -> match?([%{source_status: "not approved"}], ci_widget(id)) end)
 

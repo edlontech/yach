@@ -151,6 +151,18 @@ defmodule Yach.PanelTest do
     assert {:error, _} = define.(%{})
   end
 
+  test "sources and actions cannot use tools that change session state" do
+    for tool <- ~w(todo) do
+      action = %{"name" => "check", "label" => "Check", "tool" => tool}
+
+      assert {:error, "source tool: #{tool} is not allowed"} ==
+               Panel.structure(Map.put(@definition, "source", %{"tool" => tool}))
+
+      assert {:error, "action tool: #{tool} is not allowed"} ==
+               Panel.structure(Map.put(@definition, "actions", [action]))
+    end
+  end
+
   test "source_call returns only the source tool and arguments, or nil for actions alone" do
     action = %{"name" => "check", "label" => "Check", "tool" => "check"}
     call = %{"tool" => "test_status", "arguments" => %{"suite" => "unit"}}
@@ -161,31 +173,27 @@ defmodule Yach.PanelTest do
     assert Panel.source_call(sourced) == call
   end
 
-  test "calls returns the source's tool and arguments without its interval" do
-    call = %{"tool" => "test_status", "arguments" => %{"suite" => "unit"}}
-    assert {:ok, structure} = Panel.structure(Map.put(@definition, "source", call))
-    assert Panel.calls(structure) == [call]
-
-    assert {:ok, structure} = Panel.structure(@definition)
-    assert Panel.calls(structure) == []
-  end
-
-  test "calls returns source then action calls in definition order with distinct argument digests" do
+  test "grant keys bind each call to its kind, source first, then actions in order" do
     unit = %{"tool" => "check", "arguments" => %{"suite" => "unit"}}
     smoke = %{"tool" => "check", "arguments" => %{"suite" => "smoke"}}
-    source = %{"tool" => "test_status", "arguments" => %{}}
 
     actions = [
       Map.merge(unit, %{"name" => "unit", "label" => "Unit"}),
       Map.merge(smoke, %{"name" => "smoke", "label" => "Smoke"})
     ]
 
-    assert {:ok, structure} = Panel.structure(Map.put(@definition, "actions", actions))
-    assert Panel.calls(structure) == [unit, smoke]
-    assert {:ok, sourced} = Panel.structure(Map.put(structure, "source", source))
-    assert [^source, first, second] = Panel.calls(sourced)
-    assert [first, second] == [unit, smoke]
-    refute Panel.digest(first) == Panel.digest(second)
+    definition = Map.merge(@definition, %{"source" => unit, "actions" => actions})
+    assert {:ok, structure} = Panel.structure(definition)
+    key = &Base.encode16(:crypto.hash(:sha256, &1), case: :lower)
+
+    assert Panel.grant_keys(structure) == [
+             key.(~s(["source","check",{"suite":"unit"}])),
+             key.(~s(["action","check",{"suite":"unit"}])),
+             key.(~s(["action","check",{"suite":"smoke"}]))
+           ]
+
+    assert {:ok, bare} = Panel.structure(@definition)
+    assert Panel.grant_keys(bare) == []
   end
 
   test "digest signs the tool and arguments as JSON with recursively sorted keys" do
@@ -330,7 +338,7 @@ defmodule Yach.PanelTest do
     assert Panel.prompt([panel]) == """
            # Panels
 
-           Panels are status boards the user watches above the input, shared by the whole team. Keep the active ones current with the `panel` tool (`set`) as you work. Values are not listed here: read them with `panel list` after a resume or before relying on a board a teammate maintains. Define and activate a new panel when a task deserves a board.
+           Panels are status boards the user watches above the input, shared by the whole team. Keep active panels without a source current with the `panel` tool (`set`) as you work. Values are not listed here: read them with `panel list` after a resume or before relying on a board a teammate maintains. Define and activate a new panel when a task deserves a board.
 
            <active_panels>
            - test-board "Test board": Keep the latest mix test outcome here.

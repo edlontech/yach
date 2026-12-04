@@ -127,7 +127,7 @@ defmodule Yach.Panel do
 
     with {:ok, tool} <- bounded(call["tool"], "#{what} tool:", :infinity, required: true) do
       cond do
-        tool in ~w(codemode agents panel ask_user_question) ->
+        tool in ~w(codemode agents panel ask_user_question todo) ->
           {:error, "#{what} tool: #{tool} is not allowed"}
 
         not is_non_struct_map(arguments) ->
@@ -148,17 +148,31 @@ defmodule Yach.Panel do
     end
   end
 
-  @doc "The source call, if present, followed by action calls in definition order."
-  @spec calls(structure()) :: [call()]
-  def calls(structure) do
-    calls = List.wrap(structure["source"]) ++ Map.get(structure, "actions", [])
-    Enum.map(calls, &Map.take(&1, ["tool", "arguments"]))
+  @doc """
+  The grant keys a structure keeps: its source's under `"source"`, if present,
+  then each action's under `"action"`, in definition order.
+  """
+  @spec grant_keys(structure()) :: [String.t()]
+  def grant_keys(structure) do
+    source = for call <- List.wrap(source_call(structure)), do: grant_key("source", call)
+    source ++ for action <- Map.get(structure, "actions", []), do: grant_key("action", action)
   end
 
   @doc "The lowercase SHA-256 digest of the tool and arguments as JSON with sorted keys."
   @spec digest(call()) :: String.t()
-  def digest(%{"tool" => tool, "arguments" => arguments}) do
-    json = JSON.encode!([tool, arguments], &encode_sorted/2)
+  def digest(%{"tool" => tool, "arguments" => arguments}), do: hash([tool, arguments])
+
+  @doc """
+  The key a grant for `call` run as `kind` is stored under: the digest of
+  `[kind, tool, arguments]`, so approving an action never approves a source.
+  """
+  @spec grant_key(String.t(), call()) :: String.t()
+  def grant_key(kind, %{"tool" => tool, "arguments" => arguments})
+      when kind in ["source", "action"],
+      do: hash([kind, tool, arguments])
+
+  defp hash(value) do
+    json = JSON.encode!(value, &encode_sorted/2)
     :sha256 |> :crypto.hash(json) |> Base.encode16(case: :lower)
   end
 
@@ -308,8 +322,7 @@ defmodule Yach.Panel do
     # Panels
 
     Panels are status boards the user watches above the input, shared by the whole \
-    team. Keep #{if Enum.any?(panels, & &1["structure"]["source"]), do: "active panels without a source", else: "the active ones"} \
-    current with the `panel` tool (`set`) as you work. \
+    team. Keep active panels without a source current with the `panel` tool (`set`) as you work. \
     Values are not listed here: read them with `panel list` after a resume or before \
     relying on a board a teammate maintains. Define and activate a new panel when a \
     task deserves a board.

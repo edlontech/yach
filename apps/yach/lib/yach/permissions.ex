@@ -91,14 +91,22 @@ defmodule Yach.Permissions do
         {{:deny, "panel sources cannot ask; run it as an action or adjust the hook"}, "panel",
          ids, nil}
 
+      context[:panel_run] == :source and not approved_call?(tool, args, context) ->
+        {{:deny, "panel run changed after approval"}, "panel", ids, nil}
+
       context[:panel_run] in [:source, :action] and !context[:hook_ask] and
-          !Request.protected?(request) ->
+        !Request.protected?(request) and approved_call?(tool, args, context) ->
         {:ok, "panel grant", ids, nil}
 
       true ->
         evaluate_without_grant(request, args, context, {outcome, ids, broken})
     end
   end
+
+  # A panel grant covers only the call the user approved, as resolved before
+  # any hook ran: a hook that changes the call voids it.
+  defp approved_call?(tool, args, context),
+    do: Yach.Panel.digest(%{"tool" => tool, "arguments" => args}) == context[:panel_digest]
 
   defp evaluate_without_grant(request, args, context, {outcome, ids, broken}) do
     cond do

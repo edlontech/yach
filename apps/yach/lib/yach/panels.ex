@@ -49,7 +49,7 @@ defmodule Yach.Panels do
              source: structure["source"],
              actions: structure["actions"]
            }) do
-      kept = Enum.map(Panel.calls(structure), &Panel.digest/1)
+      kept = Panel.grant_keys(structure)
       {:ok, Store.prune_panel_grants(grant_projects(scope_key), name, kept)}
     end
   end
@@ -73,16 +73,16 @@ defmodule Yach.Panels do
     end
   end
 
-  @doc "Whether `call` for `name` has been approved in the project at `cwd`."
-  @spec granted?(Path.t(), String.t(), Panel.call()) :: boolean()
-  def granted?(cwd, name, call) do
-    Store.panel_grant?(ProjectTrust.scope_key(cwd), name, Panel.digest(call))
+  @doc ~S|Whether `call` run as `kind` (`"source"` or `"action"`) for `name` has been approved in the project at `cwd`.|
+  @spec granted?(Path.t(), String.t(), String.t(), Panel.call()) :: boolean()
+  def granted?(cwd, name, kind, call) do
+    Store.panel_grant?(ProjectTrust.scope_key(cwd), name, Panel.grant_key(kind, call))
   end
 
-  @doc "Records approval of `call` for `name` in the project at `cwd`."
-  @spec grant(Path.t(), String.t(), Panel.call()) :: :ok
-  def grant(cwd, name, call) do
-    Store.put_panel_grant(ProjectTrust.scope_key(cwd), name, Panel.digest(call))
+  @doc ~S|Records approval of `call` run as `kind` (`"source"` or `"action"`) for `name` in the project at `cwd`.|
+  @spec grant(Path.t(), String.t(), String.t(), Panel.call()) :: :ok
+  def grant(cwd, name, kind, call) do
+    Store.put_panel_grant(ProjectTrust.scope_key(cwd), name, Panel.grant_key(kind, call))
   end
 
   @doc "The structures visible from `cwd`, sorted by name."

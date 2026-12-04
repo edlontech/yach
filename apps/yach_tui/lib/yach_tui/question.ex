@@ -150,16 +150,25 @@ defmodule YachTui.Question do
   end
 
   # Words are packed greedily; widths use `String.length`, the same
-  # approximation `YachTui.Picker` uses for its padding.
+  # approximation `YachTui.Picker` uses for its padding. A word wider than
+  # `width` is cut into chunks of `width`, so long JSON stays readable.
   defp wrap(text, width) do
     text
     |> String.split("\n")
-    |> Enum.flat_map(&pack(String.split(&1, " ", trim: true), width, []))
+    |> Enum.flat_map(fn line ->
+      line
+      |> String.split(" ", trim: true)
+      |> Enum.flat_map(&chunk(&1, width))
+      |> pack(width, [])
+    end)
     |> case do
       [] -> [""]
       lines -> lines
     end
   end
+
+  defp chunk(word, width),
+    do: word |> String.graphemes() |> Enum.chunk_every(width) |> Enum.map(&Enum.join/1)
 
   defp pack([], _width, acc), do: Enum.reverse(acc)
   defp pack([word | rest], width, []), do: pack(rest, width, [word])

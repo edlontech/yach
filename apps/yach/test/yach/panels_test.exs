@@ -143,10 +143,28 @@ defmodule Yach.PanelsTest do
     board = Map.put(structure("board", "Board"), "source", Map.put(call, "interval", 30))
     assert :ok = Panels.define(cwd, :global, board)
 
-    refute Panels.granted?(cwd, "board", call)
-    assert :ok = Panels.grant(cwd, "board", call)
-    assert Panels.granted?(cwd, "board", call)
-    refute Panels.granted?(other, "board", call)
+    refute Panels.granted?(cwd, "board", "source", call)
+    assert :ok = Panels.grant(cwd, "board", "source", call)
+    assert Panels.granted?(cwd, "board", "source", call)
+    refute Panels.granted?(other, "board", "source", call)
+  end
+
+  test "grants are per kind and a redefinition keeps a call only under its own kind", %{
+    tmp_dir: cwd
+  } do
+    call = %{"tool" => "test_status", "arguments" => %{}}
+    action = Map.merge(call, %{"name" => "refresh", "label" => "Refresh"})
+    board = structure("board", "Board")
+    assert :ok = Panels.define(cwd, :global, Map.put(board, "actions", [action]))
+    assert :ok = Panels.grant(cwd, "board", "action", call)
+    assert Panels.granted?(cwd, "board", "action", call)
+    refute Panels.granted?(cwd, "board", "source", call)
+
+    assert :ok =
+             Panels.define(cwd, :global, Map.put(board, "source", Map.put(call, "interval", 30)))
+
+    refute Panels.granted?(cwd, "board", "action", call)
+    refute Panels.granted?(cwd, "board", "source", call)
   end
 
   test "project redefinition keeps unchanged calls and removes stale grants only in that project",
@@ -158,17 +176,17 @@ defmodule Yach.PanelsTest do
     new_call = %{old_call | "arguments" => %{"branch" => "dev"}}
     board = Map.put(structure("board", "Board"), "source", Map.put(old_call, "interval", 30))
     assert :ok = Panels.define(cwd, :project, board)
-    assert :ok = Panels.grant(cwd, "board", old_call)
-    assert :ok = Panels.grant(other, "board", old_call)
+    assert :ok = Panels.grant(cwd, "board", "source", old_call)
+    assert :ok = Panels.grant(other, "board", "source", old_call)
 
     assert :ok = Panels.define(cwd, :project, board)
-    assert Panels.granted?(cwd, "board", old_call)
+    assert Panels.granted?(cwd, "board", "source", old_call)
 
     assert :ok =
              Panels.define(cwd, :project, %{board | "source" => Map.put(new_call, "interval", 30)})
 
-    refute Panels.granted?(cwd, "board", old_call)
-    assert Panels.granted?(other, "board", old_call)
+    refute Panels.granted?(cwd, "board", "source", old_call)
+    assert Panels.granted?(other, "board", "source", old_call)
   end
 
   test "global redefinition prunes stale grants in every project", %{tmp_dir: cwd} do
@@ -180,12 +198,12 @@ defmodule Yach.PanelsTest do
     assert :ok =
              Panels.define(cwd, :global, Map.put(board, "source", Map.put(call, "interval", 30)))
 
-    assert :ok = Panels.grant(cwd, "board", call)
-    assert :ok = Panels.grant(other, "board", call)
+    assert :ok = Panels.grant(cwd, "board", "source", call)
+    assert :ok = Panels.grant(other, "board", "source", call)
 
     assert :ok = Panels.define(cwd, :global, board)
-    refute Panels.granted?(cwd, "board", call)
-    refute Panels.granted?(other, "board", call)
+    refute Panels.granted?(cwd, "board", "source", call)
+    refute Panels.granted?(other, "board", "source", call)
   end
 
   test "delete prunes the name's grants in the deleted scope", %{tmp_dir: cwd} do
@@ -196,15 +214,15 @@ defmodule Yach.PanelsTest do
     board = Map.put(structure("board", "Board"), "source", Map.put(call, "interval", 30))
     assert :ok = Panels.define(cwd, :global, board)
     assert :ok = Panels.define(cwd, :project, board)
-    assert :ok = Panels.grant(cwd, "board", call)
-    assert :ok = Panels.grant(other, "board", call)
+    assert :ok = Panels.grant(cwd, "board", "source", call)
+    assert :ok = Panels.grant(other, "board", "source", call)
 
     assert :ok = Panels.delete(cwd, :project, "board")
-    refute Panels.granted?(cwd, "board", call)
-    assert Panels.granted?(other, "board", call)
+    refute Panels.granted?(cwd, "board", "source", call)
+    assert Panels.granted?(other, "board", "source", call)
 
     assert :ok = Panels.delete(cwd, :global, "board")
-    refute Panels.granted?(other, "board", call)
+    refute Panels.granted?(other, "board", "source", call)
   end
 
   test "fetch returns stored source and actions only when set", %{tmp_dir: cwd} do
