@@ -25,13 +25,18 @@ defmodule Yach.Tools do
 
   @doc """
   Lists the modules in the `:yach` application implementing `Yach.Tool` that
-  are always registered: not `Yach.Tools.MCP`, which `Yach.MCP.Catalog`
-  registers per scope, nor `Yach.Tools.Codemode`, which `set_codemode/1` controls.
+  are always registered: not `Yach.Tools.MCP` or `Yach.Tools.A2A`, which
+  `Yach.MCP.Catalog` and `Yach.A2A.Directory` register per scope, nor
+  `Yach.Tools.Codemode`, which `set_codemode/1` controls.
   """
   @spec builtins() :: [module()]
   def builtins do
     {:ok, modules} = :application.get_key(:yach, :modules)
-    modules |> Enum.filter(&tool?/1) |> Kernel.--([Yach.Tools.MCP, @codemode]) |> Enum.sort()
+
+    modules
+    |> Enum.filter(&tool?/1)
+    |> Kernel.--([Yach.Tools.MCP, Yach.Tools.A2A, @codemode])
+    |> Enum.sort()
   end
 
   @doc "Whether the codemode tool is currently registered."

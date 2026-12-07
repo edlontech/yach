@@ -854,14 +854,16 @@ defmodule Yach.Plugins do
   end
 
   defp visible_entries(instances, scope_keys) do
-    mcp =
-      scope_keys
-      |> Enum.sort_by(&(&1 == @global))
-      |> Enum.flat_map(&Yach.Tool.Registry.list_owned(&1, "mcp"))
-      |> Enum.uniq_by(& &1.spec.name)
+    scoped =
+      for key <- Enum.sort_by(scope_keys, &(&1 == @global)),
+          owner <- ["mcp", "a2a"],
+          entry <- Yach.Tool.Registry.list_owned(key, owner),
+          do: entry
+
+    scoped = Enum.uniq_by(scoped, & &1.spec.name)
 
     %{
-      tools: Yach.Tool.Registry.list() ++ Enum.flat_map(instances, &tool_entries/1) ++ mcp,
+      tools: Yach.Tool.Registry.list() ++ Enum.flat_map(instances, &tool_entries/1) ++ scoped,
       commands: Yach.Command.Registry.list() ++ Enum.flat_map(instances, &command_entries/1)
     }
   end
@@ -922,7 +924,9 @@ defmodule Yach.Plugins do
 
   # Names must not collide with built-ins, reserved words, or any plugin some
   # session would see alongside this one: a global plugin is visible in every
-  # project, a project plugin sees the globals and its own project.
+  # project, a project plugin sees the globals and its own project. `a2a` and
+  # `a2a__*` belong to the A2A tool and its per-agent call names whether or not
+  # any agent is configured.
   defp check_names(state, %{key: {scope, id}, install: %{manifest: manifest}}) do
     builtin_tools = Enum.map(Yach.Tool.Registry.list(), & &1.spec.name)
 
@@ -948,7 +952,7 @@ defmodule Yach.Plugins do
     taken_tools = builtin_tools ++ mcp_tools ++ Enum.flat_map(others, &names(&1["tools"]))
     taken_commands = builtin_commands ++ Enum.flat_map(others, &names(&1["commands"]))
 
-    case {Enum.filter(names(manifest["tools"]), &(&1 in taken_tools)),
+    case {Enum.filter(names(manifest["tools"]), &tool_taken?(&1, taken_tools)),
           Enum.filter(names(manifest["commands"]), &(&1 in taken_commands))} do
       {[], []} -> :ok
       {tools, []} -> {:error, "tool names already taken: #{Enum.join(tools, ", ")}"}
@@ -957,6 +961,9 @@ defmodule Yach.Plugins do
   end
 
   defp names(entries), do: Enum.map(entries, & &1["name"])
+
+  defp tool_taken?(name, taken),
+    do: name in taken or name == "a2a" or String.starts_with?(name, "a2a__")
 
   ## Helpers
 

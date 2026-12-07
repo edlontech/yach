@@ -12,12 +12,17 @@ defmodule Yach.A2A.Directory do
   unchanged, and a failed fetch is remembered as the agent's error rather
   than cached. A restarted directory starts empty until the next reload, like
   `Yach.MCP.Catalog`.
+
+  Each scope with at least one agent registers the `a2a` tool
+  (`Yach.Tools.A2A`) under owner `"a2a"` in `Yach.Tool.Registry`; the entry
+  lives as long as this process.
   """
   use GenServer
 
   alias Yach.A2A.Client
   alias Yach.A2A.Config
   alias Yach.ProjectTrust
+  alias Yach.Tool.Entry
 
   @global "global"
 
@@ -136,6 +141,7 @@ defmodule Yach.A2A.Directory do
       end
 
     cards = Map.reject(state.cards, fn {{key, _id}, _} -> key in [@global, project_key] end)
+    Enum.each([@global, project_key], &sync_tool(scopes, &1))
     {:reply, :ok, %{state | scopes: scopes, cards: cards}}
   end
 
@@ -206,6 +212,16 @@ defmodule Yach.A2A.Directory do
   end
 
   defp scope(report, scope), do: Map.merge(report, %{scope: scope, load: make_ref()})
+
+  defp sync_tool(scopes, key) do
+    case scopes[key] do
+      %{declarations: [_ | _]} ->
+        Yach.Tool.Registry.register_scoped(Entry.from_module(Yach.Tools.A2A), key, "a2a")
+
+      _none ->
+        Registry.unregister(Yach.Tool.Registry, {key, "a2a", "a2a"})
+    end
+  end
 
   # `{scope_key, declaration}` pairs, project scopes first, ids unique.
   defp visible(state, scope_keys) do

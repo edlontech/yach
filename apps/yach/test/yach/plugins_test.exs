@@ -592,5 +592,22 @@ defmodule Yach.PluginsTest do
       assert %{status: :failed, reason: "tool names already taken: fake__echo"} =
                Enum.find(Plugins.list(ctx.cwd), &(&1.id == "yach_fixture"))
     end
+
+    test "a plugin tool may not take the a2a names, with or without agents", ctx do
+      [tool] = manifest!()["tools"]
+      declare(ctx.cwd)
+
+      install_row(ctx.scope, %{
+        manifest: %{
+          manifest!()
+          | "tools" => [%{tool | "name" => "a2a"}, %{tool | "name" => "a2a__research"}]
+        }
+      })
+
+      :ok = Plugins.reload(ctx.cwd)
+
+      assert %{status: :failed, reason: "tool names already taken: a2a, a2a__research"} =
+               Enum.find(Plugins.list(ctx.cwd), &(&1.id == "yach_fixture"))
+    end
   end
 end
