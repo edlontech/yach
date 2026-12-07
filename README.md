@@ -67,6 +67,7 @@ The guides live in `guides/` and in the generated docs
 - [Background Jobs](guides/background-jobs.md)
 - [Codemode](guides/codemode.md)
 - [MCP Servers](guides/mcp.md)
+- [A2A Agents](guides/a2a.md)
 - [Plugins](guides/plugins.md)
 - [Writing Plugins](guides/writing-plugins.md)
 

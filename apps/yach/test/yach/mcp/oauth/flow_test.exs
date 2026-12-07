@@ -195,6 +195,7 @@ defmodule Yach.MCP.OAuth.FlowTest do
   describe "refresh/1" do
     @stored %{
       resource: @mcp,
+      resource_indicator: @mcp,
       issuer: "https://auth.example.com",
       token_endpoint: "https://auth.example.com/token",
       client_id: "c-1",

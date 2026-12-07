@@ -139,7 +139,9 @@ the device code flow cannot be signed in yet.
   sign-in), or the error that kept the card from loading, followed by config
   warnings.
 - `/a2a login <id> [<url>]` and `/a2a logout <id>` sign in and out; see above.
-- `/a2a reload` re-reads both files and lists their warnings. Sessions load
-  them when they start, and `/mcp reload` reloads them too.
+- `/a2a reload` re-reads both files, drops the cached cards and lists the
+  config warnings. Sessions load the files when they start, and `/mcp reload`
+  reloads them too.
 
-Cards are cached in memory until the next reload.
+Cards are cached in memory until `/a2a reload` or until the agent's entry
+changes.

@@ -5,8 +5,8 @@ defmodule Yach.Commands.A2A do
   indented line per config warning. Cards not yet cached are fetched first,
   for at most 10 seconds.
 
-    * `/a2a reload` re-reads the global and project A2A config and lists its
-      warnings.
+    * `/a2a reload` re-reads the global and project A2A config, drops the
+      cached cards and lists the config warnings.
     * `/a2a login ID` starts an OAuth sign-in for an agent whose card asks for
       one: the authorization URL is opened in the client's browser and printed,
       and the outcome is reported when the sign-in ends. `/a2a login ID URL`
@@ -55,7 +55,7 @@ defmodule Yach.Commands.A2A do
   end
 
   defp reload(context) do
-    case Directory.reload(context.cwd) do
+    case Directory.reload(context.cwd, refresh: true) do
       :ok ->
         keys = Yach.ProjectTrust.scope_keys(context.cwd)
         Yach.UI.notify(context, Enum.join(["reload: ok" | warnings(keys)], "\n"))

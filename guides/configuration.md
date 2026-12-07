@@ -67,6 +67,7 @@ after a restart.
 | `~/.yach/permissions.cedar` | `.yach/permissions.cedar` | [permission rules](permissions.md) |
 | `~/.yach/auto_review.md` | | [reviewer policy](permissions.md#the-auto-mode-reviewer) |
 | `~/.yach/mcp.exs`, `~/.config/mcp/mcp.json` | `.yach/mcp.exs`, `.mcp.json` | [MCP servers](mcp.md) |
+| `~/.yach/a2a.exs` | `.yach/a2a.exs` | [A2A agents](a2a.md) |
 | `~/.yach/plugins.exs` | `.yach/plugins.exs` | [plugins](plugins.md) |
 | `~/.yach/hooks.json` | `.yach/hooks.json` | [Claude Code-compatible hooks](#hooks) |
 

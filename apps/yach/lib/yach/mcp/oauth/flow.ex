@@ -6,8 +6,7 @@ defmodule Yach.MCP.OAuth.Flow do
 
   The token record keeps the resource indicator it was issued for, so a
   refresh repeats it (for MCP the discovered resource, which may be the
-  server's origin rather than its URL; none for A2A agents). Records stored
-  before the indicator was kept refresh with their resource URL.
+  server's origin rather than its URL; none for A2A agents).
 
   Discovery is `Anubis.Client.Authorization.discover/2` over the `Anubis.Finch`
   pool; the token endpoint is driven through `Assent.Strategy.OAuth2`, and it
@@ -180,8 +179,8 @@ defmodule Yach.MCP.OAuth.Flow do
 
   @doc """
   Refreshes `record`, keeping its refresh token when the server does not rotate
-  it. The refresh sends the record's `resource_indicator` (none when nil), or
-  its `resource` for records stored before indicators were kept. A refresh the server refuses (`invalid_grant`, `invalid_client`) is
+  it. The refresh sends the record's `resource_indicator` (none when nil). A
+  refresh the server refuses (`invalid_grant`, `invalid_client`) is
   `:rejected`: the stored credentials can no longer be used.
   """
   @spec refresh(Yach.MCP.OAuth.Store.t()) ::
@@ -193,7 +192,7 @@ defmodule Yach.MCP.OAuth.Flow do
     |> assent(record.token_endpoint, client)
     |> OAuth2.refresh_access_token(
       %{"refresh_token" => record.refresh_token},
-      record |> Map.get(:resource_indicator, record.resource) |> indicator()
+      indicator(record.resource_indicator)
     )
     |> case do
       {:error, %{response: %{body: %{"error" => code}}}}

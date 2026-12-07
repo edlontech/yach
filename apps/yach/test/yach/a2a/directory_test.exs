@@ -55,7 +55,7 @@ defmodule Yach.A2A.DirectoryTest do
            ]
   end
 
-  test "fetch caches cards, refreshes on demand and records failures", %{home: home, cwd: cwd} do
+  test "fetch caches cards and records failures", %{home: home, cwd: cwd} do
     fetches = :counters.new(1, [])
 
     agent =
@@ -77,9 +77,6 @@ defmodule Yach.A2A.DirectoryTest do
 
     assert %{card: %{"name" => "Test Agent"}, error: nil} =
              Enum.find(Directory.agents(keys), &(&1.id == "ok"))
-
-    assert {:ok, _decl, _card} = Directory.fetch(keys, "ok", refresh: true)
-    assert :counters.get(fetches, 1) == 2
 
     assert {:error, message} = Directory.fetch(keys, "broken", [])
     assert message =~ "500"
@@ -112,9 +109,27 @@ defmodule Yach.A2A.DirectoryTest do
     assert warning =~ "confirm_all"
 
     write_a2a(home, ~s|ok: [url: "#{agent.url}"]|)
-    :ok = Directory.reload(cwd)
+    :ok = Directory.reload(cwd, refresh: true)
     assert Directory.config_warnings(keys) == []
     assert %{card: nil} = Enum.find(Directory.agents(keys), &(&1.id == "ok"))
+  end
+
+  test "a plain reload keeps the cards of unchanged agents only", %{home: home, cwd: cwd} do
+    agent = A2AAgent.start!(fn _ -> :hang end)
+    write_a2a(home, ~s|same: [url: "#{agent.url}"], changed: [url: "#{agent.url}"]|)
+    :ok = Directory.reload(cwd)
+    keys = ProjectTrust.scope_keys(cwd)
+    {:ok, _decl, _card} = Directory.fetch(keys, "same", [])
+    {:ok, _decl, _card} = Directory.fetch(keys, "changed", [])
+
+    write_a2a(
+      home,
+      ~s|same: [url: "#{agent.url}"], changed: [url: "#{agent.url}", confirm: :none]|
+    )
+
+    :ok = Directory.reload(cwd)
+    agents = Map.new(Directory.agents(keys), &{&1.id, &1.card})
+    assert %{"same" => %{"name" => "Test Agent"}, "changed" => nil} = agents
   end
 
   test "a fetch that spans a reload does not cache its card", %{home: home, cwd: cwd} do

@@ -33,6 +33,7 @@ defmodule Yach.MCP.OAuth.StoreTest do
     Map.merge(
       %{
         resource: @resource,
+        resource_indicator: nil,
         issuer: "https://auth.example.com",
         token_endpoint: "https://auth.example.com/token",
         client_id: "client-1",

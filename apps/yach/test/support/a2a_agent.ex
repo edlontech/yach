@@ -8,6 +8,7 @@ defmodule Yach.Test.A2AAgent do
 
     * `{:result, map}`: a JSON-RPC result,
     * `{:error, code, message}`: a JSON-RPC error,
+    * `{:json, map}`: a whole JSON-RPC response sent as is,
     * `{:http, status}`: a bare HTTP status,
     * `{:sse, chunks}`: an event stream; each chunk is a binary sent as is,
       `{:event, stream_response}` framed as one SSE event, or `{:sleep, ms}`,
@@ -242,6 +243,8 @@ defmodule Yach.Test.A2AAgent do
         "id" => id,
         "error" => %{"code" => code, "message" => message}
       })
+
+  defp reply(conn, _id, {:json, body}), do: json(conn, 200, body)
 
   defp reply(conn, _id, {:http, status}), do: send_resp(conn, status, "")
 

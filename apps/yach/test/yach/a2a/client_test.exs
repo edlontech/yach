@@ -134,7 +134,7 @@ defmodule Yach.A2A.ClientTest do
              )
 
     assert final["status"]["state"] == "TASK_STATE_COMPLETED"
-    assert [%{"parts" => [%{"text" => "one"}, %{"text" => "two"}]}] = final["artifacts"]
+    assert [%{"parts" => [%{"text" => "onetwo"}]}] = final["artifacts"]
 
     received =
       for _event <- events do
@@ -145,6 +145,38 @@ defmodule Yach.A2A.ClientTest do
     assert received == events
     refute_received {:event, _}
     assert [%{method: "SendStreamingMessage"}] = A2AAgent.requests(agent)
+  end
+
+  test "an appended chunk joins the text it continues; other parts stay separate" do
+    update = fn parts ->
+      {:event,
+       %{
+         "artifactUpdate" => %{
+           "taskId" => "t1",
+           "append" => true,
+           "artifact" => %{"artifactId" => "a", "parts" => parts}
+         }
+       }}
+    end
+
+    agent =
+      A2AAgent.start!(fn _ ->
+        {:sse,
+         [
+           {:event, %{"task" => task("TASK_STATE_WORKING")}},
+           update.([%{"text" => "Hel"}]),
+           update.([%{"text" => "lo"}, %{"data" => %{"n" => 1}}]),
+           update.([%{"text" => "next"}])
+         ]}
+      end)
+
+    assert {:ok, {:task, final}, true} =
+             Client.stream_message(target!(agent), message("hi"), fn _ -> :ok end,
+               deadline_ms: deadline()
+             )
+
+    assert [%{"parts" => [%{"text" => "Hello"}, %{"data" => %{"n" => 1}}, %{"text" => "next"}]}] =
+             final["artifacts"]
   end
 
   test "an artifact update without append replaces the artifact" do
@@ -380,6 +412,40 @@ defmodule Yach.A2A.ClientTest do
 
     assert {:error, "agent returned an invalid task"} =
              Client.get_task(target!(agent), "t1", deadline_ms: deadline())
+  end
+
+  test "a task whose artifacts are not maps is invalid" do
+    agent =
+      A2AAgent.start!(fn _ ->
+        {:result, task("TASK_STATE_COMPLETED", %{"artifacts" => ["broken"]})}
+      end)
+
+    assert {:error, "agent returned an invalid task"} =
+             Client.get_task(target!(agent), "t1", deadline_ms: deadline())
+  end
+
+  test "a null error beside a result is not an error" do
+    response = fn result ->
+      %{"jsonrpc" => "2.0", "id" => 1, "error" => nil, "result" => result}
+    end
+
+    agent =
+      A2AAgent.start!(fn
+        %{method: "GetTask"} ->
+          {:json, response.(task("TASK_STATE_COMPLETED"))}
+
+        %{method: "SendStreamingMessage"} ->
+          event = response.(%{"task" => task("TASK_STATE_COMPLETED")})
+          {:sse, ["data: " <> JSON.encode!(event) <> "\n\n"]}
+      end)
+
+    target = target!(agent)
+    assert {:ok, %{"id" => "t1"}} = Client.get_task(target, "t1", deadline_ms: deadline())
+
+    assert {:ok, {:task, %{"id" => "t1"}}, false} =
+             Client.stream_message(target, message("hi"), fn _ -> :ok end,
+               deadline_ms: deadline()
+             )
   end
 
   test "card errors never carry header values" do

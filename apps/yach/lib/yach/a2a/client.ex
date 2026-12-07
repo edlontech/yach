@@ -214,11 +214,14 @@ defmodule Yach.A2A.Client do
   defp checked_task(error), do: error
 
   # A task the renderer can read: a map whose status, when present, is a map
-  # with a text state.
+  # with a text state, and whose artifacts, when present, are maps.
   defp task?(%{} = task) do
     case Map.get(task, "status", %{}) do
-      %{} = status -> is_binary(Map.get(status, "state", ""))
-      _other -> false
+      %{} = status ->
+        is_binary(Map.get(status, "state", "")) and list_of?(task["artifacts"], &is_map/1)
+
+      _other ->
+        false
     end
   end
 
@@ -531,7 +534,7 @@ defmodule Yach.A2A.Client do
           do: String.trim_leading(rest)
 
     case JSON.decode(data) do
-      {:ok, %{"error" => error}} ->
+      {:ok, %{"error" => error}} when not is_nil(error) ->
         {:halt, {:rpc_error, rpc_error(error)}}
 
       {:ok, %{"result" => %{} = result}} ->
@@ -571,7 +574,7 @@ defmodule Yach.A2A.Client do
 
         index when append? ->
           List.update_at(artifacts, index, fn old ->
-            Map.put(old, "parts", (old["parts"] || []) ++ (artifact["parts"] || []))
+            Map.put(old, "parts", append_parts(old["parts"] || [], artifact["parts"] || []))
           end)
 
         index ->
@@ -582,6 +585,20 @@ defmodule Yach.A2A.Client do
   end
 
   defp merge(_last, _unknown), do: :ignore
+
+  # A streamed text arrives in chunks: a chunk that continues a text part is
+  # joined to it, so the text reads whole instead of one chunk per part.
+  defp append_parts(old, [%{"text" => more} | rest] = new) when is_binary(more) do
+    case List.last(old) do
+      %{"text" => text} = last when is_binary(text) ->
+        Enum.drop(old, -1) ++ [%{last | "text" => text <> more} | rest]
+
+      _other ->
+        old ++ new
+    end
+  end
+
+  defp append_parts(old, new), do: old ++ new
 
   defp task_of({:task, task}, _update), do: task
   defp task_of(_last, update), do: %{"id" => update["taskId"], "contextId" => update["contextId"]}
@@ -601,7 +618,7 @@ defmodule Yach.A2A.Client do
 
   defp rpc_result(status, body) do
     case JSON.decode(IO.iodata_to_binary(body || "")) do
-      {:ok, %{"error" => error}} -> {:error, rpc_error(error)}
+      {:ok, %{"error" => error}} when not is_nil(error) -> {:error, rpc_error(error)}
       {:ok, %{"result" => result}} when status == 200 -> {:ok, result}
       _other when status == 200 -> {:error, "agent returned an invalid JSON-RPC response"}
       _other -> {:error, "agent returned HTTP #{status}"}

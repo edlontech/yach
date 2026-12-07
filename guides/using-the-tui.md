@@ -118,6 +118,7 @@ Type `/` to see completions.
 | `/jobs` | [background jobs](background-jobs.md) |
 | `/panels` | [panels](panels.md) |
 | `/mcp` | [MCP servers](mcp.md) |
+| `/a2a` | [A2A agents](a2a.md) |
 | `/plugins` | view, stop and configure [plugins](plugins.md) |
 | `/codemode` | toggle the [codemode](codemode.md) tool |
 | `/usage` | token and cost history by day, model or project |

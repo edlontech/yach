@@ -2,9 +2,11 @@ defmodule Yach.A2A.Directory do
   @moduledoc """
   The A2A agents visible to each scope, and a cache of their cards.
 
-  `reload/1` reads `~/.yach/a2a.exs` and, once the project is trusted,
+  `reload/2` reads `~/.yach/a2a.exs` and, once the project is trusted,
   `<project>/.yach/a2a.exs` (`Yach.A2A.Config`) in the caller, then replaces
-  those scopes here and drops their cached cards. Scope keys are those of
+  those scopes here. It keeps the cached cards of agents whose declaration did
+  not change, so starting a session costs no refetch; `refresh: true` drops
+  them all. Scope keys are those of
   `Yach.ProjectTrust`; a project agent shadows a global one with the same id.
 
   `fetch/3` fetches a missing card in the caller, never in this process, so a
@@ -40,17 +42,22 @@ defmodule Yach.A2A.Directory do
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
-  @doc "Reloads the global and, when trusted, the project agents for `cwd`."
-  @spec reload(Path.t()) :: :ok | {:error, term()}
-  def reload(cwd) do
+  @doc """
+  Reloads the global and, when trusted, the project agents for `cwd`.
+  `refresh: true` also drops their cached cards.
+  """
+  @spec reload(Path.t(), keyword()) :: :ok | {:error, term()}
+  def reload(cwd, opts \\ []) do
     with home when is_binary(home) <- call(:home, {:error, :directory_unavailable}) do
       project =
         if ProjectTrust.trusted?(cwd),
           do: {:project, load(cwd)},
           else: :untrusted
 
+      refresh? = Keyword.get(opts, :refresh, false)
+
       call(
-        {:apply, ProjectTrust.scope_key(cwd), load(home), project},
+        {:apply, ProjectTrust.scope_key(cwd), load(home), project, refresh?},
         {:error, :directory_unavailable}
       )
     end
@@ -78,17 +85,14 @@ defmodule Yach.A2A.Directory do
 
   @doc """
   The declaration and card of agent `id` visible from `scope_keys`, fetching
-  the card when it is not cached or `refresh: true`. Takes `deadline_ms:` for
-  the fetch.
+  the card when it is not cached. Takes `deadline_ms:` for the fetch.
   """
   @spec fetch([String.t()], String.t(), keyword()) ::
           {:ok, Config.declaration(), map()} | {:error, String.t()}
   def fetch(scope_keys, id, opts) do
     case call({:lookup, scope_keys, id}, :error) do
       {:ok, origin, declaration, card} ->
-        if card && !Keyword.get(opts, :refresh, false),
-          do: {:ok, declaration, card},
-          else: discover(origin, declaration, opts)
+        if card, do: {:ok, declaration, card}, else: discover(origin, declaration, opts)
 
       :error ->
         {:error, "unknown agent #{id}"}
@@ -179,7 +183,7 @@ defmodule Yach.A2A.Directory do
   @impl true
   def handle_call(:home, _from, state), do: {:reply, state.home, state}
 
-  def handle_call({:apply, project_key, global, project}, _from, state) do
+  def handle_call({:apply, project_key, global, project, refresh?}, _from, state) do
     scopes = Map.put(state.scopes, @global, scope(global, :global))
 
     scopes =
@@ -188,8 +192,15 @@ defmodule Yach.A2A.Directory do
         :untrusted -> Map.delete(scopes, project_key)
       end
 
-    cards = Map.reject(state.cards, fn {{key, _id}, _} -> key in [@global, project_key] end)
-    Enum.each([@global, project_key], &sync_tool(scopes, &1))
+    reloaded = [@global, project_key]
+
+    cards =
+      Map.reject(state.cards, fn {{key, _id}, {declaration, _result}} ->
+        key in reloaded and
+          (refresh? or declaration not in List.wrap(scopes[key][:declarations]))
+      end)
+
+    Enum.each(reloaded, &sync_tool(scopes, &1))
     {:reply, :ok, %{state | scopes: scopes, cards: cards}}
   end
 
