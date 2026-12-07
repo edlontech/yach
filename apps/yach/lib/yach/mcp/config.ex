@@ -89,9 +89,13 @@ defmodule Yach.MCP.Config do
     end
   end
 
-  # `mcp.exs` is trusted code: it runs in a task bounded by `timeout` ms, and
-  # raises, throws, exits and timeouts become `{:error, message}`.
-  defp evaluate(path, timeout) do
+  @doc """
+  Evaluates the trusted Elixir file at `path` in a task bounded by `timeout`
+  ms. Raises, throws, exits and timeouts become `{:error, message}` naming the
+  path.
+  """
+  @spec evaluate(Path.t(), pos_integer()) :: {:ok, term()} | {:error, String.t()}
+  def evaluate(path, timeout) do
     task = Task.async(fn -> safe_eval(path) end)
 
     case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do
