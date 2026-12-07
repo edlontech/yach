@@ -37,10 +37,11 @@ defmodule Yach.MCP.OAuth do
   @expiry_margin 60
 
   @type target :: %{
-          id: String.t(),
-          resource: String.t(),
-          client_id: String.t() | nil,
-          client_secret: String.t() | nil
+          required(:id) => String.t(),
+          required(:resource) => String.t(),
+          required(:client_id) => String.t() | nil,
+          required(:client_secret) => String.t() | nil,
+          optional(:metadata) => Flow.metadata()
         }
   @type outcome ::
           {:signed_in, String.t()} | {:login_failed, :cancelled | :timeout | String.t()}
@@ -63,7 +64,12 @@ defmodule Yach.MCP.OAuth do
 
   def resource_of(_declaration), do: :none
 
-  defp canonical(url) do
+  @doc """
+  The canonical form of an http(s) URL: lowercase scheme and host, no default
+  port, no fragment.
+  """
+  @spec canonical(String.t()) :: {:ok, String.t()} | {:error, String.t()}
+  def canonical(url) do
     case URI.parse(url) do
       %URI{scheme: scheme, host: host} = uri
       when scheme in ["http", "https"] and host not in [nil, ""] ->
@@ -186,7 +192,8 @@ defmodule Yach.MCP.OAuth do
   @doc """
   Starts a sign-in for `target` and returns the authorization URL to open.
 
-  Discovery, client registration (unless the target has a `client_id`) and
+  Discovery (skipped when the target carries ready `metadata`, as A2A
+  agents do), client registration (unless the target has a `client_id`) and
   the URL run in the caller; the loopback listener is then handed to this
   process, which waits for the callback or `complete_login/2`. A sign-in
   already pending for the resource is replaced and told `:cancelled`. The
@@ -198,7 +205,7 @@ defmodule Yach.MCP.OAuth do
 
     case Callback.listen(port: 0) do
       {:ok, socket, redirect_uri} ->
-        with {:ok, metadata} <- Flow.discover(target.resource, challenge),
+        with {:ok, metadata} <- metadata(target, challenge),
              {:ok, client} <- login_client(target, metadata, redirect_uri),
              {:ok, url, session} <-
                Flow.authorize_url(metadata, client, redirect_uri, scope(challenge, metadata)),
@@ -259,6 +266,16 @@ defmodule Yach.MCP.OAuth do
         {:error, message}
     end
   end
+
+  # Ready metadata must be for the target's own endpoint: its `mcp_url` keys
+  # the stored tokens.
+  defp metadata(%{metadata: %{mcp_url: url} = metadata, resource: url}, _challenge),
+    do: {:ok, metadata}
+
+  defp metadata(%{metadata: _other}, _challenge),
+    do: {:error, "sign-in metadata is for another endpoint"}
+
+  defp metadata(target, challenge), do: Flow.discover(target.resource, challenge)
 
   defp login_client(%{client_id: nil}, metadata, redirect_uri),
     do: Flow.register(metadata, redirect_uri)

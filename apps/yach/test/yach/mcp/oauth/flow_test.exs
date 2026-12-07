@@ -121,6 +121,28 @@ defmodule Yach.MCP.OAuth.FlowTest do
              |> Map.has_key?("scope")
     end
 
+    test "without a resource indicator no request carries one" do
+      metadata = metadata(%{resource: nil})
+      {:ok, url, session} = Flow.authorize_url(metadata, @client, @redirect, nil)
+
+      refute url
+             |> URI.parse()
+             |> Map.fetch!(:query)
+             |> URI.decode_query()
+             |> Map.has_key?("resource")
+
+      respond(200, %{"access_token" => "at", "token_type" => "Bearer"})
+
+      assert {:ok, %{resource: @mcp, resource_indicator: nil}} =
+               Flow.exchange(metadata, @client, session, %{
+                 "state" => session.state,
+                 "code" => "c"
+               })
+
+      assert_received {:http, %Quiver.Request{body: body}}
+      refute Map.has_key?(URI.decode_query(body), "resource")
+    end
+
     test "a denied or forged callback never reaches the token endpoint" do
       {:ok, _url, session} = Flow.authorize_url(metadata(), @client, @redirect, nil)
       reject(&Quiver.request/2)
@@ -152,7 +174,8 @@ defmodule Yach.MCP.OAuth.FlowTest do
                access_token: "at",
                refresh_token: nil,
                expires_at: nil,
-               scope: "read"
+               scope: "read",
+               resource_indicator: @mcp
              }
 
       assert_received {:http, %Quiver.Request{url: %URI{path: "/token"}, body: body}}
@@ -194,6 +217,19 @@ defmodule Yach.MCP.OAuth.FlowTest do
 
       assert %{"grant_type" => "refresh_token", "refresh_token" => "rt-1", "resource" => @mcp} =
                URI.decode_query(body)
+    end
+
+    test "a refresh sends the stored indicator, none when it is nil" do
+      for {record, expected} <- [
+            {Map.put(@stored, :resource_indicator, "https://other/indicator"),
+             "https://other/indicator"},
+            {Map.put(@stored, :resource_indicator, nil), nil}
+          ] do
+        respond(200, %{"access_token" => "new", "token_type" => "Bearer"})
+        assert {:ok, %{access_token: "new"}} = Flow.refresh(record)
+        assert_received {:http, %Quiver.Request{body: body}}
+        assert URI.decode_query(body)["resource"] == expected
+      end
     end
 
     test "invalid_grant is a rejection, a server error is transient and leaks nothing" do

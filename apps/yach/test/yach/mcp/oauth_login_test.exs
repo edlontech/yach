@@ -186,6 +186,39 @@ defmodule Yach.MCP.OAuthLoginTest do
     assert %{"client_id" => "pre", "scope" => "admin"} = query(url)
   end
 
+  test "a target with metadata skips discovery and authorizes against it", %{
+    resource: r,
+    target: target,
+    notify: notify
+  } do
+    reject(&Flow.discover/2)
+
+    other = %{metadata("https://agent.example.com/rpc") | resource: nil}
+
+    assert {:error, "sign-in metadata is for another endpoint"} =
+             OAuth.start_login(Map.put(target, :metadata, other), notify)
+
+    metadata = %{
+      metadata(r)
+      | resource: nil,
+        authorization_endpoint: "https://login.agent.example.com/authorize",
+        scopes_supported: ["agent.read"]
+    }
+
+    {:ok, url} = OAuth.start_login(Map.put(target, :metadata, metadata), notify)
+
+    assert String.starts_with?(url, "https://login.agent.example.com/authorize?")
+    assert %{"scope" => "agent.read"} = query = query(url)
+    refute Map.has_key?(query, "resource")
+  end
+
+  test "canonical/1 normalizes scheme, host and default port" do
+    assert OAuth.canonical("HTTPS://Agent.Example.com:443/rpc#x") ==
+             {:ok, "https://agent.example.com/rpc"}
+
+    assert {:error, _} = OAuth.canonical("ftp://x")
+  end
+
   test "a replaced, cancelled or expired sign-in is told so and stops listening", %{
     resource: r,
     target: target,

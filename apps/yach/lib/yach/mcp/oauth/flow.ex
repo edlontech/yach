@@ -4,6 +4,11 @@ defmodule Yach.MCP.OAuth.Flow do
   registration (RFC 7591), the authorization URL with PKCE S256 and the
   resource indicator (RFC 8707), the code exchange and refresh.
 
+  The token record keeps the resource indicator it was issued for, so a
+  refresh repeats it (for MCP the discovered resource, which may be the
+  server's origin rather than its URL; none for A2A agents). Records stored
+  before the indicator was kept refresh with their resource URL.
+
   Discovery is `Anubis.Client.Authorization.discover/2` over the `Anubis.Finch`
   pool; the token endpoint is driven through `Assent.Strategy.OAuth2`, and it
   and client registration go through `Yach.MCP.OAuth.HTTP`. Error messages
@@ -22,6 +27,12 @@ defmodule Yach.MCP.OAuth.Flow do
     "client_secret_post" => :client_secret_post,
     "client_secret_basic" => :client_secret_basic
   }
+
+  @typedoc """
+  Authorization metadata. `resource` is the resource indicator to send, nil
+  for A2A agents, which take none.
+  """
+  @type metadata :: %Metadata{resource: String.t() | nil}
 
   @type client :: %{
           client_id: String.t(),
@@ -63,7 +74,7 @@ defmodule Yach.MCP.OAuth.Flow do
   Registers Yach as a public client with `redirect_uri` through the server's
   registration endpoint, honouring a client secret the server insists on.
   """
-  @spec register(Metadata.t(), String.t()) :: {:ok, client()} | {:error, String.t()}
+  @spec register(metadata(), String.t()) :: {:ok, client()} | {:error, String.t()}
   def register(%Metadata{registration_endpoint: nil}, _redirect_uri),
     do: {:error, "server needs a pre-registered client; set oauth: [client_id: ...]"}
 
@@ -103,13 +114,14 @@ defmodule Yach.MCP.OAuth.Flow do
   end
 
   @doc """
-  Builds the authorization URL (PKCE S256, `resource`, and `scope` when given)
-  and the session to hold until the callback.
+  Builds the authorization URL (PKCE S256, and `resource` and `scope` when
+  given) and the session to hold until the callback. A metadata `resource` of
+  nil (as for A2A agents) sends no resource indicator.
   """
-  @spec authorize_url(Metadata.t(), client(), String.t(), String.t() | nil) ::
+  @spec authorize_url(metadata(), client(), String.t(), String.t() | nil) ::
           {:ok, String.t(), session()} | {:error, String.t()}
   def authorize_url(metadata, client, redirect_uri, scope) do
-    params = [resource: metadata.resource] ++ if(scope, do: [scope: scope], else: [])
+    params = indicator(metadata.resource) ++ if(scope, do: [scope: scope], else: [])
 
     config =
       assent(metadata.authorization_server, metadata.token_endpoint, client) ++
@@ -134,7 +146,7 @@ defmodule Yach.MCP.OAuth.Flow do
   Exchanges the callback `params` for a token record. A denied consent is
   `:cancelled`; callback errors and a state mismatch fail before any request.
   """
-  @spec exchange(Metadata.t(), client(), session(), %{String.t() => String.t()}) ::
+  @spec exchange(metadata(), client(), session(), %{String.t() => String.t()}) ::
           {:ok, Yach.MCP.OAuth.Store.t()} | {:error, :cancelled | String.t()}
   def exchange(metadata, client, session, params) do
     with :ok <- callback_error(params),
@@ -142,6 +154,7 @@ defmodule Yach.MCP.OAuth.Flow do
          {:ok, code} <- fetch_code(params) do
       base = %{
         resource: metadata.mcp_url,
+        resource_indicator: metadata.resource,
         issuer: metadata.authorization_server,
         token_endpoint: metadata.token_endpoint,
         client_id: client.client_id,
@@ -155,9 +168,8 @@ defmodule Yach.MCP.OAuth.Flow do
         [
           code: code,
           redirect_uri: session.redirect_uri,
-          code_verifier: session.code_verifier,
-          resource: metadata.resource
-        ]
+          code_verifier: session.code_verifier
+        ] ++ indicator(metadata.resource)
 
       metadata.authorization_server
       |> assent(metadata.token_endpoint, client)
@@ -168,7 +180,8 @@ defmodule Yach.MCP.OAuth.Flow do
 
   @doc """
   Refreshes `record`, keeping its refresh token when the server does not rotate
-  it. A refresh the server refuses (`invalid_grant`, `invalid_client`) is
+  it. The refresh sends the record's `resource_indicator` (none when nil), or
+  its `resource` for records stored before indicators were kept. A refresh the server refuses (`invalid_grant`, `invalid_client`) is
   `:rejected`: the stored credentials can no longer be used.
   """
   @spec refresh(Yach.MCP.OAuth.Store.t()) ::
@@ -178,8 +191,9 @@ defmodule Yach.MCP.OAuth.Flow do
 
     record.issuer
     |> assent(record.token_endpoint, client)
-    |> OAuth2.refresh_access_token(%{"refresh_token" => record.refresh_token},
-      resource: record.resource
+    |> OAuth2.refresh_access_token(
+      %{"refresh_token" => record.refresh_token},
+      record |> Map.get(:resource_indicator, record.resource) |> indicator()
     )
     |> case do
       {:error, %{response: %{body: %{"error" => code}}}}
@@ -190,6 +204,9 @@ defmodule Yach.MCP.OAuth.Flow do
         token_record(result, Map.delete(record, :access_token))
     end
   end
+
+  defp indicator(nil), do: []
+  defp indicator(resource), do: [resource: resource]
 
   defp callback_error(%{"error" => "access_denied"}), do: {:error, :cancelled}
 

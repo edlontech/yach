@@ -3,22 +3,24 @@ defmodule Yach.MCP.OAuth.Store do
   MCP OAuth credentials kept in the OS keychain (`HushOsKeychain`), one item
   per resource (the canonical MCP server URL).
 
-  Each item is versioned JSON holding the OAuth client and its tokens. Records
+  Each item is versioned JSON holding the OAuth client and its tokens, and the
+  resource indicator the tokens were issued for (nil for A2A agents). Records
   never reach logs: errors carry only the OS store and the service name, and
   unreadable contents produce a fixed reason.
   """
 
   @type t :: %{
-          resource: String.t(),
-          issuer: String.t(),
-          token_endpoint: String.t(),
-          client_id: String.t(),
-          client_secret: String.t() | nil,
-          auth_method: nil | :client_secret_post | :client_secret_basic,
-          access_token: String.t(),
-          refresh_token: String.t() | nil,
-          expires_at: DateTime.t() | nil,
-          scope: String.t() | nil
+          required(:resource) => String.t(),
+          required(:issuer) => String.t(),
+          required(:token_endpoint) => String.t(),
+          required(:client_id) => String.t(),
+          required(:client_secret) => String.t() | nil,
+          required(:auth_method) => nil | :client_secret_post | :client_secret_basic,
+          required(:access_token) => String.t(),
+          required(:refresh_token) => String.t() | nil,
+          required(:expires_at) => DateTime.t() | nil,
+          required(:scope) => String.t() | nil,
+          optional(:resource_indicator) => String.t() | nil
         }
 
   @invalid "invalid stored OAuth record"
@@ -87,9 +89,10 @@ defmodule Yach.MCP.OAuth.Store do
          true <- Enum.all?(@required, &non_empty?(data[&1])),
          true <- Enum.all?(@optional, &(is_nil(data[&1]) or is_binary(data[&1]))),
          {:ok, auth_method} <- auth_method(data["auth_method"]),
-         {:ok, expires_at} <- expires_at(data["expires_at"]) do
+         {:ok, expires_at} <- expires_at(data["expires_at"]),
+         {:ok, indicator} <- indicator(data) do
       {:ok,
-       %{
+       Map.merge(indicator, %{
          resource: resource,
          issuer: data["issuer"],
          token_endpoint: data["token_endpoint"],
@@ -100,13 +103,21 @@ defmodule Yach.MCP.OAuth.Store do
          refresh_token: data["refresh_token"],
          expires_at: expires_at,
          scope: data["scope"]
-       }}
+       })}
     else
       _invalid -> {:error, @invalid}
     end
   end
 
   defp non_empty?(value), do: is_binary(value) and value != ""
+
+  # Kept only when stored: records from before it existed have no key, and
+  # `Yach.MCP.OAuth.Flow.refresh/1` then sends their resource.
+  defp indicator(%{"resource_indicator" => value}) when is_nil(value) or is_binary(value),
+    do: {:ok, %{resource_indicator: value}}
+
+  defp indicator(%{"resource_indicator" => _invalid}), do: :error
+  defp indicator(_data), do: {:ok, %{}}
 
   defp auth_method(nil), do: {:ok, nil}
   defp auth_method(method), do: Map.fetch(@auth_methods, method)

@@ -69,6 +69,14 @@ defmodule Yach.MCP.OAuth.StoreTest do
     assert :ok = Store.delete(@resource)
   end
 
+  test "the resource indicator round-trips, nil included" do
+    for indicator <- [nil, "https://other/indicator"] do
+      record = record(%{resource_indicator: indicator})
+      assert :ok = Store.put(record)
+      assert Store.fetch(@resource) == {:ok, record}
+    end
+  end
+
   test "an unavailable keychain is reported as such" do
     stub(HushOsKeychain, :fetch, fn _service -> {:error, {:unavailable, "no secret service"}} end)
     assert Store.fetch(@resource) == {:error, {:unavailable, "no secret service"}}
