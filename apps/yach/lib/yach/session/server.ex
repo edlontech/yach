@@ -168,7 +168,11 @@ defmodule Yach.Session.Server do
 
     # Plugin reload and install are root-only work; every session still needs
     # its own project's MCP config loaded before it can use those servers.
-    if is_nil(session.parent_session_id), do: reload_plugins(session.cwd)
+    # `Yach.Plugins.reload/1` already reloads the A2A agents for the root.
+    if is_nil(session.parent_session_id),
+      do: reload_plugins(session.cwd),
+      else: Yach.A2A.Directory.reload(session.cwd)
+
     Yach.MCP.Catalog.reload(session.cwd)
     Yach.Plugins.subscribe(session.cwd)
     data = data |> sync_plugin_panels() |> refresh_listeners()

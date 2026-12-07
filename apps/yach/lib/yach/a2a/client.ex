@@ -78,6 +78,17 @@ defmodule Yach.A2A.Client do
   end
 
   @doc """
+  Fetches the card of the agent `declaration` names, with its configured
+  headers (sent only to the configured URL). Takes `deadline_ms:` as `card/3`.
+  """
+  @spec discover(Yach.A2A.Config.declaration(), keyword()) :: {:ok, map()} | {:error, String.t()}
+  def discover(declaration, opts) do
+    with {:ok, url} <- Config.resolve(declaration.url),
+         {:ok, headers} <- headers(declaration.headers),
+         do: card(url, headers, opts)
+  end
+
+  @doc """
   The JSON-RPC target for `declaration`: the card's first interface with
   binding `JSONRPC` and protocol version 1.x, with the declaration's headers
   resolved.

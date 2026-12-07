@@ -91,6 +91,7 @@ defmodule Yach.Plugins do
   def reload(cwd) do
     result = reload_plugins(cwd)
     Catalog.reload(cwd)
+    Yach.A2A.Directory.reload(cwd)
     result
   end
 

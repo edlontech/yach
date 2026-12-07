@@ -45,6 +45,7 @@ defmodule Yach.Application do
         Yach.Session.PubSub,
         Yach.Plugin.RuntimeSupervisor,
         Yach.MCP.Supervisor,
+        Yach.A2A.Directory,
         Yach.Sessions,
         Yach.Teams
       ] ++ dev_children(),

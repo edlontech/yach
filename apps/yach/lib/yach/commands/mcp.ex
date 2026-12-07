@@ -44,6 +44,8 @@ defmodule Yach.Commands.MCP do
   end
 
   defp reload(context) do
+    Yach.A2A.Directory.reload(context.cwd)
+
     case Catalog.reload(context.cwd) do
       :ok ->
         warnings = Catalog.config_warnings(Yach.ProjectTrust.scope_keys(context.cwd))
