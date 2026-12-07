@@ -7,9 +7,13 @@ defmodule Yach.Session.Jobs do
   task, with the job id as the parent of its nested calls. This process sends
   the session server `{:job, :started, id, call_id}` and, when a job ends with
   no live waiter, `{:job, :finished, job}`, so the two arrive in order;
-  `:started` also precedes a script's first nested call. A killed job sends
-  no `:finished`. Running jobs end after `job_timeout` and are killed when
-  this process stops. The last 20 finished jobs are kept.
+  `:started` also precedes a script's first nested call. A task job
+  (`start_task/5`) runs a function in a session task; output it emits is
+  buffered like shell output, and its result is appended. When a task job is
+  killed or times out its `on_stop` function runs once, in a separate session
+  task, so a slow or failing `on_stop` never holds this process up. A killed
+  job sends no `:finished`. Running jobs end after `job_timeout` and are
+  killed when this process stops. The last 20 finished jobs are kept.
   """
   use GenServer
 
@@ -19,7 +23,7 @@ defmodule Yach.Session.Jobs do
   @type status :: :running | {:exit, non_neg_integer()} | :error | :killed | :timeout
   @type job :: %{
           id: String.t(),
-          kind: :bash | :codemode,
+          kind: :bash | :codemode | :a2a,
           summary: String.t(),
           status: status(),
           output: String.t(),
@@ -48,6 +52,23 @@ defmodule Yach.Session.Jobs do
   @spec start_script(Yach.Tool.context(), String.t()) :: {:ok, String.t()}
   def start_script(context, code),
     do: GenServer.call(via(context.session_id), {:script, context, code})
+
+  @doc """
+  Runs `run.(emit)` in the background as a job of `kind`, listed with
+  `summary`. `emit.(chunk)` appends to the job's output; `run` returns
+  `{:ok, text}` or `{:error, text}`, appended as the job ends. `on_stop` runs
+  once if the job is killed or times out. `context.server` receives
+  `{:job, :started, id, call_id}`.
+  """
+  @spec start_task(
+          Yach.Tool.context(),
+          :a2a,
+          String.t(),
+          ((String.t() -> :ok) -> {:ok, String.t()} | {:error, String.t()}),
+          (-> any())
+        ) :: {:ok, String.t()}
+  def start_task(context, kind, summary, run, on_stop),
+    do: GenServer.call(via(context.session_id), {:task, context, kind, summary, run, on_stop})
 
   @doc "Returns running and retained finished jobs with their buffered output, oldest first."
   @spec list(String.t()) :: [job()]
@@ -106,6 +127,21 @@ defmodule Yach.Session.Jobs do
     register(state, context, id, :codemode, code, %{task: task})
   end
 
+  def handle_call({:task, context, kind, summary, run, on_stop}, _from, state) do
+    id = announce(state, context)
+    jobs = self()
+
+    emit = fn chunk ->
+      send(jobs, {:job_output, id, chunk})
+      :ok
+    end
+
+    # Killed outright: `on_stop` does the cleanup, so a run that traps exits
+    # cannot hold up `kill/2`.
+    task = Task.Supervisor.async_nolink(state.tasks, fn -> run.(emit) end, shutdown: :brutal_kill)
+    register(state, context, id, kind, summary, %{task: task, on_stop: on_stop})
+  end
+
   def handle_call(:list, _from, state) do
     jobs =
       state.jobs
@@ -141,6 +177,7 @@ defmodule Yach.Session.Jobs do
     case state.jobs do
       %{^id => %{status: :running} = job} ->
         stop(job, state)
+        run_on_stop(job, state)
         {:reply, :ok, finish(state, id, :killed, false)}
 
       %{^id => _job} ->
@@ -161,6 +198,17 @@ defmodule Yach.Session.Jobs do
     {:noreply, finish(state, state.handles[port], {:exit, code}, true)}
   end
 
+  def handle_info({:job_output, id, chunk}, state) do
+    case state.jobs do
+      %{^id => %{status: :running}} ->
+        {:noreply,
+         update_in(state.jobs[id], &cut(%{&1 | output: &1.output <> chunk}, @buffer_limit))}
+
+      _finished ->
+        {:noreply, state}
+    end
+  end
+
   def handle_info({ref, result}, state) when is_map_key(state.handles, ref) do
     id = state.handles[ref]
 
@@ -170,7 +218,7 @@ defmodule Yach.Session.Jobs do
         {:error, text} -> {:error, text}
       end
 
-    state = put_in(state.jobs[id].output, text)
+    state = update_in(state.jobs[id], &result_output(&1, text))
     {:noreply, finish(state, id, status, true)}
   end
 
@@ -185,6 +233,7 @@ defmodule Yach.Session.Jobs do
     case state.jobs do
       %{^id => %{status: :running} = job} ->
         stop(job, state)
+        run_on_stop(job, state)
         {:noreply, finish(state, id, :timeout, true)}
 
       _ ->
@@ -271,6 +320,33 @@ defmodule Yach.Session.Jobs do
     }
   end
 
+  # A script's result is its whole output; a task job's result follows what
+  # it emitted.
+  # The result is kept whole when it fits the retained buffer; the emitted
+  # output before it is trimmed to make room.
+  defp result_output(%{kind: :codemode} = job, text), do: %{job | output: text}
+
+  defp result_output(job, text) do
+    room = @buffer_keep - byte_size(text)
+
+    cond do
+      room < 0 -> cut(%{job | output: text}, @buffer_keep)
+      byte_size(job.output) <= room -> %{job | output: job.output <> text}
+      true -> %{job | output: last_bytes(job.output, room) <> text, truncated?: true}
+    end
+  end
+
+  defp last_bytes(text, n),
+    do: drop_continuation(binary_part(text, byte_size(text) - n, n))
+
+  defp run_on_stop(%{on_stop: on_stop}, state) do
+    Task.Supervisor.start_child(state.tasks, on_stop)
+  catch
+    :exit, _reason -> :ok
+  end
+
+  defp run_on_stop(_job, _state), do: :ok
+
   # A task supervisor that already stopped took its tasks with it.
   defp stop(%{task: task}, state) do
     Task.Supervisor.terminate_child(state.tasks, task.pid)
@@ -347,16 +423,24 @@ defmodule Yach.Session.Jobs do
   defp cut(%{output: output} = job, limit) when byte_size(output) > limit do
     rest = binary_part(output, byte_size(output) - @buffer_keep, @buffer_keep)
 
+    # Start at a line when the kept tail holds more than one; otherwise at a
+    # character, so a single long line is never dropped or split mid-character.
     rest =
       case :binary.match(rest, "\n") do
-        {at, 1} -> binary_part(rest, at + 1, byte_size(rest) - at - 1)
-        :nomatch -> rest
+        {at, 1} when at + 1 < byte_size(rest) ->
+          binary_part(rest, at + 1, byte_size(rest) - at - 1)
+
+        _single_line ->
+          drop_continuation(rest)
       end
 
     %{job | output: rest, truncated?: true}
   end
 
   defp cut(job, _limit), do: job
+
+  defp drop_continuation(<<0b10::2, _::6, rest::binary>>), do: drop_continuation(rest)
+  defp drop_continuation(text), do: text
 
   defp public(job), do: Map.take(job, @public)
 end

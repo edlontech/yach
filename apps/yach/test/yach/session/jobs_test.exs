@@ -192,6 +192,142 @@ defmodule Yach.Session.JobsTest do
     assert_receive {:DOWN, ^ref, :process, ^pid, :shutdown}
   end
 
+  describe "task jobs" do
+    test "stream emitted output and finish with the run's result", %{id: id, context: context} do
+      test_pid = self()
+
+      run = fn emit ->
+        emit.("task t1 working\n")
+        send(test_pid, {:emitted, self()})
+        receive do: (:go -> :ok)
+        {:ok, "task t1 completed"}
+      end
+
+      assert {:ok, job_id} = Jobs.start_task(context, :a2a, "research: go", run, fn -> :ok end)
+      assert {:job, :started, ^job_id, "c1"} = next_job_message()
+      assert_receive {:emitted, pid}
+
+      assert {:ok, %{status: :running, output: "task t1 working\n", kind: :a2a}} =
+               Jobs.output(id, job_id)
+
+      send(pid, :go)
+
+      assert {:job, :finished, %{id: ^job_id, status: {:exit, 0}, output: output}} =
+               next_job_message()
+
+      assert output == "task t1 working\ntask t1 completed"
+
+      assert {:ok, list} = Yach.Tools.Jobs.call(%{"action" => "list"}, context)
+      assert list =~ "job #{job_id} (a2a)"
+    end
+
+    test "an error result finishes with :error", %{context: context} do
+      {:ok, job_id} =
+        Jobs.start_task(context, :a2a, "x", fn _emit -> {:error, "agent failed"} end, fn ->
+          :ok
+        end)
+
+      assert {:job, :started, ^job_id, _} = next_job_message()
+
+      assert {:job, :finished, %{id: ^job_id, status: :error, output: "agent failed"}} =
+               next_job_message()
+    end
+
+    test "kill stops the task and runs on_stop once", %{id: id, context: context} do
+      test_pid = self()
+      on_stop = fn -> send(test_pid, :stopped) end
+
+      {:ok, job_id} =
+        Jobs.start_task(context, :a2a, "x", fn _ -> Process.sleep(:infinity) end, on_stop)
+
+      assert :ok = Jobs.kill(id, job_id)
+      assert {:ok, %{status: :killed}} = Jobs.output(id, job_id)
+      assert_receive :stopped
+      refute_receive :stopped
+    end
+
+    @tag jobs_opts: [job_timeout: 100]
+    test "a timeout runs on_stop once", %{id: id, context: context} do
+      test_pid = self()
+      on_stop = fn -> send(test_pid, :stopped) end
+
+      {:ok, job_id} =
+        Jobs.start_task(context, :a2a, "x", fn _ -> Process.sleep(:infinity) end, on_stop)
+
+      assert_receive :stopped, 1_000
+      assert {:ok, %{status: :timeout}} = Jobs.output(id, job_id)
+      refute_receive :stopped
+    end
+
+    test "a long emitted line never hides the result", %{context: context} do
+      for result <- ["done\n", "first\nsecond\n"] do
+        run = fn emit ->
+          emit.(String.duplicate("a", 50_000))
+          {:ok, result}
+        end
+
+        {:ok, job_id} = Jobs.start_task(context, :a2a, "x", run, fn -> :ok end)
+        assert {:job, :started, ^job_id, _} = next_job_message()
+        assert {:job, :finished, %{output: output, truncated?: true}} = next_job_message()
+        assert String.ends_with?(output, result)
+      end
+    end
+
+    test "a result that fills the buffer still marks dropped output", %{context: context} do
+      run = fn emit ->
+        emit.("x")
+        {:ok, String.duplicate("r", 50_000)}
+      end
+
+      {:ok, job_id} = Jobs.start_task(context, :a2a, "x", run, fn -> :ok end)
+      assert {:job, :started, ^job_id, _} = next_job_message()
+      assert {:job, :finished, %{output: output, truncated?: true}} = next_job_message()
+      assert output == String.duplicate("r", 50_000)
+    end
+
+    test "a huge result keeps valid UTF-8", %{context: context} do
+      result = String.duplicate("€", 40_000)
+
+      {:ok, job_id} =
+        Jobs.start_task(context, :a2a, "x", fn _ -> {:ok, result} end, fn -> :ok end)
+
+      assert {:job, :started, ^job_id, _} = next_job_message()
+      assert {:job, :finished, %{output: output, truncated?: true}} = next_job_message()
+      assert String.valid?(output)
+      assert byte_size(output) <= 50_000
+    end
+
+    test "kill does not wait for a run that traps exits", %{id: id, context: context} do
+      test_pid = self()
+
+      run = fn _emit ->
+        Process.flag(:trap_exit, true)
+        send(test_pid, :trapping)
+        Process.sleep(:infinity)
+      end
+
+      {:ok, job_id} = Jobs.start_task(context, :a2a, "x", run, fn -> :ok end)
+      assert_receive :trapping
+      {elapsed, :ok} = :timer.tc(fn -> Jobs.kill(id, job_id) end, :millisecond)
+      assert elapsed < 500
+    end
+
+    @tag :capture_log
+    test "on_stop failure is contained", %{id: id, jobs: jobs, context: context} do
+      for on_stop <- [fn -> raise "boom" end, fn -> Process.sleep(30_000) end] do
+        {:ok, job_id} =
+          Jobs.start_task(context, :a2a, "x", fn _ -> Process.sleep(:infinity) end, on_stop)
+
+        {elapsed, :ok} = :timer.tc(fn -> Jobs.kill(id, job_id) end, :millisecond)
+        assert elapsed < 100
+      end
+
+      Process.sleep(50)
+      assert Process.alive?(jobs)
+      assert length(Jobs.list(id)) == 2
+    end
+  end
+
   defp next_job_message do
     receive do
       {:job, _, _} = message -> message
