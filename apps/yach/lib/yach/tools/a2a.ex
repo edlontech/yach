@@ -198,8 +198,11 @@ defmodule Yach.Tools.A2A do
   end
 
   defp send_and_poll(message, agent) do
+    deadline =
+      if is_map_key(agent, :emit), do: now() + @request_budget, else: agent.deadline
+
     case Client.send_message(agent.target, message,
-           deadline_ms: agent.deadline,
+           deadline_ms: deadline,
            return_immediately: true
          ) do
       {:ok, {:message, reply}} ->

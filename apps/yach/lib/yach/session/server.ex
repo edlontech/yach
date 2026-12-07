@@ -1751,7 +1751,11 @@ defmodule Yach.Session.Server do
 
   defp allowed_tool?(%{agent_config: %{"tools" => patterns}}, name) do
     Enum.any?(patterns, &(&1 == "*" or &1 == name or glob_match?(&1, name))) or
-      (name == "mcp" and Enum.any?(patterns, &String.contains?(&1, "__"))) or
+      (name == "mcp" and
+         Enum.any?(
+           patterns,
+           &(String.contains?(&1, "__") and not String.starts_with?(&1, "a2a__"))
+         )) or
       (name == "a2a" and Enum.any?(patterns, &String.starts_with?(&1, "a2a__")))
   end
 

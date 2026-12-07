@@ -22,6 +22,7 @@ defmodule Yach.Test.A2AAgent do
   token endpoints this agent serves; the authorize endpoint approves at once
   and refuses a resource indicator. JSON-RPC then needs the current bearer
   token; `fail_next/2` makes the next requests answer 401 regardless.
+  `api_key:` also accepts that value in `x-api-key` instead of a token.
   """
   @behaviour Plug
 
@@ -191,7 +192,10 @@ defmodule Yach.Test.A2AAgent do
         {false, %{agent | failures: n - 1}}
 
       agent ->
-        {get_req_header(conn, "authorization") == ["Bearer #{agent.token}"] and agent.token != nil,
+        key = state.opts[:api_key]
+
+        {(get_req_header(conn, "authorization") == ["Bearer #{agent.token}"] and
+            agent.token != nil) or (key != nil and get_req_header(conn, "x-api-key") == [key]),
          agent}
     end)
   end

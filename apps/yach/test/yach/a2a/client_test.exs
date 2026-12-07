@@ -363,6 +363,25 @@ defmodule Yach.A2A.ClientTest do
     end
   end
 
+  test "an event or body over 8 MB is refused" do
+    huge = "data: " <> String.duplicate("x", 8_100_000)
+    agent = A2AAgent.start!(fn _ -> {:sse, [huge]} end)
+
+    assert {:error, message} =
+             Client.stream_message(target!(agent), message("hi"), fn _ -> :ok end,
+               deadline_ms: deadline()
+             )
+
+    assert message =~ "over 8 MB"
+  end
+
+  test "a task with a non-text state is invalid" do
+    agent = A2AAgent.start!(fn _ -> {:result, %{"id" => "t1", "status" => %{"state" => 5}}} end)
+
+    assert {:error, "agent returned an invalid task"} =
+             Client.get_task(target!(agent), "t1", deadline_ms: deadline())
+  end
+
   test "card errors never carry header values" do
     agent = A2AAgent.start!(fn _ -> :hang end, card_status: 500)
     assert {:error, message} = Client.card(agent.url, [{"x-api-key", "SECRET-KEY"}])

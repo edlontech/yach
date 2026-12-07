@@ -44,6 +44,20 @@ defmodule Yach.A2A.RenderTest do
     assert Render.task(task) == Render.task(task)
   end
 
+  test "non-text ids, states and names render as placeholders" do
+    task = %{
+      "id" => %{"x" => 1},
+      "contextId" => [1],
+      "status" => %{"state" => 5},
+      "artifacts" => [%{"name" => %{"y" => 2}, "parts" => []}]
+    }
+
+    assert Render.task(task) == "task ? unknown\ncontext ?\n[artifact ?]"
+
+    assert Render.event(%{"statusUpdate" => %{"taskId" => 7, "status" => %{"state" => nil}}}) ==
+             "task 7 unknown"
+  end
+
   test "a message reply renders its parts without a task line" do
     message = %{"role" => "ROLE_AGENT", "parts" => [text("hi"), %{"data" => [1]}]}
     assert Render.message(message) == "hi\n[1]"

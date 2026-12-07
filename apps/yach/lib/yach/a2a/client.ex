@@ -27,6 +27,7 @@ defmodule Yach.A2A.Client do
 
   @pool Yach.MCP.Quiver
   @card_timeout 10_000
+  @body_limit 8_000_000
   @reserved ["a2a-version", "content-type", "accept"]
   @errors %{
     -32_001 => "TaskNotFoundError",
@@ -180,7 +181,7 @@ defmodule Yach.A2A.Client do
   defp stream_once(url, headers, secret, params, on_event, deadline) do
     run = fn progress ->
       report = fn state, event ->
-        progress.(scrub(state, secret))
+        progress.(state)
         on_event.(scrub(event, secret))
       end
 
@@ -193,7 +194,7 @@ defmodule Yach.A2A.Client do
       {{:rpc_error, message}, _last} -> {:error, redact(message, secret)}
       {{:error, reason}, nil} -> {:error, redact(reason, secret)}
       {:timeout, nil} -> {:error, "timed out waiting for the agent"}
-      {_failed, last} -> {:ok, last, not settled?(last)}
+      {_failed, last} -> {:ok, scrub(last, secret), not settled?(last)}
     end
   end
 
@@ -212,8 +213,15 @@ defmodule Yach.A2A.Client do
   defp checked_task({:ok, task}), do: if(task?(task), do: {:ok, task}, else: invalid_task())
   defp checked_task(error), do: error
 
-  # A task the renderer can read: a map whose status, when present, is a map.
-  defp task?(%{} = task), do: is_map(Map.get(task, "status", %{}))
+  # A task the renderer can read: a map whose status, when present, is a map
+  # with a text state.
+  defp task?(%{} = task) do
+    case Map.get(task, "status", %{}) do
+      %{} = status -> is_binary(Map.get(status, "state", ""))
+      _other -> false
+    end
+  end
+
   defp task?(_task), do: false
 
   defp invalid_task, do: {:error, "agent returned an invalid task"}
@@ -261,11 +269,21 @@ defmodule Yach.A2A.Client do
   end
 
   defp authorized(target, deadline, request) do
-    with {:ok, first, fingerprint} <- bearer(target, [], deadline),
-         :unauthorized <- request.(first, first),
-         {:ok, headers, _fingerprint} <- bearer(target, [reject: fingerprint], deadline),
-         :unauthorized <- request.(headers, headers ++ first) do
-      {:error, :needs_auth}
+    case bearer(target, [], deadline) do
+      # Not signed in: the card may also accept the configured headers (its
+      # requirements are alternatives), so try them; a 401 asks for a sign-in.
+      {:ok, headers, nil} ->
+        with :unauthorized <- request.(headers, headers), do: {:error, :needs_auth}
+
+      {:ok, first, fingerprint} ->
+        with :unauthorized <- request.(first, first),
+             {:ok, headers, _fingerprint} <- bearer(target, [reject: fingerprint], deadline),
+             :unauthorized <- request.(headers, headers ++ first) do
+          {:error, :needs_auth}
+        end
+
+      error ->
+        error
     end
   end
 
@@ -278,7 +296,7 @@ defmodule Yach.A2A.Client do
         {:ok, target.headers ++ [{"authorization", "Bearer " <> token}], fingerprint}
 
       {:ok, :signed_out} ->
-        {:error, :needs_auth}
+        {:ok, target.headers, nil}
 
       {:ok, {:error, message}} ->
         {:error, message}
@@ -407,11 +425,20 @@ defmodule Yach.A2A.Client do
       {:ok, %Quiver.StreamResponse{status: status, headers: headers, body: stream}} ->
         if status == 401 or empty?(headers),
           do: {:ok, status, ""},
-          else: {:ok, status, Enum.join(stream)}
+          else: status_body(status, stream)
 
       {:error, error} ->
         {:error, request_error(error, deadline)}
     end
+  end
+
+  defp status_body(status, stream) do
+    with {:ok, body} <- read_body(stream), do: {:ok, status, body}
+  end
+
+  # A JSON answer to a streaming request.
+  defp json_reply(status, stream) do
+    with {:ok, body} <- read_body(stream), do: single_reply(body, status)
   end
 
   defp empty?(headers), do: Enum.any?(headers, &match?({"content-length", "0"}, &1))
@@ -429,13 +456,13 @@ defmodule Yach.A2A.Client do
         cond do
           event_stream?(headers) -> read_events(body, report)
           empty?(headers) -> {:error, "agent returned an empty response"}
-          true -> body |> Enum.join() |> single_reply(200)
+          true -> json_reply(200, body)
         end
 
       {:ok, %Quiver.StreamResponse{status: status, headers: headers, body: body}} ->
         if empty?(headers),
           do: {:error, "agent returned HTTP #{status}"},
-          else: body |> Enum.join() |> single_reply(status)
+          else: json_reply(status, body)
 
       {:error, error} ->
         {:error, request_error(error, deadline)}
@@ -459,11 +486,16 @@ defmodule Yach.A2A.Client do
     |> Enum.reduce_while({"", nil}, fn chunk, {buffer, last} ->
       {events, rest} = split_events(String.replace(buffer <> chunk, "\r\n", "\n"))
 
-      events
-      |> Enum.reduce_while({:ok, last}, &event(&1, &2, report))
-      |> next_chunk(rest)
+      if byte_size(rest) > @body_limit do
+        {:halt, {:error, "agent sent an event over #{div(@body_limit, 1_000_000)} MB"}}
+      else
+        events
+        |> Enum.reduce_while({:ok, last}, &event(&1, &2, report))
+        |> next_chunk(rest)
+      end
     end)
     |> case do
+      {:error, _} = error -> error
       {:rpc_error, _} = error -> error
       {:ok, last} -> {:ok, last}
       {_rest, nil} -> {:error, "stream ended without a task or message"}
@@ -476,6 +508,16 @@ defmodule Yach.A2A.Client do
   end
 
   defp next_chunk({:rpc_error, _} = error, _rest), do: {:halt, error}
+
+  defp read_body(stream) do
+    Enum.reduce_while(stream, {:ok, ""}, fn chunk, {:ok, body} ->
+      body = body <> chunk
+
+      if byte_size(body) > @body_limit,
+        do: {:halt, {:error, "agent response is over #{div(@body_limit, 1_000_000)} MB"}},
+        else: {:cont, {:ok, body}}
+    end)
+  end
 
   defp split_events(text) do
     parts = String.split(text, "\n\n")

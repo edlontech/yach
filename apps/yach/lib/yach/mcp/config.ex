@@ -320,12 +320,12 @@ defmodule Yach.MCP.Config do
     |> then(fn result -> with {:ok, acc} <- result, do: {:ok, Enum.reverse(acc)} end)
   end
 
-  # `a2a` and `a2a_*` are reserved: their tool names would start with the
+  # `a2a` and `a2a_` are reserved: their tool names would start with the
   # `a2a__` that permissions give A2A agents.
   defp check_id(id) do
     cond do
       not (id =~ @id and not String.contains?(id, "__")) -> {:warn, "#{id}: invalid server id"}
-      String.starts_with?(id <> "_", "a2a_") -> {:warn, "#{id}: reserved server id"}
+      String.starts_with?(id <> "__", "a2a__") -> {:warn, "#{id}: reserved server id"}
       true -> :ok
     end
   end

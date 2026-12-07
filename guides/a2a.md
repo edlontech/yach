@@ -87,7 +87,8 @@ The job's output shows each state the task reaches, starting with its id, and
 ends with the agent's result; a finish notice arrives like for any job. If the
 stream breaks, the job keeps checking the task, retrying a check that fails up
 to five times. Killing the job with `jobs
-kill`, or reaching `jobs.timeout`, cancels the task on the agent.
+kill`, or reaching `jobs.timeout`, cancels the task on the agent. Ending the
+session (or a restart) stops the job without cancelling the remote task.
 
 Files an agent returns appear as `[file <name> <type>]`; their contents and
 URLs are not shown to the model.

@@ -208,6 +208,35 @@ defmodule Yach.A2A.OAuthTest do
                Client.card(agent.url, [{"x-api-key", key}])
     end
 
+    test "without a sign-in the configured headers are tried first" do
+      agent =
+        A2AAgent.start!(
+          fn _ ->
+            {:result,
+             %{"task" => %{"id" => "t1", "status" => %{"state" => "TASK_STATE_COMPLETED"}}}}
+          end,
+          oauth: true,
+          api_key: "KEY-0123456789",
+          card: fn base -> Map.put(A2AAgent.card(base), "capabilities", %{}) end
+        )
+
+      stub(HushOsKeychain, :fetch, fn _service -> {:error, :not_found} end)
+      {:ok, card} = Client.card(agent.url, [])
+      message = %{"role" => "ROLE_USER", "messageId" => "m", "parts" => [%{"text" => "hi"}]}
+      deadline = System.monotonic_time(:millisecond) + 5_000
+
+      {:ok, keyed} =
+        Client.target(
+          declaration(agent.url, %{headers: %{"x-api-key" => "KEY-0123456789"}}),
+          card
+        )
+
+      assert {:ok, {:task, _}} = Client.send_message(keyed, message, deadline_ms: deadline)
+
+      {:ok, bare} = Client.target(declaration(agent.url), card)
+      assert {:error, :needs_auth} = Client.send_message(bare, message, deadline_ms: deadline)
+    end
+
     test "an authorization header opts out of OAuth" do
       agent = A2AAgent.start!(fn _ -> :hang end, oauth: true)
       {:ok, card} = Client.card(agent.url, [])

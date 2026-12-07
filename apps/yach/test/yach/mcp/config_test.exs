@@ -220,12 +220,12 @@ defmodule Yach.MCP.ConfigTest do
   test "the a2a server id is reserved", %{tmp_dir: dir} do
     write_exs(
       dir,
-      ~s|%{servers: [a2a: [transport: {:stdio, command: "x"}], a2a_x: [transport: {:stdio, command: "x"}], a2ab: [transport: {:stdio, command: "x"}]]}|
+      ~s|%{servers: [a2a: [transport: {:stdio, command: "x"}], a2a_: [transport: {:stdio, command: "x"}], a2a_bridge: [transport: {:stdio, command: "x"}]]}|
     )
 
     write_json(dir, %{"a2a" => %{"command" => "x"}})
-    assert {:ok, %{declarations: [%{id: "a2ab"}], warnings: warnings}} = load(dir)
-    assert Enum.count(warnings, &(&1 =~ "a2a: reserved server id")) == 2
-    assert Enum.any?(warnings, &(&1 =~ "a2a_x: reserved server id"))
+    assert {:ok, %{declarations: [%{id: "a2a_bridge"}], warnings: warnings}} = load(dir)
+    assert Enum.count(warnings, &(&1 =~ ~r/^a2a: reserved server id/)) == 2
+    assert Enum.any?(warnings, &(&1 =~ "a2a_: reserved server id"))
   end
 end

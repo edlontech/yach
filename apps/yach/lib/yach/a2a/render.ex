@@ -22,14 +22,14 @@ defmodule Yach.A2A.Render do
   @spec task(map(), keyword()) :: String.t()
   def task(task, opts \\ []) do
     header =
-      ["task #{task["id"]} #{state(task)}"] ++
-        if(task["contextId"], do: ["context #{task["contextId"]}"], else: [])
+      ["task #{text(task["id"])} #{state(task)}"] ++
+        if(task["contextId"], do: ["context #{text(task["contextId"])}"], else: [])
 
     body =
       if(status = status_text(task), do: [status], else: []) ++
         for artifact <- task["artifacts"] || [] do
           Enum.join(
-            ["[artifact #{artifact["name"] || artifact["artifactId"]}]" | parts(artifact)],
+            ["[artifact #{text(artifact["name"] || artifact["artifactId"])}]" | parts(artifact)],
             "\n"
           )
         end
@@ -54,13 +54,13 @@ defmodule Yach.A2A.Render do
   @spec event(map()) :: String.t() | nil
   def event(%{"statusUpdate" => %{"taskId" => id} = update}) do
     case status_text(update) do
-      nil -> "task #{id} #{state(update)}"
-      text -> "task #{id} #{state(update)}: #{one_line(text)}"
+      nil -> "task #{text(id)} #{state(update)}"
+      status -> "task #{text(id)} #{state(update)}: #{one_line(status)}"
     end
   end
 
   def event(%{"artifactUpdate" => %{"artifact" => artifact}}),
-    do: "artifact #{one_line(artifact["name"] || artifact["artifactId"] || "?")} updated"
+    do: "artifact #{one_line(text(artifact["name"] || artifact["artifactId"]))} updated"
 
   def event(_event), do: nil
 
@@ -96,8 +96,8 @@ defmodule Yach.A2A.Render do
   def state(task) do
     case get_in(task, ["status", "state"]) do
       "TASK_STATE_" <> state -> String.downcase(state)
-      nil -> "unknown"
-      other -> String.downcase(other)
+      other when is_binary(other) -> String.downcase(other)
+      _none -> "unknown"
     end
   end
 
@@ -130,6 +130,11 @@ defmodule Yach.A2A.Render do
     do: "[file #{part["filename"] || "?"} #{part["mediaType"] || "?"}]"
 
   defp part(_part), do: "[unknown part]"
+
+  # Agent-supplied ids and names: text as is, anything else a placeholder.
+  defp text(value) when is_binary(value), do: value
+  defp text(value) when is_integer(value), do: Integer.to_string(value)
+  defp text(_value), do: "?"
 
   defp one_line(text), do: String.replace(text, ~r/\s*\R\s*/u, " ")
 
