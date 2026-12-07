@@ -80,7 +80,7 @@ defmodule Yach.Tools.A2A do
             context: context
           })
     end
-    |> error_text()
+    |> error_text(args["agent"])
   end
 
   def call(%{"action" => action}, _context) when is_binary(action),
@@ -155,7 +155,7 @@ defmodule Yach.Tools.A2A do
     run = fn emit ->
       send(holder, {:watch, self()})
       job = Map.merge(agent, %{deadline: now() + @background_stream, emit: emit, holder: holder})
-      error_text(deliver(message, job))
+      error_text(deliver(message, job), agent.id)
     end
 
     on_stop = fn ->
@@ -247,7 +247,7 @@ defmodule Yach.Tools.A2A do
         {:error, reason}
 
       {:error, reason} ->
-        {:ok, Render.task(task, note: unchecked(task, reason))}
+        {:ok, Render.task(task, note: unchecked(task, reason, agent.id))}
     end
   end
 
@@ -324,8 +324,8 @@ defmodule Yach.Tools.A2A do
     end
   end
 
-  defp unchecked(task, reason) do
-    reason = if is_binary(reason), do: reason, else: "sign-in required"
+  defp unchecked(task, reason, id) do
+    reason = if is_binary(reason), do: reason, else: "sign-in required, run /a2a login #{id}"
     "[could not check the task (#{reason}); call get with task_id #{task["id"]}]"
   end
 
@@ -343,8 +343,10 @@ defmodule Yach.Tools.A2A do
   defp put_optional(map, _key, nil), do: map
   defp put_optional(map, key, value), do: Map.put(map, key, value)
 
-  defp error_text({:error, :needs_auth}), do: {:error, "sign-in required"}
-  defp error_text(result), do: result
+  defp error_text({:error, :needs_auth}, id),
+    do: {:error, "sign-in required, run /a2a login #{id}"}
+
+  defp error_text(result, _id), do: result
 
   # Answers a little before the call's deadline, but never spends more than a
   # quarter of a short budget on that margin.

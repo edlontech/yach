@@ -105,10 +105,39 @@ tools cannot be named `a2a` or `a2a__*`.
 An agent defined for a team may use A2A agents listed in its `tools` as
 `a2a__<id>` or `a2a__*`; see [Agents](agents.md).
 
+## Signing in
+
+Agents whose card asks for OAuth (an OAuth 2.0 authorization-code flow or
+OpenID Connect) need a sign-in. Until then their calls fail with
+`sign-in required, run /a2a login <id>`, and `/a2a` and `list` say the agent
+needs a sign-in. Yach never opens a browser on its own.
+
+`/a2a login <id>` opens the authorization page and prints its URL. Yach
+registers itself when the agent's authorization server allows it, uses PKCE,
+and waits up to 10 minutes for the redirect. Over SSH, open the URL anywhere
+and paste the final address with `/a2a login <id> <url>`. For a server
+without client registration, set a client in the agent's options:
+
+```elixir
+research: [url: "...", oauth: [client_id: "...", client_secret: {:env, "SECRET"}]]
+```
+
+and register `http://127.0.0.1/auth/callback` (any port) as its redirect URI.
+
+Tokens go to the OS keychain, one per agent endpoint, and refresh on their
+own; a token the agent rejects is refreshed once and the call retried. If
+that fails too, the agent needs a sign-in again. `/a2a logout <id>` deletes
+the sign-in. An agent with its own `authorization` header never uses OAuth.
+
+Only these flows are supported; agents that require client credentials or
+the device code flow cannot be signed in yet.
+
 ## Managing agents
 
-- `/a2a` lists each agent with its scope and card, or the error that kept
-  the card from loading, followed by config warnings.
+- `/a2a` lists each agent with its scope and card (and whether it needs a
+  sign-in), or the error that kept the card from loading, followed by config
+  warnings.
+- `/a2a login <id> [<url>]` and `/a2a logout <id>` sign in and out; see above.
 - `/a2a reload` re-reads both files and lists their warnings. Sessions load
   them when they start, and `/mcp reload` reloads them too.
 

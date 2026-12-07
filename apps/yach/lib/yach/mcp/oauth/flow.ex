@@ -242,10 +242,18 @@ defmodule Yach.MCP.OAuth.Flow do
 
   defp token_record({:error, error}, _base), do: {:error, token_error(error)}
 
+  # Only standard OAuth error codes are shown; anything else a server puts in
+  # `error` could carry a secret.
+  @error_codes ~w(invalid_request invalid_client invalid_grant unauthorized_client
+                  unsupported_grant_type invalid_scope invalid_target)
+
   defp token_error(%{response: %HTTPResponse{status: status, body: body}}) do
     case body do
-      %{"error" => code} when is_binary(code) -> "token endpoint returned HTTP #{status}: #{code}"
-      _other -> "token endpoint returned HTTP #{status}"
+      %{"error" => code} when code in @error_codes ->
+        "token endpoint returned HTTP #{status}: #{code}"
+
+      _other ->
+        "token endpoint returned HTTP #{status}"
     end
   end
 

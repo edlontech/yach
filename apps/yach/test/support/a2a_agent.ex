@@ -16,6 +16,12 @@ defmodule Yach.Test.A2AAgent do
   Option `card:` replaces the default card (a function of the base URL or a
   map); `card_status:` makes the card answer with that HTTP status and
   `card_delay:` delays it by that many milliseconds.
+
+  With `oauth: true` the card asks for an OAuth2 authorization-code sign-in
+  (scope `agent.read`) whose metadata, client registration, authorize and
+  token endpoints this agent serves; the authorize endpoint approves at once
+  and refuses a resource indicator. JSON-RPC then needs the current bearer
+  token; `fail_next/2` makes the next requests answer 401 regardless.
   """
   @behaviour Plug
 
@@ -30,7 +36,9 @@ defmodule Yach.Test.A2AAgent do
     agent =
       ExUnit.Callbacks.start_supervised!(%{
         id: {__MODULE__, :state, id},
-        start: {Agent, :start_link, [fn -> %{requests: [], base: nil} end]}
+        start:
+          {Agent, :start_link,
+           [fn -> %{requests: [], base: nil, token: nil, refreshes: 0, failures: 0} end]}
       })
 
     plug_opts = %{agent: agent, handler: handler, opts: opts}
@@ -52,6 +60,14 @@ defmodule Yach.Test.A2AAgent do
   @doc "The JSON-RPC requests received so far, oldest first."
   @spec requests(%{agent: pid()}) :: [%{method: String.t(), params: map(), headers: map()}]
   def requests(%{agent: agent}), do: agent |> Agent.get(& &1.requests) |> Enum.reverse()
+
+  @doc "Makes the next `count` JSON-RPC requests answer 401."
+  @spec fail_next(%{agent: pid()}, non_neg_integer()) :: :ok
+  def fail_next(%{agent: agent}, count), do: Agent.update(agent, &%{&1 | failures: count})
+
+  @doc "How many refresh grants were served."
+  @spec refreshes(%{agent: pid()}) :: non_neg_integer()
+  def refreshes(%{agent: agent}), do: Agent.get(agent, & &1.refreshes)
 
   @doc "The default card of an agent at `base`."
   @spec card(String.t()) :: map()
@@ -89,14 +105,73 @@ defmodule Yach.Test.A2AAgent do
             map -> map
           end
 
-        json(conn, 200, card)
+        json(conn, 200, if(state.opts[:oauth], do: with_oauth(card, base), else: card))
 
       status ->
         send_resp(conn, status, "")
     end
   end
 
-  def call(%{method: "POST", request_path: "/rpc"} = conn, state) do
+  def call(
+        %{method: "GET", request_path: "/.well-known/oauth-authorization-server"} = conn,
+        state
+      ) do
+    base = Agent.get(state.agent, & &1.base)
+
+    json(conn, 200, %{
+      "issuer" => base,
+      "authorization_endpoint" => base <> "/authorize",
+      "token_endpoint" => base <> "/token",
+      "registration_endpoint" => base <> "/register",
+      "code_challenge_methods_supported" => ["S256"]
+    })
+  end
+
+  def call(%{method: "POST", request_path: "/register"} = conn, _state),
+    do: json(conn, 201, %{"client_id" => "a2a-client"})
+
+  def call(%{method: "GET", request_path: "/authorize"} = conn, _state) do
+    params = URI.decode_query(conn.query_string)
+
+    if params["code_challenge_method"] == "S256" and not Map.has_key?(params, "resource") and
+         params["scope"] == "agent.read" do
+      location =
+        params["redirect_uri"] <> "?" <> URI.encode_query(code: "code-1", state: params["state"])
+
+      conn |> put_resp_header("location", location) |> send_resp(302, "")
+    else
+      send_resp(conn, 400, "bad authorize request")
+    end
+  end
+
+  def call(%{method: "POST", request_path: "/token"} = conn, state) do
+    {:ok, body, conn} = read_body(conn)
+    params = URI.decode_query(body)
+
+    cond do
+      Map.has_key?(params, "resource") ->
+        json(conn, 400, %{"error" => "invalid_target"})
+
+      params["grant_type"] == "authorization_code" and is_binary(params["code_verifier"]) ->
+        grant(conn, state, 0)
+
+      params["grant_type"] == "refresh_token" ->
+        grant(conn, state, 1)
+
+      true ->
+        json(conn, 400, %{"error" => "invalid_grant"})
+    end
+  end
+
+  def call(%{method: "POST", request_path: "/rpc"} = conn, %{opts: opts} = state) do
+    if opts[:oauth] && not authorized?(conn, state),
+      do: send_resp(conn, 401, ""),
+      else: rpc(conn, state)
+  end
+
+  def call(conn, _state), do: send_resp(conn, 404, "")
+
+  defp rpc(conn, state) do
     {:ok, body, conn} = read_body(conn)
     request = JSON.decode!(body)
 
@@ -110,7 +185,48 @@ defmodule Yach.Test.A2AAgent do
     reply(conn, request["id"], state.handler.(entry))
   end
 
-  def call(conn, _state), do: send_resp(conn, 404, "")
+  defp authorized?(conn, state) do
+    Agent.get_and_update(state.agent, fn
+      %{failures: n} = agent when n > 0 ->
+        {false, %{agent | failures: n - 1}}
+
+      agent ->
+        {get_req_header(conn, "authorization") == ["Bearer #{agent.token}"] and agent.token != nil,
+         agent}
+    end)
+  end
+
+  defp grant(conn, state, refresh) do
+    token = "at-" <> Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)
+    Agent.update(state.agent, &%{&1 | token: token, refreshes: &1.refreshes + refresh})
+
+    json(conn, 200, %{
+      "access_token" => token,
+      "token_type" => "Bearer",
+      "expires_in" => 3600,
+      "refresh_token" => "rt-#{System.unique_integer([:positive])}"
+    })
+  end
+
+  defp with_oauth(card, base) do
+    Map.merge(card, %{
+      "securitySchemes" => %{
+        "login" => %{
+          "oauth2SecurityScheme" => %{
+            "flows" => %{
+              "authorizationCode" => %{
+                "authorizationUrl" => base <> "/authorize",
+                "tokenUrl" => base <> "/token",
+                "scopes" => %{"agent.read" => "Read"}
+              }
+            },
+            "oauth2MetadataUrl" => base <> "/.well-known/oauth-authorization-server"
+          }
+        }
+      },
+      "securityRequirements" => [%{"schemes" => %{"login" => %{"list" => ["agent.read"]}}}]
+    })
+  end
 
   defp reply(conn, id, {:result, result}),
     do: json(conn, 200, %{"jsonrpc" => "2.0", "id" => id, "result" => result})

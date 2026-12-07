@@ -219,6 +219,13 @@ defmodule Yach.MCP.OAuth.FlowTest do
                URI.decode_query(body)
     end
 
+    test "a token endpoint's own error text is shown only as a known code" do
+      respond(400, %{"error" => "leaked-secret-value"})
+      assert {:error, message} = Flow.refresh(@stored)
+      refute message =~ "leaked"
+      assert message == "token endpoint returned HTTP 400"
+    end
+
     test "a refresh sends the stored indicator, none when it is nil" do
       for {record, expected} <- [
             {Map.put(@stored, :resource_indicator, "https://other/indicator"),

@@ -69,6 +69,7 @@ defmodule Yach.Commands.A2ATest do
   end
 
   test "unknown subcommands return the usage", %{context: context} do
-    assert {:error, "usage: /a2a [reload]"} = A2A.call("fly", context)
+    assert {:error, "usage: /a2a [reload | login <id> [<redirect-url>] | logout <id>]"} =
+             A2A.call("fly", context)
   end
 end

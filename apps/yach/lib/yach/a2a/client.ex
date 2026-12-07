@@ -57,7 +57,7 @@ defmodule Yach.A2A.Client do
 
     case bounded(fetch, deadline) do
       {{:ok, 200, body}, _last} ->
-        decode_card(body)
+        with {:ok, card} <- decode_card(body), do: {:ok, scrub_card(card, headers)}
 
       {{:ok, status, _body}, _last} ->
         {:error, "agent card returned HTTP #{status}"}
@@ -119,7 +119,8 @@ defmodule Yach.A2A.Client do
   @doc """
   The JSON-RPC target for `declaration`: the card's first interface with
   binding `JSONRPC` and protocol version 1.x, with the declaration's headers
-  resolved.
+  resolved. `oauth_resource` is where its OAuth tokens are kept when the card
+  asks for OAuth (`Yach.A2A.OAuth.resource/3`), nil otherwise.
   """
   @spec target(Yach.A2A.Config.declaration(), map()) :: {:ok, target()} | {:error, String.t()}
   def target(declaration, card) do
@@ -127,7 +128,11 @@ defmodule Yach.A2A.Client do
          {:ok, interface} <- interface(card),
          :ok <- same_origin(url, interface, declaration.cross_origin),
          {:ok, headers} <- headers(declaration.headers) do
-      {:ok, %{url: interface, headers: headers, oauth_resource: nil}}
+      case Yach.A2A.OAuth.resource(declaration, card, interface) do
+        {:ok, resource} -> {:ok, %{url: interface, headers: headers, oauth_resource: resource}}
+        :none -> {:ok, %{url: interface, headers: headers, oauth_resource: nil}}
+        {:error, message} -> {:error, message}
+      end
     end
   end
 
@@ -168,19 +173,25 @@ defmodule Yach.A2A.Client do
     deadline = Keyword.fetch!(opts, :deadline_ms)
     params = send_params(message, false)
 
+    authorized(target, deadline, &stream_once(target.url, &1, &2, params, on_event, deadline))
+  end
+
+  # `secret` holds every credential sent so far, scrubbed from all output.
+  defp stream_once(url, headers, secret, params, on_event, deadline) do
     run = fn progress ->
       report = fn state, event ->
-        progress.(state)
-        on_event.(event)
+        progress.(scrub(state, secret))
+        on_event.(scrub(event, secret))
       end
 
-      stream(target, params, report, deadline)
+      stream(url, headers, params, report, deadline)
     end
 
     case bounded(run, deadline) do
-      {{:ok, state}, _last} -> {:ok, state, not settled?(state)}
-      {{:rpc_error, message}, _last} -> {:error, redact(message, target.headers)}
-      {{:error, reason}, nil} -> {:error, redact(reason, target.headers)}
+      {:unauthorized, nil} -> :unauthorized
+      {{:ok, state}, _last} -> {:ok, scrub(state, secret), not settled?(state)}
+      {{:rpc_error, message}, _last} -> {:error, redact(message, secret)}
+      {{:error, reason}, nil} -> {:error, redact(reason, secret)}
       {:timeout, nil} -> {:error, "timed out waiting for the agent"}
       {_failed, last} -> {:ok, last, not settled?(last)}
     end
@@ -213,24 +224,103 @@ defmodule Yach.A2A.Client do
   defp call(target, method, params, opts) do
     deadline = Keyword.fetch!(opts, :deadline_ms)
     body = rpc_body(method, params)
+    authorized(target, deadline, &call_once(target.url, &1, &2, body, deadline))
+  end
 
-    fetch = fn _progress ->
-      fetch(:post, target.url, target.headers, "application/json", body, deadline)
-    end
+  defp call_once(url, headers, secret, body, deadline) do
+    fetch = fn _progress -> fetch(:post, url, headers, "application/json", body, deadline) end
 
     case bounded(fetch, deadline) do
       {{:ok, 401, _body}, _last} ->
-        unauthorized()
+        :unauthorized
 
       {{:ok, status, body}, _last} ->
-        with {:error, reason} <- rpc_result(status, body),
-             do: {:error, redact(reason, target.headers)}
+        case rpc_result(status, body) do
+          {:ok, result} -> {:ok, scrub(result, secret)}
+          {:error, reason} -> {:error, redact(reason, secret)}
+        end
 
       {{:error, reason}, _last} ->
-        {:error, redact(reason, target.headers)}
+        {:error, redact(reason, secret)}
 
       {:timeout, _last} ->
         {:error, "timed out waiting for the agent"}
+    end
+  end
+
+  # Runs `request.(headers, secret)` with the target's headers and, for an
+  # OAuth agent, its bearer token; `secret` is every credential sent so far,
+  # which the request scrubs from its output. An agent that answers 401 gets
+  # one fresh token and one retry, then the call needs a sign-in. Without
+  # OAuth a 401 is final.
+  defp authorized(%{oauth_resource: nil} = target, _deadline, request) do
+    case request.(target.headers, target.headers) do
+      :unauthorized -> {:error, "agent rejected credentials (HTTP 401)"}
+      result -> result
+    end
+  end
+
+  defp authorized(target, deadline, request) do
+    with {:ok, first, fingerprint} <- bearer(target, [], deadline),
+         :unauthorized <- request.(first, first),
+         {:ok, headers, _fingerprint} <- bearer(target, [reject: fingerprint], deadline),
+         :unauthorized <- request.(headers, headers ++ first) do
+      {:error, :needs_auth}
+    end
+  end
+
+  # Getting a token may wait on another refresh's lease, so it shares the
+  # call's deadline. It runs in a process the deadline does not kill: a
+  # refresh that already rotated the token must still store it.
+  defp bearer(target, opts, deadline) do
+    case detached(fn -> Yach.MCP.OAuth.access_token(target.oauth_resource, opts) end, deadline) do
+      {:ok, {:ok, token, fingerprint}} ->
+        {:ok, target.headers ++ [{"authorization", "Bearer " <> token}], fingerprint}
+
+      {:ok, :signed_out} ->
+        {:error, :needs_auth}
+
+      {:ok, {:error, message}} ->
+        {:error, message}
+
+      :timeout ->
+        {:error, "timed out waiting for the sign-in token"}
+    end
+  end
+
+  # Runs `fun` in an unlinked process and waits for it until `deadline`; the
+  # process finishes its work even when the caller stops waiting. The reply
+  # goes to an alias removed at the deadline, so a late token is dropped
+  # instead of sitting in the caller's mailbox.
+  defp detached(fun, deadline) do
+    reply_to = Process.alias()
+
+    spawn(fn ->
+      result =
+        try do
+          fun.()
+        rescue
+          error -> {:error, "sign-in token failed: #{reason(error)}"}
+        catch
+          _kind, _value -> {:error, "sign-in token failed"}
+        end
+
+      send(reply_to, {reply_to, result})
+    end)
+
+    receive do
+      {^reply_to, result} ->
+        Process.unalias(reply_to)
+        {:ok, result}
+    after
+      max(deadline - now(), 0) ->
+        Process.unalias(reply_to)
+
+        receive do
+          {^reply_to, _result} -> :timeout
+        after
+          0 -> :timeout
+        end
     end
   end
 
@@ -326,14 +416,14 @@ defmodule Yach.A2A.Client do
 
   defp empty?(headers), do: Enum.any?(headers, &match?({"content-length", "0"}, &1))
 
-  defp stream(target, params, report, deadline) do
+  defp stream(url, headers, params, report, deadline) do
     request =
-      build(:post, target.url, target.headers, "text/event-stream")
+      build(:post, url, headers, "text/event-stream")
       |> Quiver.body(rpc_body("SendStreamingMessage", params))
 
     case Quiver.stream_request(request, name: @pool, receive_timeout: remaining(deadline)) do
       {:ok, %Quiver.StreamResponse{status: 401}} ->
-        unauthorized()
+        :unauthorized
 
       {:ok, %Quiver.StreamResponse{status: 200, headers: headers, body: body}} ->
         cond do
@@ -481,8 +571,6 @@ defmodule Yach.A2A.Client do
 
   defp rpc_error(_error), do: "agent returned an invalid JSON-RPC error"
 
-  defp unauthorized, do: {:error, "agent rejected credentials (HTTP 401)"}
-
   # The protocol headers are always ours; a configured one never doubles them.
   defp build(method, url, headers, accept) do
     custom = Enum.reject(headers, fn {key, _value} -> String.downcase(key) in @reserved end)
@@ -566,10 +654,47 @@ defmodule Yach.A2A.Client do
 
   # An agent may echo a header (an API key) in its error text. Values under 4
   # bytes are left alone: replacing them would mangle ordinary text.
-  defp redact(text, headers) do
-    Enum.reduce(headers, text, fn {_key, value}, text ->
-      if byte_size(value) >= 4, do: String.replace(text, value, "[redacted]"), else: text
+  defp redact(text, headers), do: replace(text, secrets(headers, 4))
+
+  # Results are scrubbed too, of credentials long enough not to be ordinary
+  # words: an `x-org: acme` header must not hide every "acme".
+  defp scrub(term, headers), do: scrub_term(term, secrets(headers, 12))
+
+  defp scrub_term(text, secrets) when is_binary(text), do: replace(text, secrets)
+  defp scrub_term(list, secrets) when is_list(list), do: Enum.map(list, &scrub_term(&1, secrets))
+
+  defp scrub_term(%{} = map, secrets) when not is_struct(map),
+    do:
+      Map.new(map, fn {key, value} -> {scrub_term(key, secrets), scrub_term(value, secrets)} end)
+
+  defp scrub_term({kind, value}, secrets) when kind in [:task, :message],
+    do: {kind, scrub_term(value, secrets)}
+
+  defp scrub_term(other, _secrets), do: other
+
+  # Only what the card shows is scrubbed; interfaces and security schemes are
+  # used for routing and sign-in and stay as published.
+  @card_routing ~w(supportedInterfaces securitySchemes securityRequirements capabilities)
+  defp scrub_card(card, headers) do
+    secrets = secrets(headers, 12)
+
+    Map.new(card, fn
+      {key, value} when key in @card_routing -> {key, value}
+      {key, value} -> {key, scrub_term(value, secrets)}
     end)
+  end
+
+  defp replace(text, secrets),
+    do: Enum.reduce(secrets, text, &String.replace(&2, &1, "[redacted]"))
+
+  # Header values sent and, for a scheme like `Bearer <token>`, the bare
+  # credential: at least `min` bytes long, except the `authorization` header,
+  # whose credential is always a secret.
+  defp secrets(headers, min) do
+    for {key, value} <- headers,
+        secret <- Enum.uniq([value, value |> String.split(" ", parts: 2) |> List.last()]),
+        byte_size(secret) >= if(String.downcase(key) == "authorization", do: 1, else: min),
+        do: secret
   end
 
   defp request_error(error, deadline) do

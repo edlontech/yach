@@ -21,6 +21,7 @@ defmodule Yach.A2A.Directory do
 
   alias Yach.A2A.Client
   alias Yach.A2A.Config
+  alias Yach.MCP.OAuth, as: MCPOAuth
   alias Yach.ProjectTrust
   alias Yach.Tool.Entry
 
@@ -57,7 +58,23 @@ defmodule Yach.A2A.Directory do
 
   @doc "The agents visible from `scope_keys`, project agents first."
   @spec agents([String.t()]) :: [agent()]
-  def agents(scope_keys), do: call({:agents, scope_keys}, [])
+  def agents(scope_keys), do: {:agents, scope_keys} |> call([]) |> Enum.map(&auth/1)
+
+  # Whether an agent whose card asks for OAuth is signed in; nil otherwise.
+  defp auth(%{card: %{} = card, declaration: declaration} = agent) do
+    case Client.target(declaration, card) do
+      {:ok, %{oauth_resource: resource}} when is_binary(resource) ->
+        %{
+          agent
+          | auth: if(MCPOAuth.signed_in?(resource), do: :signed_in, else: :signed_out)
+        }
+
+      _other ->
+        agent
+    end
+  end
+
+  defp auth(agent), do: agent
 
   @doc """
   The declaration and card of agent `id` visible from `scope_keys`, fetching
@@ -84,8 +101,8 @@ defmodule Yach.A2A.Directory do
   """
   @spec load_cards([String.t()], integer()) :: [agent()]
   def load_cards(scope_keys, deadline_ms) do
-    scope_keys
-    |> agents()
+    {:agents, scope_keys}
+    |> call([])
     |> Enum.filter(&is_nil(&1.card))
     |> Task.async_stream(&fetch(scope_keys, &1.id, deadline_ms: deadline_ms),
       timeout: :infinity,
@@ -96,10 +113,15 @@ defmodule Yach.A2A.Directory do
     agents(scope_keys)
   end
 
-  @doc "One line for an agent: its card's name and skill count, or why it has none."
+  @doc """
+  One line for an agent: its card's name and skill count and whether it needs
+  a sign-in, or why it has no card.
+  """
   @spec line(agent()) :: String.t()
-  def line(%{id: id, scope: scope, card: %{} = card}),
-    do: "#{id} (#{scope}): #{card["name"]}, #{length(List.wrap(card["skills"]))} skills"
+  def line(%{id: id, scope: scope, card: %{} = card} = agent) do
+    head = "#{id} (#{scope}): #{card["name"]}, #{length(List.wrap(card["skills"]))} skills"
+    if agent.auth == :signed_out, do: head <> ", needs sign-in (run /a2a login #{id})", else: head
+  end
 
   def line(%{id: id, scope: scope, error: error}),
     do: "#{id} (#{scope}): #{error || "card not loaded"}"
