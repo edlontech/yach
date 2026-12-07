@@ -18,9 +18,14 @@ defmodule Yach.Tools.A2A do
   alias Yach.A2A.Client
   alias Yach.A2A.Directory
   alias Yach.A2A.Render
+  alias Yach.Session.Jobs
 
   @actions ["list", "card", "send", "get", "cancel"]
   @margin 2_000
+  @retries 5
+  @request_budget 60_000
+  @background_stream :timer.hours(24)
+  @holder_grace 30_000
 
   @impl true
   def spec do
@@ -58,9 +63,6 @@ defmodule Yach.Tools.A2A do
   @impl true
   def call(%{"action" => "list"}, context), do: list(context)
 
-  def call(%{"action" => "send", "background" => true}, _context),
-    do: {:error, "background sends are not supported yet"}
-
   def call(%{"action" => action} = args, context) when action in @actions do
     keys = Yach.ProjectTrust.scope_keys(context.cwd)
     deadline = deadline(context)
@@ -70,7 +72,13 @@ defmodule Yach.Tools.A2A do
       if action == "card",
         do: {:ok, Render.card(card)},
         else:
-          run(action, args, %{id: id, declaration: declaration, card: card, deadline: deadline})
+          run(action, args, %{
+            id: id,
+            declaration: declaration,
+            card: card,
+            deadline: deadline,
+            context: context
+          })
     end
     |> error_text()
   end
@@ -107,9 +115,9 @@ defmodule Yach.Tools.A2A do
         |> put_optional("taskId", args["task_id"])
         |> put_optional("contextId", args["context_id"])
 
-      if get_in(agent.card, ["capabilities", "streaming"]) == true,
-        do: stream(message, agent),
-        else: send_and_poll(message, agent)
+      if args["background"] == true,
+        do: background(message, text, agent),
+        else: deliver(message, agent)
     end
   end
 
@@ -126,8 +134,44 @@ defmodule Yach.Tools.A2A do
          do: {:ok, Render.task(task)}
   end
 
+  defp deliver(message, agent) do
+    if get_in(agent.card, ["capabilities", "streaming"]) == true,
+      do: stream(message, agent),
+      else: send_and_poll(message, agent)
+  end
+
+  # A background send is a job (`Yach.Session.Jobs.start_task/5`) that runs
+  # the same send, emitting each task state and update into the job's output.
+  # The job's timeout is the only end: the send follows the task until it
+  # settles, polling after a stream that ends early (or after
+  # @background_stream) and retrying a few failed checks; each request has
+  # @request_budget. Killing or timing out the job cancels the remote task once
+  # its id is known, which for a continued task is from the start.
+  defp background(message, text, agent) do
+    holder = holder(agent.context.server, message["taskId"])
+    summary = String.slice("#{agent.id}: #{text |> String.split("\n") |> hd()}", 0, 80)
+    target = agent.target
+
+    run = fn emit ->
+      send(holder, {:watch, self()})
+      job = Map.merge(agent, %{deadline: now() + @background_stream, emit: emit, holder: holder})
+      error_text(deliver(message, job))
+    end
+
+    on_stop = fn ->
+      with id when is_binary(id) <- take(holder),
+           do: Client.cancel_task(target, id, deadline_ms: now() + 10_000)
+    end
+
+    {:ok, id} = Jobs.start_task(agent.context, :a2a, summary, run, on_stop)
+
+    {:ok,
+     "job #{id} started (a2a): #{summary}. Use the jobs tool to check it; " <>
+       "you will be notified when it finishes."}
+  end
+
   defp stream(message, agent) do
-    case Client.stream_message(agent.target, message, fn _event -> :ok end,
+    case Client.stream_message(agent.target, message, observer(agent),
            deadline_ms: agent.deadline
          ) do
       {:ok, {:message, reply}, _ended_early?} ->
@@ -135,6 +179,10 @@ defmodule Yach.Tools.A2A do
 
       {:ok, {:task, task}, false} ->
         {:ok, Render.task(task)}
+
+      {:ok, {:task, task}, true} when is_map_key(agent, :emit) ->
+        observed(agent, task)
+        poll(task, agent)
 
       {:ok, {:task, task}, true} ->
         note =
@@ -154,9 +202,15 @@ defmodule Yach.Tools.A2A do
            deadline_ms: agent.deadline,
            return_immediately: true
          ) do
-      {:ok, {:message, reply}} -> {:ok, Render.message(reply)}
-      {:ok, {:task, task}} -> poll(task, agent)
-      {:error, reason} -> {:error, reason}
+      {:ok, {:message, reply}} ->
+        {:ok, Render.message(reply)}
+
+      {:ok, {:task, task}} ->
+        observed(agent, task)
+        poll(task, agent)
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -168,16 +222,105 @@ defmodule Yach.Tools.A2A do
       settled?(task) ->
         {:ok, Render.task(task)}
 
-      now() + delay >= agent.deadline ->
+      not is_map_key(agent, :emit) and now() + delay >= agent.deadline ->
         {:ok, Render.task(task, note: still_working(task))}
 
       true ->
         Process.sleep(delay)
+        check(task, agent, delay)
+    end
+  end
 
-        case Client.get_task(agent.target, task["id"], deadline_ms: agent.deadline) do
-          {:ok, task} -> poll(task, agent, min(delay * 2, 10_000))
-          {:error, reason} -> {:ok, Render.task(task, note: unchecked(task, reason))}
-        end
+  defp check(task, agent, delay) do
+    deadline =
+      if is_map_key(agent, :emit), do: now() + @request_budget, else: agent.deadline
+
+    case Client.get_task(agent.target, task["id"], deadline_ms: deadline) do
+      {:ok, polled} ->
+        if Render.state(polled) != Render.state(task), do: observed(agent, polled)
+        poll(polled, Map.delete(agent, :failures), min(delay * 2, 10_000))
+
+      {:error, reason} when is_map_key(agent, :emit) and is_binary(reason) ->
+        retry(task, agent, delay, reason)
+
+      {:error, reason} when is_map_key(agent, :emit) ->
+        {:error, reason}
+
+      {:error, reason} ->
+        {:ok, Render.task(task, note: unchecked(task, reason))}
+    end
+  end
+
+  # A background send retries a failed check a few times before failing.
+  defp retry(task, agent, delay, reason) do
+    failures = Map.get(agent, :failures, 0) + 1
+
+    if failures >= @retries,
+      do: {:error, "could not check task #{task["id"]}: #{reason}"},
+      else: poll(task, Map.put(agent, :failures, failures), min(delay * 2, 10_000))
+  end
+
+  # In a background send, each task state and update goes to the job output
+  # and the task id to the holder `on_stop` reads; otherwise nothing.
+  defp observer(%{emit: _} = agent) do
+    fn
+      %{"task" => task} -> observed(agent, task)
+      event -> observed_update(agent, event)
+    end
+  end
+
+  defp observer(_agent), do: fn _event -> :ok end
+
+  defp observed(%{emit: emit, holder: holder}, %{"id" => id} = task) do
+    send(holder, {:put, id})
+    emit.("task #{id} #{Render.state(task)}\n")
+  end
+
+  defp observed(_agent, _task), do: :ok
+
+  defp observed_update(%{emit: emit, holder: holder}, event) do
+    with %{"taskId" => id} <- event["statusUpdate"] || event["artifactUpdate"],
+         do: send(holder, {:put, id})
+
+    if line = Render.event(event), do: emit.(line <> "\n")
+  end
+
+  # Holds the task id of a background send for its `on_stop`. It ends when
+  # read, with the session, or @holder_grace after the job's run has ended
+  # (`on_stop` runs right after a kill or timeout ends the run).
+  defp holder(server, id) do
+    spawn(fn ->
+      Process.monitor(server)
+      hold(id, :infinity)
+    end)
+  end
+
+  defp hold(id, wait) do
+    receive do
+      {:put, id} ->
+        hold(id, wait)
+
+      {:watch, run} ->
+        Process.monitor(run)
+        hold(id, wait)
+
+      {:take, from} ->
+        send(from, {:task_id, id})
+
+      {:DOWN, _monitor, :process, _pid, _reason} when wait == :infinity ->
+        hold(id, @holder_grace)
+    after
+      wait -> :ok
+    end
+  end
+
+  defp take(holder) do
+    send(holder, {:take, self()})
+
+    receive do
+      {:task_id, id} -> id
+    after
+      1_000 -> nil
     end
   end
 

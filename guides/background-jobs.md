@@ -1,7 +1,8 @@
 # Background Jobs
 
 Long commands shouldn't block the conversation. Set `"background": true` on a
-`bash` or `codemode` call and it runs as a job while the model keeps working.
+`bash` or `codemode` call, or on an `a2a` `send` (see [A2A Agents](a2a.md)),
+and it runs as a job while the model keeps working.
 The call returns a session-local id such as `"j1"`.
 
 The model is told to background anything expected to take more than a minute.
@@ -25,7 +26,7 @@ The model checks on jobs with the `jobs` tool:
 | `list` | all jobs in the session |
 | `output` | a job's output so far (`id`) |
 | `wait` | wait for a job (`id`), returning before the call's own deadline even if it is still running |
-| `kill` | stop a job (`id`) |
+| `kill` | stop a job (`id`); for an `a2a` job this also cancels the remote task |
 
 Output is capped like foreground `bash` output.
 

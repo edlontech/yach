@@ -60,7 +60,7 @@ The model uses one `a2a` tool with an `action`:
   card could not be read,
 - `card`: an agent's description, capabilities and skills,
 - `send`: a `message` to an agent, optionally with `task_id` and
-  `context_id` to continue a task,
+  `context_id` to continue a task, and `background: true` to run it as a job,
 - `get`: a task by `task_id`; `wait: true` waits until it ends,
 - `cancel`: stop a task by `task_id`.
 
@@ -78,6 +78,16 @@ has no task id. If the time runs out before Yach receives a task id, the
 id to resume with. A `get`
 with `wait: true` stops like a `send`: when the task ends, needs input, or the
 time runs out.
+
+### Background sends
+
+With `background: true`, a `send` returns a job id at once and the task is
+followed as a [background job](background-jobs.md) for up to `jobs.timeout`.
+The job's output shows each state the task reaches, starting with its id, and
+ends with the agent's result; a finish notice arrives like for any job. If the
+stream breaks, the job keeps checking the task, retrying a check that fails up
+to five times. Killing the job with `jobs
+kill`, or reaching `jobs.timeout`, cancels the task on the agent.
 
 Files an agent returns appear as `[file <name> <type>]`; their contents and
 URLs are not shown to the model.

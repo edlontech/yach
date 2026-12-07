@@ -5,6 +5,8 @@ defmodule Yach.Tools.A2ATest do
   @moduletag :capture_log
 
   alias Yach.A2A.Directory
+  alias Yach.Session.Jobs
+  alias Yach.Session.Registry
   alias Yach.Test.A2AAgent
   alias Yach.Tools.A2A
 
@@ -255,17 +257,6 @@ defmodule Yach.Tools.A2ATest do
              A2A.call(%{"action" => "get", "agent" => "research"}, ctx)
 
     assert {:error, "unknown action fly"} = A2A.call(%{"action" => "fly"}, ctx)
-
-    assert {:error, "background sends are not supported yet"} =
-             A2A.call(
-               %{
-                 "action" => "send",
-                 "agent" => "research",
-                 "message" => "x",
-                 "background" => true
-               },
-               ctx
-             )
   end
 
   test "a stalled poll still returns the task id", %{home: home, cwd: cwd} do
@@ -291,7 +282,7 @@ defmodule Yach.Tools.A2ATest do
     assert text =~ "call get with task_id t1"
   end
 
-  test "card and background checks need no usable interface", %{home: home, cwd: cwd} do
+  test "card needs no usable interface", %{home: home, cwd: cwd} do
     rest_only =
       A2AAgent.start!(fn _ -> :hang end,
         card: fn base ->
@@ -309,19 +300,13 @@ defmodule Yach.Tools.A2ATest do
 
     File.write!(
       Path.join(home, ".yach/a2a.exs"),
-      ~s|%{agents: [rest: [url: "#{rest_only.url}"], gone: [url: "http://127.0.0.1:1"]]}|
+      ~s|%{agents: [rest: [url: "#{rest_only.url}"]]}|
     )
 
     :ok = Directory.reload(cwd)
 
     assert {:ok, card} = A2A.call(%{"action" => "card", "agent" => "rest"}, context(cwd))
     assert card =~ "Test Agent"
-
-    assert {:error, "background sends are not supported yet"} =
-             A2A.call(
-               %{"action" => "send", "agent" => "gone", "message" => "x", "background" => true},
-               context(cwd)
-             )
   end
 
   test "a short deadline still leaves time to call the agent", %{home: home, cwd: cwd} do
@@ -364,5 +349,237 @@ defmodule Yach.Tools.A2ATest do
 
     assert text =~ "still working"
     assert elapsed < 1_500
+  end
+
+  describe "background sends" do
+    setup %{cwd: cwd} = tags do
+      session_id = "a2a-jobs-#{System.unique_integer([:positive])}"
+
+      start_supervised!({Task.Supervisor, name: Registry.via({:tasks, session_id})})
+
+      start_supervised!({Jobs, [session: %{id: session_id}] ++ Map.get(tags, :jobs_opts, [])})
+      %{bg: Map.put(context(cwd), :session_id, session_id)}
+    end
+
+    defp job_finished do
+      receive do
+        {:job, :finished, job} -> job
+      after
+        5_000 -> flunk("no job notice")
+      end
+    end
+
+    test "a streamed task runs as a job and reports its result", %{home: home, cwd: cwd, bg: ctx} do
+      agent =
+        A2AAgent.start!(fn _ ->
+          {:sse,
+           [
+             {:event, %{"task" => task("TASK_STATE_SUBMITTED")}},
+             {:event,
+              %{
+                "statusUpdate" => %{
+                  "taskId" => "t1",
+                  "status" => %{"state" => "TASK_STATE_WORKING"}
+                }
+              }},
+             {:event, %{"task" => done("background answer")}}
+           ]}
+        end)
+
+      configure(home, cwd, research: agent)
+
+      assert {:ok, started} =
+               A2A.call(
+                 %{
+                   "action" => "send",
+                   "agent" => "research",
+                   "message" => "go",
+                   "background" => true
+                 },
+                 ctx
+               )
+
+      assert [_, job_id] = Regex.run(~r/^job (j\d+) started/, started)
+      assert_receive {:job, :started, ^job_id, "c"}
+      assert [%{id: ^job_id, kind: :a2a}] = Jobs.list(ctx.session_id)
+
+      job = job_finished()
+      assert job.status == {:exit, 0}
+      assert job.output =~ ~r/^task t1 submitted\n/
+      assert job.output =~ "task t1 working"
+      assert job.output =~ "background answer"
+    end
+
+    test "jobs kill cancels the remote task", %{home: home, cwd: cwd, bg: ctx} do
+      test_pid = self()
+
+      agent =
+        A2AAgent.start!(fn
+          %{method: "SendStreamingMessage"} ->
+            {:sse, [{:event, %{"task" => task("TASK_STATE_WORKING")}}, {:sleep, 3_000}]}
+
+          %{method: "CancelTask", params: %{"id" => id}} ->
+            send(test_pid, {:canceled, id})
+            {:result, task("TASK_STATE_CANCELED")}
+        end)
+
+      configure(home, cwd, research: agent)
+
+      {:ok, started} =
+        A2A.call(
+          %{"action" => "send", "agent" => "research", "message" => "go", "background" => true},
+          ctx
+        )
+
+      [_, job_id] = Regex.run(~r/^job (j\d+) started/, started)
+      await_output(ctx.session_id, job_id, "task t1 working")
+      :ok = Jobs.kill(ctx.session_id, job_id)
+      assert_receive {:canceled, "t1"}, 2_000
+    end
+
+    test "an agent without streaming is polled in the job", %{home: home, cwd: cwd, bg: ctx} do
+      agent =
+        A2AAgent.start!(
+          fn
+            %{method: "SendMessage"} -> {:result, %{"task" => task("TASK_STATE_WORKING")}}
+            %{method: "GetTask"} -> {:result, done("polled in background")}
+          end,
+          card: fn base ->
+            Map.put(A2AAgent.card(base), "capabilities", %{"streaming" => false})
+          end
+        )
+
+      configure(home, cwd, plain: agent)
+
+      {:ok, _started} =
+        A2A.call(
+          %{"action" => "send", "agent" => "plain", "message" => "go", "background" => true},
+          ctx
+        )
+
+      job = job_finished()
+      assert job.output =~ "polled in background"
+      assert Enum.count(A2AAgent.requests(agent), &(&1.method == "GetTask")) == 1
+    end
+
+    @tag jobs_opts: [job_timeout: 1_500]
+    test "an unsettled task runs until the job times out, then is cancelled once", %{
+      home: home,
+      cwd: cwd,
+      bg: ctx
+    } do
+      test_pid = self()
+
+      agent =
+        A2AAgent.start!(
+          fn
+            %{method: "SendMessage"} ->
+              {:result, %{"task" => task("TASK_STATE_WORKING")}}
+
+            %{method: "GetTask"} ->
+              {:result, task("TASK_STATE_WORKING")}
+
+            %{method: "CancelTask", params: %{"id" => id}} ->
+              send(test_pid, {:canceled, id})
+              {:result, task("TASK_STATE_CANCELED")}
+          end,
+          card: fn base ->
+            Map.put(A2AAgent.card(base), "capabilities", %{"streaming" => false})
+          end
+        )
+
+      configure(home, cwd, plain: agent)
+
+      {:ok, _started} =
+        A2A.call(
+          %{"action" => "send", "agent" => "plain", "message" => "go", "background" => true},
+          ctx
+        )
+
+      assert %{status: :timeout} = job_finished()
+      assert_receive {:canceled, "t1"}, 2_000
+      refute_receive {:canceled, _}, 300
+    end
+
+    test "a continued task is cancelled even before its first event", %{
+      home: home,
+      cwd: cwd,
+      bg: ctx
+    } do
+      test_pid = self()
+
+      agent =
+        A2AAgent.start!(fn
+          %{method: "SendStreamingMessage"} ->
+            :hang
+
+          %{method: "CancelTask", params: %{"id" => id}} ->
+            send(test_pid, {:canceled, id})
+            {:result, task("TASK_STATE_CANCELED")}
+        end)
+
+      configure(home, cwd, research: agent)
+
+      {:ok, started} =
+        A2A.call(
+          %{
+            "action" => "send",
+            "agent" => "research",
+            "message" => "more",
+            "task_id" => "t1",
+            "context_id" => "c1",
+            "background" => true
+          },
+          ctx
+        )
+
+      [_, job_id] = Regex.run(~r/^job (j\d+) started/, started)
+      :ok = Jobs.kill(ctx.session_id, job_id)
+      assert_receive {:canceled, "t1"}, 2_000
+    end
+
+    test "a failed check is retried", %{home: home, cwd: cwd, bg: ctx} do
+      checks = :counters.new(1, [])
+
+      agent =
+        A2AAgent.start!(
+          fn
+            %{method: "SendMessage"} ->
+              {:result, %{"task" => task("TASK_STATE_WORKING")}}
+
+            %{method: "GetTask"} ->
+              :counters.add(checks, 1, 1)
+
+              if :counters.get(checks, 1) == 1,
+                do: {:http, 500},
+                else: {:result, done("recovered")}
+          end,
+          card: fn base ->
+            Map.put(A2AAgent.card(base), "capabilities", %{"streaming" => false})
+          end
+        )
+
+      configure(home, cwd, plain: agent)
+
+      {:ok, _started} =
+        A2A.call(
+          %{"action" => "send", "agent" => "plain", "message" => "go", "background" => true},
+          ctx
+        )
+
+      job = job_finished()
+      assert job.status == {:exit, 0}
+      assert job.output =~ "recovered"
+    end
+
+    defp await_output(session_id, job_id, text, tries \\ 100) do
+      {:ok, job} = Jobs.output(session_id, job_id)
+
+      cond do
+        job.output =~ text -> :ok
+        tries == 0 -> flunk("job output never had #{inspect(text)}")
+        true -> Process.sleep(20) && await_output(session_id, job_id, text, tries - 1)
+      end
+    end
   end
 end
