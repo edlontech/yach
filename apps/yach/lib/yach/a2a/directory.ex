@@ -79,6 +79,32 @@ defmodule Yach.A2A.Directory do
   end
 
   @doc """
+  The agents visible from `scope_keys` after fetching, concurrently and until
+  `deadline_ms`, every card not cached yet.
+  """
+  @spec load_cards([String.t()], integer()) :: [agent()]
+  def load_cards(scope_keys, deadline_ms) do
+    scope_keys
+    |> agents()
+    |> Enum.filter(&is_nil(&1.card))
+    |> Task.async_stream(&fetch(scope_keys, &1.id, deadline_ms: deadline_ms),
+      timeout: :infinity,
+      ordered: false
+    )
+    |> Stream.run()
+
+    agents(scope_keys)
+  end
+
+  @doc "One line for an agent: its card's name and skill count, or why it has none."
+  @spec line(agent()) :: String.t()
+  def line(%{id: id, scope: scope, card: %{} = card}),
+    do: "#{id} (#{scope}): #{card["name"]}, #{length(List.wrap(card["skills"]))} skills"
+
+  def line(%{id: id, scope: scope, error: error}),
+    do: "#{id} (#{scope}): #{error || "card not loaded"}"
+
+  @doc """
   The confirmation policy of a call named `a2a__<id>` from `cwd`: `:pass` for
   an agent with `confirm: :none`, `:confirm` otherwise, including unknown
   agents and when the directory is down; `:not_a2a` for any other name.

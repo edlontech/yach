@@ -81,35 +81,19 @@ defmodule Yach.Tools.A2A do
   def call(_args, _context), do: {:error, "missing action"}
 
   defp list(context) do
-    keys = Yach.ProjectTrust.scope_keys(context.cwd)
-    deadline = deadline(context)
-
-    case Directory.agents(keys) do
-      [] ->
-        {:ok, "no A2A agents configured"}
-
-      agents ->
-        agents
-        |> Enum.filter(&is_nil(&1.card))
-        |> Task.async_stream(&Directory.fetch(keys, &1.id, deadline_ms: deadline),
-          timeout: :infinity,
-          ordered: false
-        )
-        |> Stream.run()
-
-        {:ok, keys |> Directory.agents() |> Enum.map_join("\n", &line/1)}
+    case context.cwd
+         |> Yach.ProjectTrust.scope_keys()
+         |> Directory.load_cards(deadline(context)) do
+      [] -> {:ok, "no A2A agents configured"}
+      agents -> {:ok, Enum.map_join(agents, "\n", &Directory.line/1)}
     end
   end
 
-  defp line(%{id: id, scope: scope, card: %{} = card}),
-    do: "#{id} (#{scope}): #{card["name"]}, #{length(List.wrap(card["skills"]))} skills"
-
-  defp line(%{id: id, scope: scope, error: error}),
-    do: "#{id} (#{scope}): #{error || "card not loaded"}"
-
   defp run(action, args, agent) do
+    deadline = min(agent.deadline, now() + agent.declaration.call_timeout)
+
     with {:ok, target} <- Client.target(agent.declaration, agent.card),
-         do: action(action, args, Map.put(agent, :target, target))
+         do: action(action, args, %{agent | deadline: deadline} |> Map.put(:target, target))
   end
 
   defp action("send", args, agent) do

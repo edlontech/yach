@@ -72,10 +72,38 @@ defmodule Yach.A2A.Client do
 
   defp decode_card(body) do
     case JSON.decode(body) do
-      {:ok, %{} = card} -> {:ok, card}
+      {:ok, %{} = card} -> if card?(card), do: {:ok, card}, else: {:error, "invalid agent card"}
       _other -> {:error, "invalid agent card"}
     end
   end
+
+  # The fields Yach shows must be text: a card is rendered into model text.
+  defp card?(%{"name" => name} = card) when is_binary(name),
+    do:
+      optional_text?(card["description"]) and list_of?(card["skills"], &skill?/1) and
+        capabilities?(card["capabilities"])
+
+  defp card?(_card), do: false
+
+  defp capabilities?(nil), do: true
+
+  defp capabilities?(%{} = capabilities),
+    do: Map.get(capabilities, "streaming", false) in [true, false]
+
+  defp capabilities?(_capabilities), do: false
+
+  defp skill?(%{} = skill) do
+    Enum.all?(["id", "name", "description"], &optional_text?(skill[&1])) and
+      list_of?(skill["tags"], &is_binary/1) and list_of?(skill["examples"], &is_binary/1)
+  end
+
+  defp skill?(_skill), do: false
+
+  defp list_of?(nil, _valid?), do: true
+  defp list_of?(list, valid?) when is_list(list), do: Enum.all?(list, valid?)
+  defp list_of?(_value, _valid?), do: false
+
+  defp optional_text?(value), do: is_nil(value) or is_binary(value)
 
   @doc """
   Fetches the card of the agent `declaration` names, with its configured

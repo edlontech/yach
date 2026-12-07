@@ -36,7 +36,11 @@ the call asks.
 
 The baseline asks for every `bash` call and for `edit` or `write` outside the
 project root, and denies paths it cannot resolve. MCP calls follow each
-server's `confirm` setting (see [MCP Servers](mcp.md)). Other built-in and
+server's `confirm` setting (see [MCP Servers](mcp.md)). Sending a message to
+an A2A agent or cancelling its task is a call named `a2a__<agent>` and asks
+unless the agent is configured with `confirm: :none` (see
+[A2A Agents](a2a.md)); listing agents, reading cards and fetching tasks do not
+ask by default. Other built-in and
 plugin tools are allowed unless a rule of yours forbids them.
 
 An example `permissions.cedar`:
@@ -70,11 +74,11 @@ resource `Yach::Tool::"<name>"`.
 The context always has:
 
 - `project`: the project root,
-- `kind`: `builtin`, `mcp` or `plugin`,
+- `kind`: `builtin`, `mcp`, `a2a` or `plugin`,
 - `arguments`: the call's arguments as a JSON string.
 
 Depending on the call it may also have `command`, `compound`, `path` (resolved),
-`inside_project`, `path_error`, `protected`, `mcp_pass`, `agent`, `handle`,
+`inside_project`, `path_error`, `protected`, `mcp_pass`, `a2a_pass`, `agent`, `handle`,
 `parent_agent` and `isolated`. Check optional attributes with
 `context has <attribute>` first.
 
@@ -120,7 +124,7 @@ prefer non-interactive tools as sources.
 Outside yolo, `edit` and `write` on Yach's own control files always need a
 human, even when a rule permits them:
 
-- `permissions.cedar`, `plugins.exs`, `mcp.exs`, `auto_review.md` and
+- `permissions.cedar`, `plugins.exs`, `mcp.exs`, `a2a.exs`, `auto_review.md` and
   `AGENTS.md` under `~/.yach` or a project's `.yach`,
 - anything under `~/.yach/review_notes`,
 - `~/.config/mcp/mcp.json` and `<project>/.mcp.json`.
@@ -175,9 +179,10 @@ similar calls:
 
 - **Remember for this project** allows the call and appends an `allowed`
   line with the full path or a short copy of the command. The reviewer then
-  allows similar calls. For an MCP tool it instead adds a Cedar rule to
-  `~/.yach/permissions.cedar` that allows that tool in this project with any
-  arguments, so it never reaches the reviewer again.
+  allows similar calls. For an MCP tool or an A2A agent (`a2a__<id>`) it
+  instead adds a Cedar rule to `~/.yach/permissions.cedar` that allows that
+  tool or agent in this project with any arguments, so it never reaches the
+  reviewer again.
 - Typing an answer denies the call and appends a `declined` line with what
   you wrote. The reviewer follows your words, so `never push from here` and
   `reading ../other-repo is always fine` both work.

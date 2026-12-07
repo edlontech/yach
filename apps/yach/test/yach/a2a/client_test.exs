@@ -349,6 +349,20 @@ defmodule Yach.A2A.ClientTest do
     assert System.monotonic_time(:millisecond) - start < 1_300
   end
 
+  test "a card whose shown fields are not text is invalid" do
+    for card <- [
+          %{"name" => %{"x" => 1}},
+          %{"name" => "A", "skills" => [%{"name" => 3}]},
+          %{"name" => "A", "skills" => [%{"tags" => [1]}]},
+          %{"name" => "A", "capabilities" => "streaming"},
+          %{"name" => "A", "capabilities" => %{"streaming" => "yes"}},
+          %{"description" => "no name"}
+        ] do
+      agent = A2AAgent.start!(fn _ -> :hang end, card: card)
+      assert {:error, "invalid agent card"} = Client.card(agent.url, [])
+    end
+  end
+
   test "card errors never carry header values" do
     agent = A2AAgent.start!(fn _ -> :hang end, card_status: 500)
     assert {:error, message} = Client.card(agent.url, [{"x-api-key", "SECRET-KEY"}])

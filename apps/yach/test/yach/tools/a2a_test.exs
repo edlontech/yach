@@ -338,4 +338,31 @@ defmodule Yach.Tools.A2ATest do
 
     assert text =~ "canceled"
   end
+
+  test "call_timeout caps a send", %{home: home, cwd: cwd} do
+    agent =
+      A2AAgent.start!(fn _ ->
+        {:sse, [{:event, %{"task" => task("TASK_STATE_WORKING")}}, {:sleep, 2_000}]}
+      end)
+
+    File.mkdir_p!(Path.join(home, ".yach"))
+
+    File.write!(
+      Path.join(home, ".yach/a2a.exs"),
+      ~s|%{agents: [quick: [url: "#{agent.url}", call_timeout: 300]]}|
+    )
+
+    :ok = Directory.reload(cwd)
+
+    {elapsed, {:ok, text}} =
+      :timer.tc(
+        fn ->
+          A2A.call(%{"action" => "send", "agent" => "quick", "message" => "go"}, context(cwd))
+        end,
+        :millisecond
+      )
+
+    assert text =~ "still working"
+    assert elapsed < 1_500
+  end
 end

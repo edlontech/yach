@@ -88,6 +88,7 @@ defmodule Yach.Permissions.Request do
       "permissions.cedar",
       "plugins.exs",
       "mcp.exs",
+      "a2a.exs",
       "hooks.json",
       "auto_review.md",
       "AGENTS.md"

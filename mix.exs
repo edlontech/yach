@@ -96,7 +96,8 @@ defmodule Yach.Umbrella.MixProject do
       {"guides/memory.md", title: "Memory"},
       {"guides/background-jobs.md", title: "Background Jobs"},
       {"guides/codemode.md", title: "Codemode"},
-      {"guides/mcp.md", title: "MCP Servers"}
+      {"guides/mcp.md", title: "MCP Servers"},
+      {"guides/a2a.md", title: "A2A Agents"}
     ],
     plugins: [
       {"guides/plugins.md", title: "Plugins"},

@@ -6,6 +6,7 @@ defmodule Yach.CommandsTest do
 
   test "discovers every built-in command module in the application" do
     assert Yach.Commands.builtins() == [
+             Yach.Commands.A2A,
              Yach.Commands.Agent,
              Yach.Commands.Codemode,
              Yach.Commands.Compact,

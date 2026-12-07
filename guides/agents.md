@@ -81,7 +81,9 @@ unknown keys are ignored.
 Tool allowlists take exact names, `*`, and globs such as `server__*`. A
 `server__*` pattern also keeps the `mcp` tool usable for searching and
 describing, while proxied calls still follow the allowlist. Listing `mcp`
-alone allows no proxied calls. The `agents` tool is always available, but an
+alone allows no proxied calls. Likewise `a2a__<id>` (or `a2a__*`) lets the
+agent send to and cancel tasks of that [A2A agent](a2a.md) and keeps the `a2a`
+tool usable for listing agents, reading cards and fetching tasks. The `agents` tool is always available, but an
 empty `allowed_subagents` still forbids spawning.
 
 ## The agents tool

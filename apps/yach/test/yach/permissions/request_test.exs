@@ -76,6 +76,7 @@ defmodule Yach.Permissions.RequestTest do
 
     for path <- [
           ".yach/permissions.cedar",
+          ".yach/a2a.exs",
           ".mcp.json",
           ".YACH/PERMISSIONS.CEDAR",
           Path.join([Application.fetch_env!(:yach, :plugins_home), ".yach", "plugins.exs"])
