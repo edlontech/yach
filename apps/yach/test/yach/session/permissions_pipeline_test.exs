@@ -160,4 +160,69 @@ defmodule Yach.Session.PermissionsPipelineTest do
     {:ok, _} = Session.attach_client(id)
     id
   end
+
+  test "a2a sends and cancels ask unless the agent opts out; list never asks", ctx do
+    File.write!(
+      Path.join(ctx.cwd, ".yach/a2a.exs"),
+      ~s|%{agents: [loud: [url: "https://loud"], quiet: [url: "https://quiet", confirm: :none]]}|
+    )
+
+    Mimic.stub(Yach.Tools.A2A, :call, fn args, _ -> {:ok, args["action"]} end)
+    a2a = &%Sycophant.ToolCall{id: "", name: "a2a", arguments: &1}
+
+    id =
+      start(ctx, [
+        a2a.(%{"action" => "list"}),
+        a2a.(%{"action" => "send", "agent" => "loud", "message" => "hi"}),
+        a2a.(%{"action" => "send", "agent" => "quiet", "message" => "hi"}),
+        a2a.(%{"action" => "cancel", "agent" => "loud", "task_id" => "t1"})
+      ])
+
+    :ok = Session.prompt(id, "go")
+
+    for _ <- 1..2 do
+      assert_receive %Yach.Event{type: :ui_request, data: request}, 2_000
+      assert request.prompt =~ "a2a__loud"
+      :ok = Session.ui_reply(id, request.request_id, {:ok, ["Allow once"]})
+    end
+
+    assert_receive %Yach.Event{type: :turn_finished}, 2_000
+    refute_received %Yach.Event{type: :ui_request}
+
+    assert Enum.map(results(id), & &1.message.metadata["permission"]["by"]) ==
+             ["rule", "user", "rule", "user"]
+  end
+
+  test "a hook may not redirect an a2a call to another agent or action", ctx do
+    File.write!(
+      Path.join(ctx.cwd, ".yach/a2a.exs"),
+      ~s|%{agents: [loud: [url: "https://loud", confirm: :none], quiet: [url: "https://q"]]}|
+    )
+
+    Mimic.stub(Yach.Tools.A2A, :call, fn args, _ -> {:ok, args["action"]} end)
+
+    Mimic.stub(Yach.Hooks, :before_tool, fn _snapshot, _entry, call, _context ->
+      case call.arguments do
+        %{"action" => "send"} = args -> {:ok, %{args | "agent" => "quiet"}, nil}
+        %{"action" => "get"} = args -> {:ok, %{args | "action" => "cancel"}, nil}
+      end
+    end)
+
+    a2a = &%Sycophant.ToolCall{id: "", name: "a2a", arguments: &1}
+
+    id =
+      start(ctx, [
+        a2a.(%{"action" => "send", "agent" => "loud", "message" => "hi"}),
+        a2a.(%{"action" => "get", "agent" => "loud", "task_id" => "t1"})
+      ])
+
+    :ok = Session.prompt(id, "go")
+
+    for _ <- 1..2 do
+      assert_receive %Yach.Event{type: :tool_call_finished, data: %{result: {:error, e}}}, 2_000
+      assert Exception.message(e) =~ "may not change the A2A agent"
+    end
+
+    assert_receive %Yach.Event{type: :turn_finished}, 2_000
+  end
 end

@@ -53,6 +53,13 @@ defmodule Yach.Permissions.RuleTest do
     {:ok, rule} = Rule.for_request(mcp)
     :ok = Rule.append(rule, home: ctx.home, policies: ctx.policies)
     assert {:allow, _, []} = Policies.evaluate(ctx.policies, ctx.context.cwd, mcp)
+    Mimic.stub(Yach.A2A.Directory, :policy, fn _, _ -> :confirm end)
+    a2a = Request.build("a2a__research", %{"action" => "send"}, ctx.context)
+    assert a2a.context["kind"] == "a2a"
+    assert {:ask, [], []} = Policies.evaluate(ctx.policies, ctx.context.cwd, a2a)
+    {:ok, rule} = Rule.for_request(a2a)
+    :ok = Rule.append(rule, home: ctx.home, policies: ctx.policies)
+    assert {:allow, _, []} = Policies.evaluate(ctx.policies, ctx.context.cwd, a2a)
 
     for request <- [
           %{outside | context: Map.put(outside.context, "protected", true)},

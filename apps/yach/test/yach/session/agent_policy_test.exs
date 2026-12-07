@@ -424,4 +424,47 @@ defmodule Yach.Session.AgentPolicyTest do
     {:ok, child} = Store.fetch_session(id)
     child
   end
+
+  test "an a2a__<agent> pattern allows reading every agent but sending only to that one",
+       ctx do
+    a2a = Entry.from_module(Yach.Tools.A2A)
+    a2a = %{a2a | dispatch: {__MODULE__, :a2a_tool, []}}
+
+    Mimic.stub(Yach.Plugins, :snapshot, fn cwd ->
+      {:ok, snapshot} = Mimic.call_original(Yach.Plugins, :snapshot, [cwd])
+      {:ok, %{snapshot | tools: snapshot.tools ++ [a2a]}}
+    end)
+
+    call = &%Sycophant.ToolCall{id: &1, name: "a2a", arguments: &2}
+
+    script([
+      [
+        call.("l", %{"action" => "list"}),
+        call.("s", %{"action" => "send", "agent" => "research", "message" => "x"}),
+        call.("o", %{"action" => "send", "agent" => "other", "message" => "x"})
+      ]
+    ])
+
+    root = start_root(ctx, :yolo)
+    child = start_child(root, "worker-1", tools: ["a2a__research"])
+    :ok = Session.subscribe(child.id)
+    :ok = Session.prompt(child.id, "go")
+
+    assert_receive {:tools, names}, 2_000
+    assert "a2a" in names
+
+    results =
+      for _ <- 1..3 do
+        assert_receive %Yach.Event{type: :tool_call_finished, data: data}, 2_000
+        {data.tool_call.id, data.result}
+      end
+      |> Map.new()
+
+    assert {:ok, "list"} = results["l"]
+    assert {:ok, "send"} = results["s"]
+    assert {:error, e} = results["o"]
+    assert Exception.message(e) =~ "tool a2a__other is not available to agent worker-1"
+  end
+
+  def a2a_tool(arguments, _context), do: {:ok, arguments["action"]}
 end

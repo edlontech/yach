@@ -107,6 +107,14 @@ defmodule Yach.Permissions.RequestTest do
       end
     end)
 
+    Mimic.stub(Yach.A2A.Directory, :policy, fn _, tool ->
+      case tool do
+        "a2a__quiet" -> :pass
+        "a2a__" <> _ -> :confirm
+        _ -> :not_a2a
+      end
+    end)
+
     ctx = %{cwd: cwd, session_id: "s"}
     {:ok, server} = start_supervised({Policies, name: nil, home: cwd})
 
@@ -116,11 +124,15 @@ defmodule Yach.Permissions.RequestTest do
           {"edit", %{"path" => "new"}, "builtin", :allow},
           {"custom", %{}, "plugin", :allow},
           {"remote__pass", %{}, "mcp", :allow},
-          {"remote__confirm", %{}, "mcp", :ask}
+          {"remote__confirm", %{}, "mcp", :ask},
+          {"a2a", %{"action" => "list"}, "plugin", :allow},
+          {"a2a__quiet", %{"action" => "send"}, "a2a", :allow},
+          {"a2a__loud", %{"action" => "send"}, "a2a", :ask}
         ] do
       request = Request.build(tool, args, ctx)
       assert request.context["kind"] == kind
       if kind == "mcp", do: assert(request.context["mcp_pass"] == (outcome == :allow))
+      if kind == "a2a", do: assert(request.context["a2a_pass"] == (outcome == :allow))
       assert {^outcome, _, []} = Policies.evaluate(server, cwd, request)
       {sets, _, schema, entities} = GenServer.call(server, {:sets, cwd})
 

@@ -1,6 +1,7 @@
 defmodule Yach.Permissions.Request do
   @moduledoc "Converts effective tool calls to string-only Cedar requests and resolves write targets."
   alias ExCedar.EntityUid
+  alias Yach.A2A.Directory
   alias Yach.MCP.Catalog
   @compound ~r/[;&|`<>\n]|\$\(/
 
@@ -36,6 +37,9 @@ defmodule Yach.Permissions.Request do
         into: %{},
         do: {Atom.to_string(key), value}
   end
+
+  defp classification(cwd, "a2a__" <> _ = tool),
+    do: %{"kind" => "a2a", "a2a_pass" => Directory.policy(cwd, tool) == :pass}
 
   defp classification(cwd, tool) do
     case Catalog.policy(cwd, tool) do

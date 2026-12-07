@@ -13,6 +13,9 @@ Servers are read from two files per scope:
 
 When both files of a scope declare the same id, `mcp.exs` wins.
 
+Server ids are lowercase letters, digits, `_` and `-`, without `__`. Ids
+`a2a` and `a2a_*` are reserved for [A2A agents](a2a.md).
+
 `mcp.exs` returns a map:
 
 ```elixir

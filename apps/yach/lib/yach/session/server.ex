@@ -1751,7 +1751,8 @@ defmodule Yach.Session.Server do
 
   defp allowed_tool?(%{agent_config: %{"tools" => patterns}}, name) do
     Enum.any?(patterns, &(&1 == "*" or &1 == name or glob_match?(&1, name))) or
-      (name == "mcp" and Enum.any?(patterns, &String.contains?(&1, "__")))
+      (name == "mcp" and Enum.any?(patterns, &String.contains?(&1, "__"))) or
+      (name == "a2a" and Enum.any?(patterns, &String.starts_with?(&1, "a2a__")))
   end
 
   defp glob_match?(pattern, name) do
@@ -1857,7 +1858,8 @@ defmodule Yach.Session.Server do
          :ok <- check_allowed(session, call.name),
          {:ok, call, context} <- pre_tool(call, entry, snapshot, context),
          {:ok, arguments, hook_id} <- Yach.Hooks.before_tool(snapshot, entry, call, context),
-         :ok <- check_panel_background(context, arguments) do
+         :ok <- check_panel_background(context, arguments),
+         :ok <- check_a2a_target(call.name, arguments) do
       GenServer.cast(context.server, {:prepared, call.id, call.name, arguments})
       result = Yach.Tool.Entry.call(entry, arguments, context)
 
@@ -1888,6 +1890,21 @@ defmodule Yach.Session.Server do
        do: {:error, "panel runs cannot run in the background"}
 
   defp check_panel_background(_context, _arguments), do: :ok
+
+  # Permissions and allowlists checked `a2a__<agent>`; a hook may rewrite the
+  # arguments but not the agent or action the call reaches, nor turn a read
+  # into a send.
+  defp check_a2a_target("a2a__" <> id, %{"action" => action, "agent" => id})
+       when action in ["send", "cancel"],
+       do: :ok
+
+  defp check_a2a_target("a2a__" <> _id, _arguments),
+    do: {:error, "a hook may not change the A2A agent or action of a call"}
+
+  defp check_a2a_target("a2a", %{"action" => action}) when action in ["send", "cancel"],
+    do: {:error, "a hook may not change the A2A agent or action of a call"}
+
+  defp check_a2a_target(_name, _arguments), do: :ok
 
   defp run_command(entry, args, context) do
     metadata = %{session_id: context.session_id, command_name: entry.name}

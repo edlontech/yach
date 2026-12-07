@@ -62,4 +62,32 @@ defmodule Yach.MCP.ProxyTest do
     assert Proxy.resolve(call("mcp", %{"call" => "fake__nope"}), ctx.snapshot) ==
              {:error, %UnknownTool{name: "fake__nope"}}
   end
+
+  test "a2a sends and cancels become a2a__<agent>; other actions stay a2a", ctx do
+    a2a = Entry.from_module(Yach.Tools.A2A)
+    snapshot = %{ctx.snapshot | tools: ctx.snapshot.tools ++ [a2a]}
+
+    for action <- ["send", "cancel"] do
+      args = %{"action" => action, "agent" => "research", "message" => "hi"}
+
+      assert {:ok, %{name: "a2a__research", arguments: ^args}, ^a2a} =
+               Proxy.resolve(call("a2a", args), snapshot)
+    end
+
+    for action <- ["list", "card", "get"] do
+      plain = call("a2a", %{"action" => action, "agent" => "research"})
+      assert Proxy.resolve(plain, snapshot) == {:ok, plain, a2a}
+    end
+
+    for bad <- [%{"agent" => "x__y z"}, %{"agent" => ""}, %{}, %{"agent" => 7}] do
+      assert {:error, %Failed{name: "a2a"}} =
+               Proxy.resolve(call("a2a", Map.put(bad, "action", "send")), snapshot)
+    end
+
+    assert {:error, %UnknownTool{name: "a2a"}} =
+             Proxy.resolve(
+               call("a2a", %{"action" => "send", "agent" => "research"}),
+               ctx.snapshot
+             )
+  end
 end

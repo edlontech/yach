@@ -216,4 +216,16 @@ defmodule Yach.MCP.ConfigTest do
     assert Config.resolve({:env, "YACH_MCP_CONFIG_UNSET", "d"}) == {:ok, "d"}
     System.delete_env("YACH_MCP_CONFIG_SET")
   end
+
+  test "the a2a server id is reserved", %{tmp_dir: dir} do
+    write_exs(
+      dir,
+      ~s|%{servers: [a2a: [transport: {:stdio, command: "x"}], a2a_x: [transport: {:stdio, command: "x"}], a2ab: [transport: {:stdio, command: "x"}]]}|
+    )
+
+    write_json(dir, %{"a2a" => %{"command" => "x"}})
+    assert {:ok, %{declarations: [%{id: "a2ab"}], warnings: warnings}} = load(dir)
+    assert Enum.count(warnings, &(&1 =~ "a2a: reserved server id")) == 2
+    assert Enum.any?(warnings, &(&1 =~ "a2a_x: reserved server id"))
+  end
 end

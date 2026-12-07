@@ -164,7 +164,7 @@ defmodule Yach.Permissions do
   end
 
   # In auto mode decisions become review notes for the reviewer, except that remembering an MCP
-  # tool saves its project-wide Cedar rule; ask mode saves exact Cedar rules.
+  # tool or an A2A agent saves its project-wide Cedar rule; ask mode saves exact Cedar rules.
   # Notes hold only what the user decided, never the reviewer's concern: a quoted concern reads
   # as project policy to the reviewer, whatever label it carries.
   defp ask_user(request, args, context, ids, broken, verdict \\ nil) do
@@ -223,7 +223,7 @@ defmodule Yach.Permissions do
   defp dialog(request, args, context, ids, broken, verdict) do
     notes? = context[:mode] == :auto and not Request.protected?(request)
     rule = Rule.for_request(request)
-    tool_rule? = notes? and request.context["kind"] == "mcp" and match?({:ok, _}, rule)
+    tool_rule? = notes? and request.context["kind"] in ["mcp", "a2a"] and match?({:ok, _}, rule)
     prompt = prompt_text(request, args, dialog_note(verdict, context), broken)
     options = options_for(rule, notes?, tool_rule?)
 

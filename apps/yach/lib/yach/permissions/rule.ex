@@ -23,8 +23,9 @@ defmodule Yach.Permissions.Rule do
       when tool in ["edit", "write"],
       do: permit(tool, project, "context has path && context.path == #{lit(path)}")
 
-  def for_request(%{resource: %{id: tool}, context: %{"kind" => "mcp", "project" => project}}),
-    do: permit(tool, project, "true")
+  def for_request(%{resource: %{id: tool}, context: %{"kind" => kind, "project" => project}})
+      when kind in ["mcp", "a2a"],
+      do: permit(tool, project, "true")
 
   def for_request(_), do: :none
 

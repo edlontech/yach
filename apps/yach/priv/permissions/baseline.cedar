@@ -10,3 +10,6 @@ when { resource in [Yach::Tool::"edit", Yach::Tool::"write"] && context has insi
 
 permit (principal, action == Yach::Action::"call", resource)
 when { context.kind == "mcp" && context has mcp_pass && context.mcp_pass };
+
+permit (principal, action == Yach::Action::"call", resource)
+when { context.kind == "a2a" && context has a2a_pass && context.a2a_pass };

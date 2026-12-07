@@ -4,9 +4,12 @@ defmodule Yach.MCP.Proxy do
 
   An `mcp` call with a `"call"` key becomes the inner tool call
   (`<server>__<tool>` with `"args"` as its arguments) and its catalog entry,
-  so hooks, the safety prompt and the transcript see the real tool. Every
-  other call, including the proxy's own `search`, `describe` and `servers`
-  actions, resolves to its entry in the snapshot unchanged.
+  so hooks, the safety prompt and the transcript see the real tool. An `a2a`
+  `send` or `cancel` call becomes `a2a__<agent>` with the same arguments and
+  the `a2a` entry, so permissions, hooks and agent allowlists gate each remote
+  agent like a tool. Every other call, including the proxy's own `search`,
+  `describe` and `servers` actions, resolves to its entry in the snapshot
+  unchanged.
   """
 
   alias Yach.Error.Tool.Failed
@@ -33,6 +36,22 @@ defmodule Yach.MCP.Proxy do
 
       _invalid ->
         {:error, %Failed{name: "mcp", reason: "call must be a tool name and args an object"}}
+    end
+  end
+
+  def resolve(%{name: "a2a", arguments: %{"action" => action} = arguments} = call, snapshot)
+      when action in ["send", "cancel"] do
+    id = arguments["agent"]
+
+    cond do
+      not (is_binary(id) and Regex.match?(~r/\A[a-z0-9_-]+\z/, id)) ->
+        {:error, %Failed{name: "a2a", reason: "invalid agent id"}}
+
+      entry = Enum.find(snapshot.tools, &(&1.spec.name == "a2a")) ->
+        {:ok, %{call | name: "a2a__" <> id}, entry}
+
+      true ->
+        {:error, %UnknownTool{name: "a2a"}}
     end
   end
 
