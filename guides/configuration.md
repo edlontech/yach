@@ -25,7 +25,7 @@ are marked with a yellow dot next to their default.
 | `tools.hide_secret_env` | off | leave variables whose name contains `KEY`, `SECRET` or `TOKEN` out of shell commands, so they do not show up in output the model reads; not a security boundary |
 | `jobs.timeout` | 30m | deadline for a [background job](background-jobs.md) |
 | `model.retries` | 3 | retries after a rate limit, server error, timeout or dropped connection, waiting 2s, 4s, 8s (or the provider's `retry-after`); 0 fails the turn at once |
-| `compaction.threshold` | 0.8 | compact when the context reaches this share of the window; from half that share, the model also gets a line like `context: 61k of 128k tokens (47%), compaction at 80%` after tool results, which the TUI hides |
+| `compaction.threshold` | 0.8 | compact when the context reaches this share of the window; from half that share, the model also gets a line like `context: 61k of 128k tokens (47%), compaction at 80%` after tool results, which the TUI hides. The model can also compact earlier with its `compact` tool, passing a summary it writes; that runs before its next request, keeps the same recent tail and skips the summary request |
 | `compaction.tail_tokens` | 20000 | recent tokens kept verbatim when compacting |
 | `prompt_cache.*` | | see [Models and Sign-in](models-and-sign-in.md#prompt-cache) |
 | `team.*` | | see [Agents](agents.md#limits) |

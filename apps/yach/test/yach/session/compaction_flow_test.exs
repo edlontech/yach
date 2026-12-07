@@ -159,6 +159,40 @@ defmodule Yach.Session.CompactionFlowTest do
     assert tl(followup) == Enum.map([marker, assistant, result], & &1.message)
   end
 
+  test "the compact tool stores the model's summary before the next request" do
+    call = %Sycophant.ToolCall{
+      id: "compact-call",
+      name: "compact",
+      arguments: %{"summary" => "MODEL SUMMARY"}
+    }
+
+    stub_model(fn
+      :summary, messages, _opts ->
+        response(messages, "SUMMARY")
+
+      :turn, messages, _opts ->
+        if List.last(messages).role == :user,
+          do: response(messages, nil, 1, [call]),
+          else: response(messages, "done")
+    end)
+
+    id = start_session()
+    assert :ok = Session.prompt(id, "wrap up")
+    events = events_until(:turn_finished)
+    assert List.last(events).data.outcome == :completed
+    assert {:compaction_finished, :ok} in Enum.map(events, &describe/1)
+
+    assert_receive {:request, :turn, _first}
+    assert_receive {:request, :turn, followup}
+    refute_received {:request, :summary, _}
+
+    [_user, assistant, result, marker, final] = Session.history(id)
+    assert Compaction.marker?(marker)
+    assert marker.message.content =~ "<summary>\nMODEL SUMMARY\n</summary>"
+    assert final.message.content == "done"
+    assert tl(followup) == Enum.map([marker, assistant, result], & &1.message)
+  end
+
   test "a hook-supplied summary is stored without a summary request" do
     stub_snapshot([hook("summary", Summary)])
 

@@ -67,8 +67,8 @@ reads values from `set` replies or `list`.
 Add `source` to a structure's `define` call to refresh its fields from a tool
 instead of using `set`. Set `tool` to the tool name, `arguments` to a JSON
 object (default `{}`), and `interval` to a whole number of seconds from 5 to
-3600 (default 30). `codemode`, `agents`, `panel`, `ask_user_question`, and
-`todo` cannot be sources or actions. Name an MCP tool directly as
+3600 (default 30). `codemode`, `agents`, `panel`, `ask_user_question`, `todo`
+and `compact` cannot be sources or actions. Name an MCP tool directly as
 `<server>__<tool>`, or through the `mcp` proxy with `call` and `args`. Plugin
 structures do not use sources.
 

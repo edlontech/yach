@@ -39,6 +39,7 @@ defmodule Yach.Session.Server do
       :turn_started_at,
       :started_at,
       :compaction,
+      :compact_request,
       overflow_retried?: false,
       retries: 0,
       steps: 0,
@@ -281,7 +282,8 @@ defmodule Yach.Session.Server do
         stop_hooks: 0,
         batch: [],
         halt: nil,
-        turn_error: nil
+        turn_error: nil,
+        compact_request: nil
     }
 
     drain_queue(data)
@@ -724,8 +726,16 @@ defmodule Yach.Session.Server do
   defp request_or_compact(data, actions) do
     data = flush_pending(data)
 
-    with true <- Compaction.due?(data.history, data.session.model),
-         {:ok, data} <- start_compaction(data, :auto, :request, nil) do
+    {due?, summary} =
+      case data.compact_request do
+        {:requested, summary} -> {true, summary}
+        nil -> {Compaction.due?(data.history, data.session.model), nil}
+      end
+
+    data = %{data | compact_request: nil}
+
+    with true <- due?,
+         {:ok, data} <- start_compaction(data, :auto, :request, nil, summary) do
       {:next_state, :compacting, data, actions}
     else
       _ -> {:next_state, :generating, request_model(data), actions}
@@ -742,7 +752,9 @@ defmodule Yach.Session.Server do
   defp resume(data, :idle),
     do: {:next_state, :idle, data, [{:next_event, :internal, :drain_queue}]}
 
-  defp start_compaction(data, reason, then, instructions) do
+  # A non-nil `summary` is the model's own, from the compact tool, and skips the
+  # summary request.
+  defp start_compaction(data, reason, then, instructions, summary \\ nil) do
     view = Compaction.model_view(data.history)
 
     case Compaction.plan(view) do
@@ -767,7 +779,7 @@ defmodule Yach.Session.Server do
 
         task =
           Task.Supervisor.async_nolink(data.tasks, fn ->
-            run_compaction(session, view, reason, payload, context)
+            run_compaction(session, view, reason, payload, context, summary)
           end)
 
         compaction = %{
@@ -783,20 +795,21 @@ defmodule Yach.Session.Server do
     end
   end
 
-  defp run_compaction(session, view, reason, payload, context) do
+  defp run_compaction(session, view, reason, payload, context, summary) do
     metadata = %{session_id: context.session_id, model: context.model, reason: reason}
 
     :telemetry.span([:yach, :compaction], metadata, fn ->
-      result = summarize(session, view, reason, payload, context)
+      result = summarize(session, view, reason, payload, context, summary)
       {result, Map.put(metadata, :outcome, elem(result, 0))}
     end)
   end
 
-  defp summarize(session, view, reason, payload, context) do
+  defp summarize(session, view, reason, payload, context, summary) do
     with {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
          :ok <- pre_compact(reason, payload, context),
          {:ok, %{summary: nil, instructions: instructions}} <-
            Yach.Hooks.before_compact(snapshot, payload, context),
+         nil <- summary,
          {rows, instruction} = Compaction.request(view, reason, instructions),
          {:ok, %Sycophant.Message{content: text}} when is_binary(text) and text != "" <-
            prepare_request(
@@ -811,6 +824,7 @@ defmodule Yach.Session.Server do
       {:ok, text}
     else
       {:ok, %{summary: summary}} when is_binary(summary) -> {:ok, summary}
+      summary when is_binary(summary) -> {:ok, summary}
       {:ok, %Sycophant.Message{}} -> {:error, empty_summary()}
       {:error, _error} = error -> error
     end
@@ -1035,6 +1049,11 @@ defmodule Yach.Session.Server do
       {:error, _message} = error ->
         {:keep_state, data, [{:reply, from, error}]}
     end
+  end
+
+  defp handle_common(_state, {:call, from}, {:compact_request, summary}, data) do
+    reply = {:ok, "Compaction will run before your next request."}
+    {:keep_state, %{data | compact_request: {:requested, summary}}, [{:reply, from, reply}]}
   end
 
   defp handle_common(_state, {:call, from}, {:dequeue, id}, data) do

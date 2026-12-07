@@ -27,6 +27,7 @@ defmodule Yach.Commands.ToolsTest do
                "agents",
                "ask_user_question",
                "bash",
+               "compact",
                "edit",
                "jobs",
                "memory",

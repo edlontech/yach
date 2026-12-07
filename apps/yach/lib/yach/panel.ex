@@ -127,7 +127,7 @@ defmodule Yach.Panel do
 
     with {:ok, tool} <- bounded(call["tool"], "#{what} tool:", :infinity, required: true) do
       cond do
-        tool in ~w(codemode agents panel ask_user_question todo) ->
+        tool in ~w(codemode agents panel ask_user_question todo compact) ->
           {:error, "#{what} tool: #{tool} is not allowed"}
 
         not is_non_struct_map(arguments) ->
