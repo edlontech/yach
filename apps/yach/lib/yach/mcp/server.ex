@@ -79,10 +79,18 @@ defmodule Yach.MCP.Server do
 
   @doc """
   Stops the client, whatever its status. A `:probe` stop is skipped while a
-  caller is in flight, so a finishing probe never cuts off a real call.
+  caller is in flight or the server is `:keep_alive`, so a finishing probe
+  never cuts off a real call or an always-on server.
   """
   @spec stop(GenServer.name(), atom()) :: :ok
   def stop(server, reason), do: GenServer.call(server, {:stop, reason})
+
+  @doc """
+  Switches the owner to `lifecycle`. `:keep_alive` cancels the idle stop;
+  `:lazy` arms it when the client is ready and idle.
+  """
+  @spec set_lifecycle(GenServer.name(), :lazy | :keep_alive) :: :ok
+  def set_lifecycle(server, lifecycle), do: GenServer.call(server, {:set_lifecycle, lifecycle})
 
   @doc """
   Reports that a call on `client` was refused with `challenge`. A 401 after a
@@ -179,7 +187,16 @@ defmodule Yach.MCP.Server do
   end
 
   def handle_call({:stop, :probe}, _from, %{in_flight: [_ | _]} = s), do: {:reply, :ok, s}
+
+  def handle_call({:stop, :probe}, _from, %{declaration: %{lifecycle: :keep_alive}} = s),
+    do: {:reply, :ok, s}
+
   def handle_call({:stop, reason}, _from, s), do: {:reply, :ok, do_stop(s, reason)}
+
+  def handle_call({:set_lifecycle, lifecycle}, _from, s) do
+    s = put_in(s.declaration.lifecycle, lifecycle)
+    {:reply, :ok, if(lifecycle == :keep_alive, do: cancel_idle(s), else: arm_idle(s))}
+  end
 
   def handle_call(:status, _from, s),
     do: {:reply, %{status: s.status, reason: s.reason, in_flight: length(s.in_flight)}, s}

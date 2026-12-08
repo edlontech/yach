@@ -333,6 +333,32 @@ defmodule Yach.Store do
     :ok
   end
 
+  @doc "MCP lifecycle overrides in `scope_keys` as `{scope_key, server_id, lifecycle}`."
+  @spec list_mcp_server_lifecycles([String.t()]) ::
+          [{String.t(), String.t(), :lazy | :keep_alive}]
+  def list_mcp_server_lifecycles(scope_keys) do
+    Repo.all(
+      from s in "mcp_server_lifecycles",
+        where: s.scope_key in ^scope_keys,
+        select: {s.scope_key, s.server_id, s.lifecycle}
+    )
+    |> Enum.map(fn {key, id, lifecycle} -> {key, id, String.to_existing_atom(lifecycle)} end)
+  end
+
+  @doc "Records the lifecycle chosen for an MCP server, overriding its config."
+  @spec set_mcp_server_lifecycle(String.t(), String.t(), :lazy | :keep_alive) :: :ok
+  def set_mcp_server_lifecycle(scope_key, server_id, lifecycle)
+      when lifecycle in [:lazy, :keep_alive] do
+    Repo.insert_all(
+      "mcp_server_lifecycles",
+      [%{scope_key: scope_key, server_id: server_id, lifecycle: Atom.to_string(lifecycle)}],
+      on_conflict: {:replace, [:lifecycle]},
+      conflict_target: [:scope_key, :server_id]
+    )
+
+    :ok
+  end
+
   @doc "Stopped plugins in `scope_keys` as `{scope_key, plugin_id}`."
   @spec list_disabled_plugins([String.t()]) :: [{String.t(), String.t()}]
   def list_disabled_plugins(scope_keys) do

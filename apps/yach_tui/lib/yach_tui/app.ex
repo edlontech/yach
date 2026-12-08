@@ -221,6 +221,9 @@ defmodule YachTui.App do
   defp execute({:mcp_server, server, enabled?}, model),
     do: Catalog.set_server_enabled(model.cwd, server, enabled?)
 
+  defp execute({:mcp_lifecycle, server, lifecycle}, model),
+    do: Catalog.set_server_lifecycle(model.cwd, server, lifecycle)
+
   defp execute({:mcp_tool, server, tool, enabled?}, model),
     do: Catalog.set_tool_enabled(model.cwd, server, tool, enabled?)
 

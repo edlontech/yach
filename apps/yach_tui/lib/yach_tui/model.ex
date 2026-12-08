@@ -206,6 +206,7 @@ defmodule YachTui.Model do
           | {:delete_panel_structure, :global | :project, String.t()}
           | {:usage_report, Yach.Usage.period()}
           | {:mcp_server, String.t(), boolean()}
+          | {:mcp_lifecycle, String.t(), :lazy | :keep_alive}
           | {:mcp_tool, String.t(), String.t(), boolean()}
           | {:skill, String.t(), boolean()}
           | {:set_model, String.t()}
@@ -669,6 +670,9 @@ defmodule YachTui.Model do
     do: {notice(m, message(error)), []}
 
   defp result(m, {:mcp_server, _server, _enabled}, {:error, error}),
+    do: {notice(m, message(error)), []}
+
+  defp result(m, {:mcp_lifecycle, _server, _lifecycle}, {:error, error}),
     do: {notice(m, message(error)), []}
 
   defp result(m, {:set_model, model}, :ok),
@@ -1240,6 +1244,20 @@ defmodule YachTui.Model do
     case Picker.selected_value(picker) do
       nil -> {m, []}
       server -> {m, auth_command(server)}
+    end
+  end
+
+  defp key(%__MODULE__{focus: :picker, picker: %Picker{kind: :mcp} = picker} = m, %Key{
+         code: "k",
+         modifiers: ["ctrl"]
+       }) do
+    case Picker.selected_value(picker) do
+      nil ->
+        {m, []}
+
+      server ->
+        lifecycle = if server.lifecycle == :keep_alive, do: :lazy, else: :keep_alive
+        {m, [{:mcp_lifecycle, server.id, lifecycle}, {:open_picker, :mcp}]}
     end
   end
 

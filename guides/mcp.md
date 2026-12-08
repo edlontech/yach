@@ -51,7 +51,7 @@ server's working directory.
 |---|---|---|
 | `direct_tools` | `[]` | tools also registered on their own, so the model can call them without searching; they show in `/tools` |
 | `confirm` | `:destructive` | `:destructive` asks unless the server marks a tool read-only or non-destructive; `:all` always asks; `:none` never does |
-| `lifecycle` | on demand | servers start on first call and stop after `idle_timeout` (10 minutes); `:keep_alive` keeps one running |
+| `lifecycle` | on demand | servers start on first call and stop after `idle_timeout` (10 minutes); `:keep_alive` starts one with the session and keeps it running. In `.mcp.json`, write `"lifecycle": "keep_alive"` |
 | `call_timeout` | 60s | per call, capped by the session's tool timeout |
 | `start_timeout` | 30s | for the server to start, capped the same way |
 
@@ -79,8 +79,11 @@ the new list arrives.
 ## Managing servers
 
 `/mcp` shows each server's scope, status, tool count and warnings. In the
-popup, Ctrl-R reconnects the selected server, Ctrl-F refreshes its tools and
-Ctrl-L signs in or out.
+popup, Space turns the selected server on or off, Ctrl-K switches it between
+on demand and always on (keep-alive), Ctrl-R reconnects it, Ctrl-F refreshes
+its tools and Ctrl-L signs in or out. Both Space and Ctrl-K choices are saved
+per scope and survive restarts; Ctrl-K's choice overrides the config's
+`lifecycle`.
 
 From the input:
 

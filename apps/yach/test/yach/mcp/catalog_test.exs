@@ -403,6 +403,37 @@ defmodule Yach.MCP.CatalogTest do
     assert "fake__echo" in mcp_names("global")
   end
 
+  test "a lifecycle override keeps a server running, idles it again and persists", %{
+    home: home,
+    cwd: cwd
+  } do
+    write_mcp_exs(home, fake(", idle_timeout: 100"))
+    :ok = Catalog.reload(cwd)
+    assert_receive {:telemetry, @stop, %{reason: :probe}}, 5_000
+    flush_telemetry()
+
+    assert Catalog.set_server_lifecycle(cwd, "nope", :keep_alive) == {:error, "unknown server"}
+    assert Catalog.set_server_lifecycle(cwd, "fake", :keep_alive) == :ok
+    assert_receive {:telemetry, @start, %{reason: :keep_alive}}, 5_000
+    assert [%{lifecycle: :keep_alive}] = Catalog.servers(["global"])
+    assert Store.list_mcp_server_lifecycles(["global"]) == [{"global", "fake", :keep_alive}]
+    await(fn -> match?([%{status: :ready}], Catalog.servers(["global"])) end)
+    refute_receive {:telemetry, @stop, _}, 300
+
+    assert Catalog.set_server_lifecycle(cwd, "fake", :lazy) == :ok
+    assert_receive {:telemetry, @stop, %{reason: :idle}}, 1_000
+    assert [%{lifecycle: :lazy}] = Catalog.servers(["global"])
+
+    :ok = Catalog.set_server_lifecycle(cwd, "fake", :keep_alive)
+    assert_receive {:telemetry, @start, %{reason: :keep_alive}}, 5_000
+    GenServer.stop(GenServer.whereis(Catalog))
+    flush_telemetry()
+    start_catalog!(home)
+    :ok = Catalog.reload(cwd)
+    assert_receive {:telemetry, @start, %{reason: :keep_alive}}, 5_000
+    assert [%{lifecycle: :keep_alive}] = Catalog.servers(["global"])
+  end
+
   test "a queued probe does not start a server disabled while it waited", %{
     home: home,
     cwd: cwd

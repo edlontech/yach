@@ -94,7 +94,8 @@ defmodule YachTui.PopupCommandsTest do
     screen = draw(model)
     assert screen =~ "\u2716 docs  project  failed  3 tools (1 off)  keep-alive  unavailable"
     assert screen =~ "\u26a0 missing tool"
-    assert screen =~ "[enter] tools [space] on/off [^r] reconnect [^f] refresh"
+    assert screen =~ "[enter] tools [space] on/off [^k] always on"
+    assert screen =~ "[^r] reconnect [^f] refresh [^l] auth"
 
     assert {:noreply, ^model, [{:mcp_server, "docs", false}, {:open_picker, :mcp}]} =
              YachTui.Model.handle_key(model, %Key{code: " ", kind: "press"})
@@ -166,9 +167,9 @@ defmodule YachTui.PopupCommandsTest do
     end
 
     model = picker.([row])
-    hint = "[enter] tools [space] on/off [^r] reconnect [^f] refresh [^l] auth"
-    assert String.length(hint) <= 66
-    assert draw(model) =~ hint <> "─"
+    screen = draw(model)
+    assert screen =~ "│[enter] tools [space] on/off [^k] always on "
+    assert screen =~ "└[^r] reconnect [^f] refresh [^l] auth─"
 
     assert {:noreply, _, [{:command, "mcp", "login linear"}, {:open_picker, :mcp}]} =
              YachTui.Model.handle_key(model, ctrl_l)
@@ -186,6 +187,36 @@ defmodule YachTui.PopupCommandsTest do
              )
 
     assert {:noreply, _, []} = YachTui.Model.handle_key(picker.([%{row | auth: nil}]), ctrl_l)
+  end
+
+  @tag :tmp_dir
+  test "ctrl+k in /mcp switches a server between on demand and always on", %{tmp_dir: cwd} do
+    {_id, pid} = start_app(cwd: cwd)
+
+    row = %{
+      id: "docs",
+      scope: :global,
+      status: :stopped,
+      enabled: true,
+      tool_count: 0,
+      disabled_count: 0,
+      lifecycle: :lazy,
+      reason: nil,
+      warnings: [],
+      auth: nil
+    }
+
+    ctrl_k = %Key{code: "k", kind: "press", modifiers: ["ctrl"]}
+
+    picker = fn rows ->
+      elem(YachTui.Model.effect_result(state(pid), {:open_picker, :mcp}, rows), 0)
+    end
+
+    assert {:noreply, _, [{:mcp_lifecycle, "docs", :keep_alive}, {:open_picker, :mcp}]} =
+             YachTui.Model.handle_key(picker.([row]), ctrl_k)
+
+    assert {:noreply, _, [{:mcp_lifecycle, "docs", :lazy}, {:open_picker, :mcp}]} =
+             YachTui.Model.handle_key(picker.([%{row | lifecycle: :keep_alive}]), ctrl_k)
   end
 
   @tag :tmp_dir

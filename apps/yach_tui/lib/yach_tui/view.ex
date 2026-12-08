@@ -436,11 +436,12 @@ defmodule YachTui.View do
       end
 
     title = if picker.query == "", do: title(picker), else: "#{title(picker)}: #{picker.query}"
+    {content, hint} = hint_rows(content, hint(picker))
 
     block = %Block{
       titles:
         picker_titles(picker, title) ++
-          [%Title{content: hint(picker), position: :bottom, style: @dim}],
+          [%Title{content: hint, position: :bottom, style: @dim}],
       borders: [:all]
     }
 
@@ -460,8 +461,20 @@ defmodule YachTui.View do
   defp picker_width(kind) when kind in [:models, :skills], do: 70
   defp picker_width(_kind), do: 60
 
+  # A two-line hint puts its first line on the content's last row, above the border's line.
+  defp hint_rows(content, hint) do
+    case String.split(hint, "\n") do
+      [line] ->
+        {content, line}
+
+      [first, last] ->
+        title = %Title{content: first, position: :bottom, style: @dim}
+        {%{content | block: %Block{titles: [title]}}, last}
+    end
+  end
+
   defp hint(%{kind: :mcp}),
-    do: "[enter] tools [space] on/off [^r] reconnect [^f] refresh [^l] auth"
+    do: "[enter] tools [space] on/off [^k] always on\n[^r] reconnect [^f] refresh [^l] auth"
 
   defp hint(%{kind: :mcp_tools}), do: "[space] toggle  [esc] back"
 

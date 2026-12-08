@@ -14,6 +14,9 @@ defmodule Yach.MCP.Config do
 
   A stdio server runs in `cwd:` resolved against `dir`, or in `dir` when unset.
 
+  A JSON entry may set `"lifecycle": "keep_alive"` (or `"lazy"`, the default),
+  a Yach extension to the format.
+
   An http transport may carry `oauth: [client_id: value, client_secret: value]`
   (`"oauth": {"clientId", "clientSecret"}` in JSON) for servers that need a
   pre-registered OAuth client; both default to nil.
@@ -236,8 +239,9 @@ defmodule Yach.MCP.Config do
   defp json_entry(id, entry, dir) do
     with :ok <- check_id(id),
          true <- is_map(entry) || {:warn, "#{id}: entry must be an object"},
-         {:ok, transport} <- json_transport(id, entry["type"], entry, dir) do
-      {:ok, declaration(id, transport, @defaults)}
+         {:ok, transport} <- json_transport(id, entry["type"], entry, dir),
+         {:ok, lifecycle} <- json_lifecycle(id, Map.get(entry, "lifecycle", "lazy")) do
+      {:ok, declaration(id, transport, Keyword.put(@defaults, :lifecycle, lifecycle))}
     else
       {:error, message} -> {:warn, message}
       warning -> warning
@@ -271,6 +275,10 @@ defmodule Yach.MCP.Config do
 
   defp json_transport(id, type, _entry, _dir),
     do: {:warn, "#{id}: unsupported transport type #{inspect(type)}"}
+
+  defp json_lifecycle(_id, "lazy"), do: {:ok, :lazy}
+  defp json_lifecycle(_id, "keep_alive"), do: {:ok, :keep_alive}
+  defp json_lifecycle(id, value), do: {:warn, "#{id}: invalid lifecycle #{inspect(value)}"}
 
   defp json_oauth(id, %{} = oauth) do
     with {:ok, client_id} <- optional_value(id, oauth["clientId"]),

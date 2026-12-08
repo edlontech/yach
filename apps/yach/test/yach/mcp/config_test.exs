@@ -167,6 +167,19 @@ defmodule Yach.MCP.ConfigTest do
     assert {:http, %{url: "http://127.0.0.1:7700/mcp"}} = transport
   end
 
+  test ".mcp.json reads lifecycle and skips an invalid one with a warning", %{tmp_dir: dir} do
+    write_json(dir, %{
+      "kept" => %{"command" => "srv", "lifecycle" => "keep_alive"},
+      "plain" => %{"command" => "srv"},
+      "bad" => %{"command" => "srv", "lifecycle" => "always"}
+    })
+
+    assert {:ok, %{declarations: decls, warnings: [~s|bad: invalid lifecycle "always"|]}} =
+             load(dir)
+
+    assert [{"kept", :keep_alive}, {"plain", :lazy}] = Enum.map(decls, &{&1.id, &1.lifecycle})
+  end
+
   test "mcp.exs wins an id collision with a warning", %{tmp_dir: dir} do
     write_exs(dir, ~s|%{servers: [same: [transport: {:stdio, command: "exs"}]]}|)
     write_json(dir, %{"same" => %{"command" => "json"}})

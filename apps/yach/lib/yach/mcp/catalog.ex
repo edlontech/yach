@@ -30,6 +30,9 @@ defmodule Yach.MCP.Catalog do
   toggle made while it ran. A disabled server keeps its declaration and cached catalog but is
   stopped, never probed or kept alive, and none of its tools resolve.
 
+  A lifecycle chosen through `set_server_lifecycle/3` is stored the same way
+  and overrides the declared `lifecycle` for as long as the server is declared.
+
   Each server row reports `auth`: nil for servers that do not use OAuth (stdio,
   or a static `authorization` header), otherwise whether `Yach.MCP.OAuth` holds
   a sign-in for the server's resource. `auth_target/2` resolves a server's
@@ -159,6 +162,18 @@ defmodule Yach.MCP.Catalog do
   def set_server_enabled(cwd, server_id, enabled?) do
     keys = ProjectTrust.scope_keys(cwd)
     call({:set_server_enabled, keys, server_id, enabled?}, {:error, :catalog_unavailable})
+  end
+
+  @doc """
+  Sets the lifecycle of a server visible from `cwd`, overriding its config.
+  `:keep_alive` starts an enabled server now and keeps it running; `:lazy`
+  lets it stop after `idle_timeout`. The choice persists across restarts.
+  """
+  @spec set_server_lifecycle(Path.t(), String.t(), :lazy | :keep_alive) ::
+          :ok | {:error, term()}
+  def set_server_lifecycle(cwd, server_id, lifecycle) when lifecycle in [:lazy, :keep_alive] do
+    keys = ProjectTrust.scope_keys(cwd)
+    call({:set_server_lifecycle, keys, server_id, lifecycle}, {:error, :catalog_unavailable})
   end
 
   @doc """
@@ -356,6 +371,36 @@ defmodule Yach.MCP.Catalog do
             stop_client(key, id, :disabled)
             state
           end
+
+        publish()
+        {:reply, :ok, start_probes(state)}
+    end
+  end
+
+  def handle_call({:set_server_lifecycle, keys, id, lifecycle}, _from, state) do
+    case Enum.find(visible(state, keys), fn {_key, decl} -> decl.id == id end) do
+      nil ->
+        {:reply, {:error, "unknown server"}, state}
+
+      {key, decl} ->
+        persist(fn -> Store.set_mcp_server_lifecycle(key, id, lifecycle) end)
+        decl = %{decl | lifecycle: lifecycle}
+
+        state =
+          update_scope(state, key, fn scope ->
+            %{
+              scope
+              | lifecycles: Map.put(scope.lifecycles, id, lifecycle),
+                declarations: Map.put(scope.declarations, id, decl)
+            }
+          end)
+
+        set_owner_lifecycle(key, id, lifecycle)
+
+        state =
+          if lifecycle == :keep_alive and not server_disabled?(state.scopes[key], id),
+            do: activate(state, key, decl),
+            else: state
 
         publish()
         {:reply, :ok, start_probes(state)}
@@ -609,6 +654,7 @@ defmodule Yach.MCP.Catalog do
   defp ensure_scope(state, key, root) do
     tools = persist(fn -> Store.list_mcp_disabled_tools([key]) end, [])
     servers = persist(fn -> Store.list_mcp_disabled_servers([key]) end, [])
+    lifecycles = persist(fn -> Store.list_mcp_server_lifecycles([key]) end, [])
 
     disabled =
       for {_key, id, name} <- tools, reduce: %{} do
@@ -622,6 +668,7 @@ defmodule Yach.MCP.Catalog do
       stale: %{},
       disabled: disabled,
       disabled_servers: MapSet.new(servers, fn {_key, id} -> id end),
+      lifecycles: Map.new(lifecycles, fn {_key, id, lifecycle} -> {id, lifecycle} end),
       warnings: [],
       issues: %{},
       config_error: nil
@@ -633,6 +680,7 @@ defmodule Yach.MCP.Catalog do
   defp update_scope(state, key, fun), do: %{state | scopes: Map.update!(state.scopes, key, fun)}
 
   defp add_server(state, key, decl, rows, stale \\ nil) do
+    decl = %{decl | lifecycle: Map.get(state.scopes[key].lifecycles, decl.id, decl.lifecycle)}
     start_owner(key, decl)
 
     state =
@@ -738,6 +786,12 @@ defmodule Yach.MCP.Catalog do
     :exit, _reason -> :ok
   end
 
+  defp set_owner_lifecycle(key, id, lifecycle) do
+    Server.set_lifecycle(Server.name(key, id), lifecycle)
+  catch
+    :exit, _reason -> :ok
+  end
+
   defp sync_proxy(state, key) do
     if map_size(state.scopes[key].declarations) > 0 do
       Yach.Tool.Registry.register_scoped(Entry.from_module(Yach.Tools.MCP), key, "mcp")
@@ -782,7 +836,7 @@ defmodule Yach.MCP.Catalog do
     name = Server.name(key, decl.id)
 
     with :ok <- safe_ensure_ready(key, decl, :probe) do
-      if decl.lifecycle == :lazy, do: Server.stop(name, :probe)
+      Server.stop(name, :probe)
 
       :ok
     end
