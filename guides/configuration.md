@@ -174,5 +174,5 @@ loads one with the `skill` tool when it needs it, and you can arm one yourself
 with `/skill <name>` so your next prompt carries its instructions. The
 transcript shows `skill loaded: <name>` either way.
 
-`/skills` opens a picker where Space turns a skill on or off. A disabled skill
+`/skill` with no name opens a picker where Space turns a skill on or off. A disabled skill
 stays on disk but is left out of the listing and cannot be armed.

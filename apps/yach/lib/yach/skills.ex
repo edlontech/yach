@@ -12,7 +12,7 @@ defmodule Yach.Skills do
   Skills blacklisted through `set_enabled/2` are kept on disk but left out of
   `enabled/2`, so they never reach the system prompt listing and cannot be
   armed. `catalog/2` still reports them, with `enabled: false`, for the
-  `/skills` picker that toggles them.
+  `/skill` picker that toggles them.
   """
 
   require Logger

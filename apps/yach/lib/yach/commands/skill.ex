@@ -49,7 +49,7 @@ defmodule Yach.Commands.Skill do
   defp fetch(name, context) do
     case Enum.find(Skills.catalog(context.cwd), &(&1.name == name)) do
       nil -> {:error, "unknown skill: #{name}"}
-      %{enabled: false} -> {:error, "skill #{name} is disabled, enable it in /skills"}
+      %{enabled: false} -> {:error, "skill #{name} is disabled, enable it in /skill"}
       skill -> {:ok, skill}
     end
   end

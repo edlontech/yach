@@ -4,7 +4,7 @@ defmodule YachTui.Picker do
 
   Shows sessions for `/resume` and, only
   those of the current project, `/sessions` (`project_sessions`), persisted
-  messages for `/fork`, models for `/models`, skills for `/skills` (showing
+  messages for `/fork`, models for `/models`, skills for `/skill` (showing
   and toggling their enabled state), the session's tools for `/tools`, MCP
   server status for `/mcp` and, one level down, the tools of one server
   (`server`) with their enabled state, auth providers for `/login` and

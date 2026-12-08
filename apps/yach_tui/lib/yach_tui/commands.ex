@@ -14,7 +14,6 @@ defmodule YachTui.Commands do
     {"/resume", :resume, "pick a session to resume"},
     {"/fork", :fork, "fork from an earlier message"},
     {"/models", :models, "switch the model"},
-    {"/skills", :skills, "pick a skill for the next prompt"},
     {"/usage", :usage, "show token and cost history"},
     {"/settings", :settings, "view or change settings (or /settings <key> <value>)"},
     {"/thinking", :thinking, "show or hide reasoning (Ctrl-T)"},
@@ -35,7 +34,6 @@ defmodule YachTui.Commands do
           | :resume
           | :fork
           | :models
-          | :skills
           | :usage
           | {:settings, String.t()}
           | :thinking

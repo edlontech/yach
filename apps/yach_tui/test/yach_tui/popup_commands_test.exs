@@ -8,7 +8,7 @@ defmodule YachTui.PopupCommandsTest do
   alias YachTui.Picker
 
   @tag :tmp_dir
-  test "/skills opens a filterable popup and Enter arms the selected skill", %{tmp_dir: cwd} do
+  test "/skill opens a filterable popup and Enter arms the selected skill", %{tmp_dir: cwd} do
     dir = Path.join(cwd, ".yach/skills/popup-test")
     File.mkdir_p!(dir)
 
@@ -21,7 +21,7 @@ defmodule YachTui.PopupCommandsTest do
     {id, pid} = start_app(cwd: cwd)
     before = state(pid).transcript.entries
 
-    submit(pid, "/skills")
+    submit(pid, "/skill")
     assert_screen(pid, "select skill")
     for char <- String.graphemes("popup-test"), do: press(pid, char)
     assert_screen(pid, "Popup test instructions")

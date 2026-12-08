@@ -111,7 +111,7 @@ Type `/` to see completions.
 | `/fork` | branch a new session from an earlier message |
 | `/compact [instructions]` | summarise older history to free context |
 | `/effort`, `/permissions-mode` | see above |
-| `/skills`, `/skill <name>` | toggle skills, or arm one for the next prompt |
+| `/skill`, `/skill <name>` | toggle skills, or arm one for the next prompt |
 | `/tools` | list the tools the session can call |
 | `/agents` (Ctrl-O), `/agent`, `/team` | work with [agents](agents.md) |
 | `/agents-view` | watch and prompt every running [agent](agents.md#watching-the-team) side by side |

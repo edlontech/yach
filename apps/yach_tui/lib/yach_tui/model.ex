@@ -1631,7 +1631,6 @@ defmodule YachTui.Model do
     do: {m, [{:open_picker, {:project_sessions, m.cwd}}]}
 
   defp submit(m, _text, {:command, :models}), do: {m, [{:open_picker, :models}]}
-  defp submit(m, _text, {:command, :skills}), do: {m, [{:open_picker, :skills}]}
   defp submit(m, _text, {:command, :usage}), do: {m, [{:usage_report, :week}]}
   defp submit(m, _text, {:command, :thinking}), do: {toggle_reasoning(m), []}
   defp submit(m, _text, {:command, :agents}), do: {m, [{:open_picker, :agents}]}
