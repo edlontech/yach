@@ -1,5 +1,6 @@
 defmodule Yach.Permissions.RequestTest do
   use ExUnit.Case, async: true
+  alias Yach.Permissions.Notes
   alias Yach.Permissions.Policies
   alias Yach.Permissions.Request
   @moduletag :tmp_dir
@@ -90,7 +91,7 @@ defmodule Yach.Permissions.RequestTest do
   end
 
   test "review notes are protected control files", %{tmp_dir: cwd} do
-    path = Yach.Permissions.Notes.path("/elsewhere/project")
+    path = Notes.path("/elsewhere/project")
 
     assert Request.protected?(
              Request.build("write", %{"path" => path}, %{cwd: cwd, session_id: "s"})

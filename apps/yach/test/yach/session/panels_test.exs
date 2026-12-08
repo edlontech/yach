@@ -5,6 +5,7 @@ defmodule Yach.Session.PanelsTest do
   alias Yach.Sessions
   alias Yach.Store
   alias Yach.Team
+  alias Yach.Tools.Bash
 
   @moduletag :tmp_dir
 
@@ -491,7 +492,7 @@ defmodule Yach.Session.PanelsTest do
   end
 
   test "denied source never runs", %{tmp_dir: cwd} do
-    Mimic.reject(&Yach.Tools.Bash.call/2)
+    Mimic.reject(&Bash.call/2)
     stub_dialog({:ok, ["Deny"]})
     id = start_root(cwd, panel_interval_ms: 10)
     {:ok, _} = panel(id, @ci)
@@ -580,7 +581,7 @@ defmodule Yach.Session.PanelsTest do
 
   test "one dialog for repeated activation; a late approval after deactivate is ignored",
        %{tmp_dir: cwd} do
-    Mimic.reject(&Yach.Tools.Bash.call/2)
+    Mimic.reject(&Bash.call/2)
     stub_blocking_dialog()
     id = start_root(cwd, panel_interval_ms: 10)
     {:ok, _} = panel(id, @ci)
@@ -599,7 +600,7 @@ defmodule Yach.Session.PanelsTest do
   end
 
   test "a late approval after a redefine stores no grant and runs nothing", %{tmp_dir: cwd} do
-    Mimic.reject(&Yach.Tools.Bash.call/2)
+    Mimic.reject(&Bash.call/2)
     stub_blocking_dialog()
     id = start_root(cwd, panel_interval_ms: 10)
     {:ok, _} = panel(id, @ci)
@@ -641,7 +642,7 @@ defmodule Yach.Session.PanelsTest do
     })
 
     Mimic.reject(&Yach.UI.select/4)
-    Mimic.reject(&Yach.Tools.Bash.call/2)
+    Mimic.reject(&Bash.call/2)
     id = start_root(cwd, panel_interval_ms: 10)
     {:ok, _} = panel(id, @ci)
     :ok = Yach.Panels.grant(cwd, "ci", "source", @ci["source"])
@@ -706,7 +707,7 @@ defmodule Yach.Session.PanelsTest do
 
   test "a source asking to run in the background fails without a tool call", %{tmp_dir: cwd} do
     Mimic.reject(&Yach.UI.select/4)
-    Mimic.reject(&Yach.Tools.Bash.call/2)
+    Mimic.reject(&Bash.call/2)
     definition = put_in(@ci, ["source", "arguments", "background"], true)
     id = start_root(cwd, panel_interval_ms: 10)
     {:ok, _} = panel(id, definition)
@@ -728,7 +729,7 @@ defmodule Yach.Session.PanelsTest do
     })
 
     Mimic.reject(&Yach.UI.select/4)
-    Mimic.reject(&Yach.Tools.Bash.call/2)
+    Mimic.reject(&Bash.call/2)
     id = start_root(cwd, panel_interval_ms: 10)
     {:ok, _} = panel(id, @ci)
     :ok = Yach.Panels.grant(cwd, "ci", "source", @ci["source"])
@@ -747,7 +748,7 @@ defmodule Yach.Session.PanelsTest do
     })
 
     Mimic.reject(&Yach.UI.select/4)
-    Mimic.reject(&Yach.Tools.Bash.call/2)
+    Mimic.reject(&Bash.call/2)
     id = start_root(cwd, panel_interval_ms: 10)
     {:ok, _} = panel(id, @ci)
     :ok = Yach.Panels.grant(cwd, "ci", "source", @ci["source"])
@@ -866,7 +867,7 @@ defmodule Yach.Session.PanelsTest do
   end
 
   test "deactivating a panel closes its open approval dialogs", %{tmp_dir: cwd} do
-    Mimic.reject(&Yach.Tools.Bash.call/2)
+    Mimic.reject(&Bash.call/2)
     id = start_root(cwd, panel_interval_ms: 10)
     {:ok, _client} = Session.attach_client(id)
 
@@ -1090,7 +1091,7 @@ defmodule Yach.Session.PanelsTest do
 
   test "unknown action and inactive panel return errors", %{tmp_dir: cwd} do
     Mimic.reject(&Yach.UI.select/4)
-    Mimic.reject(&Yach.Tools.Bash.call/2)
+    Mimic.reject(&Bash.call/2)
     id = start_root(cwd)
     {:ok, _} = panel(id, action_board())
 
@@ -1100,7 +1101,7 @@ defmodule Yach.Session.PanelsTest do
   end
 
   test "denied action does not run and is asked again next time", %{tmp_dir: cwd} do
-    Mimic.reject(&Yach.Tools.Bash.call/2)
+    Mimic.reject(&Bash.call/2)
     stub_blocking_dialog()
     id = start_root(cwd)
     {:ok, _} = panel(id, action_board())
@@ -1156,7 +1157,7 @@ defmodule Yach.Session.PanelsTest do
 
   test "a changed action is refused, even in yolo", %{tmp_dir: cwd} do
     Mimic.reject(&Yach.UI.select/4)
-    Mimic.reject(&Yach.Tools.Bash.call/2)
+    Mimic.reject(&Bash.call/2)
     id = start_root(cwd)
     :ok = Session.set_mode(id, :yolo)
     {:ok, _} = panel(id, action_board())
@@ -1193,7 +1194,7 @@ defmodule Yach.Session.PanelsTest do
   end
 
   test "approving an action whose call moved to another name runs nothing", %{tmp_dir: cwd} do
-    Mimic.reject(&Yach.Tools.Bash.call/2)
+    Mimic.reject(&Bash.call/2)
     stub_blocking_dialog()
     id = start_root(cwd)
     {:ok, _} = panel(id, action_board())
@@ -1229,7 +1230,7 @@ defmodule Yach.Session.PanelsTest do
 
   test "an action whose call moved to another name is refused, even in yolo", %{tmp_dir: cwd} do
     Mimic.reject(&Yach.UI.select/4)
-    Mimic.reject(&Yach.Tools.Bash.call/2)
+    Mimic.reject(&Bash.call/2)
     id = start_root(cwd)
     :ok = Session.set_mode(id, :yolo)
     {:ok, _} = panel(id, action_board())
@@ -1256,7 +1257,7 @@ defmodule Yach.Session.PanelsTest do
   end
 
   test "a crashed approval dialog counts as no answer", %{tmp_dir: cwd} do
-    Mimic.reject(&Yach.Tools.Bash.call/2)
+    Mimic.reject(&Bash.call/2)
     Mimic.stub(Yach.UI, :select, fn _context, _prompt, _options, _opts -> raise "crashed" end)
     id = start_root(cwd)
     {:ok, _} = panel(id, Map.put(@ci, "actions", [@rerun]))

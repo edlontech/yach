@@ -1,8 +1,10 @@
 defmodule Yach.Session.AutoReviewTest do
   use Yach.DataCase
+  alias Yach.Permissions.Notes
   alias Yach.Permissions.Reviewer
   alias Yach.Session
   alias Yach.Sessions
+  alias Yach.Tool.Entry
 
   @moduletag :tmp_dir
 
@@ -86,7 +88,7 @@ defmodule Yach.Session.AutoReviewTest do
     cedar =
       Path.join([Application.fetch_env!(:yach, :plugins_home), ".yach", "permissions.cedar"])
 
-    notes = Yach.Permissions.Notes.path(ctx.cwd)
+    notes = Notes.path(ctx.cwd)
     on_exit(fn -> File.rm(notes) end)
     Mimic.stub(Reviewer, :review, fn _, _, _ -> {:ok, verdict(:deny)} end)
 
@@ -121,10 +123,10 @@ defmodule Yach.Session.AutoReviewTest do
     cedar =
       Path.join([Application.fetch_env!(:yach, :plugins_home), ".yach", "permissions.cedar"])
 
-    notes = Yach.Permissions.Notes.path(ctx.cwd)
+    notes = Notes.path(ctx.cwd)
     on_exit(fn -> Enum.each([cedar, notes], &File.rm/1) end)
     owner = self()
-    proxy = Yach.Tool.Entry.from_module(Yach.Tools.MCP)
+    proxy = Entry.from_module(Yach.Tools.MCP)
 
     Mimic.stub(Yach.MCP.Catalog, :entry, fn _scopes, name ->
       {:ok,
@@ -164,7 +166,7 @@ defmodule Yach.Session.AutoReviewTest do
   end
 
   test "a remembered write outside the project keeps the full path in the note", ctx do
-    notes = Yach.Permissions.Notes.path(ctx.cwd)
+    notes = Notes.path(ctx.cwd)
     path = Path.join(Path.dirname(ctx.cwd), String.duplicate("spec-", 30) <> "ledger.md")
     on_exit(fn -> Enum.each([notes, path], &File.rm/1) end)
     Mimic.stub(Reviewer, :review, fn _, _, _ -> {:ok, verdict(:deny)} end)

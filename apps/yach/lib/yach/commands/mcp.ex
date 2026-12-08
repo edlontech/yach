@@ -18,6 +18,7 @@ defmodule Yach.Commands.MCP do
   """
   @behaviour Yach.Command
 
+  alias Yach.A2A.Directory
   alias Yach.MCP.Catalog
   alias Yach.MCP.OAuth
 
@@ -44,7 +45,7 @@ defmodule Yach.Commands.MCP do
   end
 
   defp reload(context) do
-    Yach.A2A.Directory.reload(context.cwd)
+    Directory.reload(context.cwd)
 
     case Catalog.reload(context.cwd) do
       :ok ->

@@ -3,6 +3,7 @@ defmodule Yach.Permissions.Request do
   alias ExCedar.EntityUid
   alias Yach.A2A.Directory
   alias Yach.MCP.Catalog
+  alias Yach.Permissions.Notes
   @compound ~r/[;&|`<>\n]|\$\(/
 
   @doc "Builds a schema-compatible request from effective tool arguments and optional agent context."
@@ -98,7 +99,7 @@ defmodule Yach.Permissions.Request do
     paths = files ++ [Path.join(home, ".config/mcp/mcp.json"), Path.join(cwd, ".mcp.json")]
 
     notes =
-      case Yach.Path.resolve(Yach.Permissions.Notes.dir(), cwd) do
+      case Yach.Path.resolve(Notes.dir(), cwd) do
         {:ok, dir} -> Yach.Path.within?(String.downcase(resolved), String.downcase(dir))
         {:error, _} -> false
       end

@@ -87,9 +87,8 @@ defmodule Yach.PortableHooks do
       refs
       |> Enum.filter(fn ref ->
         Enum.any?(values, &Config.matches?(ref.matcher, &1)) and
-          Config.condition?(ref.condition, fields)
+          Config.condition?(ref.condition, fields) and authorized?(ref, root)
       end)
-      |> Enum.filter(&authorized?(&1, root))
       |> Enum.uniq_by(& &1.handler)
 
     {async, blocking} = Enum.split_with(matching, &async?/1)
@@ -227,32 +226,26 @@ defmodule Yach.PortableHooks do
   defp valid_output?(_, _, _), do: false
 
   defp decision(event, output, specific) do
-    veto =
-      case event do
-        "PermissionRequest" ->
-          case specific["decision"] do
-            %{"behavior" => "deny"} = deny -> {:deny, reason(deny["message"])}
-            _ -> nil
-          end
-
-        event when event in ["PreToolUse", "PreModelSwitch"] ->
-          case specific["permissionDecision"] do
-            "deny" -> {:deny, reason(specific["permissionDecisionReason"])}
-            "ask" -> {:ask, specific["permissionDecisionReason"]}
-            _ -> nil
-          end
-
-        _ ->
-          nil
-      end
-
-    veto ||
+    veto(event, specific) ||
       cond do
         event in @blocking and output["decision"] == "block" -> {:block, reason(output["reason"])}
         output["continue"] == false -> {:none, reason(output["stopReason"])}
         true -> {:none, nil}
       end
   end
+
+  defp veto("PermissionRequest", %{"decision" => %{"behavior" => "deny"} = deny}),
+    do: {:deny, reason(deny["message"])}
+
+  defp veto(event, %{"permissionDecision" => "deny"} = specific)
+       when event in ["PreToolUse", "PreModelSwitch"],
+       do: {:deny, reason(specific["permissionDecisionReason"])}
+
+  defp veto(event, %{"permissionDecision" => "ask"} = specific)
+       when event in ["PreToolUse", "PreModelSwitch"],
+       do: {:ask, specific["permissionDecisionReason"]}
+
+  defp veto(_event, _specific), do: nil
 
   defp block_decision("PermissionRequest"), do: :deny
   defp block_decision(_), do: :block

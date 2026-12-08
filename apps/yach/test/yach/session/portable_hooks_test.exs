@@ -3,6 +3,7 @@ defmodule Yach.Session.PortableHooksTest do
 
   alias Yach.Session
   alias Yach.Sessions
+  alias Yach.Tools.Bash
   alias Yach.Tools.Read
 
   setup %{tmp_dir: cwd} do
@@ -211,7 +212,7 @@ defmodule Yach.Session.PortableHooksTest do
 
       hooks(cwd, %{"PreToolUse" => [command("cat >/dev/null; printf '%s' '#{output}'")]})
       script_tool_turn(bash("echo hi"))
-      Mimic.reject(&Yach.Tools.Bash.call/2)
+      Mimic.reject(&Bash.call/2)
 
       id = start_session(cwd, attach: true)
       assert :ok = Session.prompt(id, "clean")
@@ -236,7 +237,7 @@ defmodule Yach.Session.PortableHooksTest do
 
       hooks(cwd, %{"PreToolUse" => [command("cat >/dev/null; printf '%s' '#{output}'")]})
       script_tool_turn(bash("echo hi"))
-      Mimic.reject(&Yach.Tools.Bash.call/2)
+      Mimic.reject(&Bash.call/2)
 
       id = start_session(cwd, attach: true)
       assert :ok = Session.prompt(id, "say hi")
@@ -257,7 +258,7 @@ defmodule Yach.Session.PortableHooksTest do
       })
 
       script_tool_turn(bash("ls"))
-      Mimic.reject(&Yach.Tools.Bash.call/2)
+      Mimic.reject(&Bash.call/2)
 
       id = start_session(cwd, attach: true)
       assert :ok = Session.prompt(id, "list")

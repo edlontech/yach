@@ -68,16 +68,20 @@ defmodule Yach.PortableHooks.HTTP do
          true <- Enum.all?(headers, fn {k, v} -> is_binary(k) and is_binary(v) end) do
       headers
       |> Enum.map(fn {key, value} -> {String.downcase(key), interpolate(value, allowed)} end)
-      |> Enum.reduce_while({:ok, []}, fn {key, value}, {:ok, acc} ->
-        if String.contains?(key <> value, ["\r", "\n"]),
-          do: {:halt, {:error, {:invalid_handler, "header #{key} contains a line break"}}},
-          else: {:cont, {:ok, acc ++ [{key, value}]}}
-      end)
+      |> reject_line_breaks()
     else
       _ ->
         {:error,
          {:invalid_handler, "headers must map strings to strings and allowedEnvVars list names"}}
     end
+  end
+
+  defp reject_line_breaks(headers) do
+    Enum.reduce_while(headers, {:ok, []}, fn {key, value}, {:ok, acc} ->
+      if String.contains?(key <> value, ["\r", "\n"]),
+        do: {:halt, {:error, {:invalid_handler, "header #{key} contains a line break"}}},
+        else: {:cont, {:ok, acc ++ [{key, value}]}}
+    end)
   end
 
   defp interpolate(value, allowed) do

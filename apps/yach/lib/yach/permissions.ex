@@ -87,19 +87,31 @@ defmodule Yach.Permissions do
       outcome == :deny ->
         {{:deny, deny_reason(request, ids)}, "rule", ids, nil}
 
-      context[:panel_run] == :source and Request.protected?(request) ->
-        {{:deny, "panel sources cannot ask; run it as an action or adjust the hook"}, "panel",
-         ids, nil}
-
-      context[:panel_run] == :source and not approved_call?(tool, args, context) ->
-        {{:deny, "panel run changed after approval"}, "panel", ids, nil}
-
-      context[:panel_run] in [:source, :action] and !context[:hook_ask] and
-        !Request.protected?(request) and approved_call?(tool, args, context) ->
-        {:ok, "panel grant", ids, nil}
+      context[:panel_run] in [:source, :action] ->
+        evaluate_panel_run(request, tool, args, context, {outcome, ids, broken})
 
       true ->
         evaluate_without_grant(request, args, context, {outcome, ids, broken})
+    end
+  end
+
+  defp evaluate_panel_run(request, tool, args, context, {_outcome, ids, _broken} = evaluation) do
+    protected? = Request.protected?(request)
+    approved? = approved_call?(tool, args, context)
+
+    cond do
+      context[:panel_run] == :source and protected? ->
+        {{:deny, "panel sources cannot ask; run it as an action or adjust the hook"}, "panel",
+         ids, nil}
+
+      context[:panel_run] == :source and not approved? ->
+        {{:deny, "panel run changed after approval"}, "panel", ids, nil}
+
+      approved? and not protected? and !context[:hook_ask] ->
+        {:ok, "panel grant", ids, nil}
+
+      true ->
+        evaluate_without_grant(request, args, context, evaluation)
     end
   end
 
@@ -228,42 +240,52 @@ defmodule Yach.Permissions do
     options = options_for(rule, notes?, tool_rule?)
 
     result =
-      case Yach.UI.select(context, prompt, options, timeout: remaining(context)) do
-        {:ok, ["Allow once"]} ->
-          :ok
-
-        {:ok, ["Always allow"]} when not notes? and elem(rule, 0) == :ok ->
-          allow_always(rule, context)
-
-        {:ok, ["Remember for this project"]} when tool_rule? ->
-          allow_always(rule, context)
-
-        {:ok, ["Remember for this project"]} when notes? ->
-          remember(context, "allowed #{action_text(request, args)}")
-          :ok
-
-        {:ok, ["Deny"]} ->
-          {:deny, "user declined"}
-
-        {:ok, [text]} when is_binary(text) ->
-          if notes?,
-            do:
-              remember(
-                context,
-                "declined #{action_text(request, args)}, saying: \"#{clip(text)}\""
-              )
-
-          {:deny, "user declined: " <> text}
-
-        {:error, reason} ->
-          {:error, reason}
-
-        _ ->
-          {:error, :invalid_permission_reply}
-      end
+      context
+      |> Yach.UI.select(prompt, options, timeout: remaining(context))
+      |> dialog_reply(request, args, context, {rule, notes?, tool_rule?})
 
     {result, "user", ids, nil}
   end
+
+  defp dialog_reply({:ok, ["Allow once"]}, _request, _args, _context, _choice), do: :ok
+
+  defp dialog_reply(
+         {:ok, ["Always allow"]},
+         _request,
+         _args,
+         context,
+         {{:ok, _} = rule, false, _}
+       ),
+       do: allow_always(rule, context)
+
+  defp dialog_reply(
+         {:ok, ["Remember for this project"]},
+         _request,
+         _args,
+         context,
+         {rule, _, true}
+       ),
+       do: allow_always(rule, context)
+
+  defp dialog_reply({:ok, ["Remember for this project"]}, request, args, context, {_, true, _}) do
+    remember(context, "allowed #{action_text(request, args)}")
+    :ok
+  end
+
+  defp dialog_reply({:ok, ["Deny"]}, _request, _args, _context, _choice),
+    do: {:deny, "user declined"}
+
+  defp dialog_reply({:ok, [text]}, request, args, context, {_, notes?, _}) when is_binary(text) do
+    if notes?,
+      do: remember(context, "declined #{action_text(request, args)}, saying: \"#{clip(text)}\"")
+
+    {:deny, "user declined: " <> text}
+  end
+
+  defp dialog_reply({:error, reason}, _request, _args, _context, _choice), do: {:error, reason}
+
+  defp dialog_reply(_reply, _request, _args, _context, _choice),
+    do: {:error, :invalid_permission_reply}
 
   defp dialog_note(%{} = verdict, _context),
     do: "Auto-review flagged this (risk: #{verdict.risk_level}): #{verdict.rationale}"

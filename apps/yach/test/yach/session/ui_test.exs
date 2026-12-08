@@ -2,6 +2,7 @@ defmodule Yach.Session.UITest do
   use Yach.DataCase
 
   alias Yach.Command.Entry
+  alias Yach.SDK.Auth
   alias Yach.Session
 
   setup do
@@ -380,11 +381,11 @@ defmodule Yach.Session.UITest do
     assert_receive {:info, {:ok, %{id: ^id, model: "fake:m"}}}
   end
 
-  test "Yach.SDK.Auth.credential/2 answers through the context server", %{id: id} do
+  test "Auth.credential/2 answers through the context server", %{id: id} do
     owner = self()
 
     register("token", fn args, ctx ->
-      send(owner, {:token, Yach.SDK.Auth.credential(ctx, String.to_atom(args))})
+      send(owner, {:token, Auth.credential(ctx, String.to_atom(args))})
       :ok
     end)
 

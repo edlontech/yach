@@ -1,5 +1,6 @@
 defmodule Yach.Permissions.ReviewerTest do
   use ExUnit.Case, async: false
+  alias Yach.Permissions.Notes
   alias Yach.Permissions.Reviewer
 
   setup do
@@ -140,8 +141,8 @@ defmodule Yach.Permissions.ReviewerTest do
 
   @tag :tmp_dir
   test "project review notes are appended to the reviewer policy", %{tmp_dir: cwd} do
-    :ok = Yach.Permissions.Notes.append(cwd, "allowed bash `rm -rf _build`")
-    on_exit(fn -> File.rm(Yach.Permissions.Notes.path(cwd)) end)
+    :ok = Notes.append(cwd, "allowed bash `rm -rf _build`")
+    on_exit(fn -> File.rm(Notes.path(cwd)) end)
 
     Mimic.stub(Yach.Provider, :request, fn _, system, _, _, _ ->
       assert system =~ "You are Yach's read-only permission reviewer"

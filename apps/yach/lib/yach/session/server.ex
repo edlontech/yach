@@ -3,7 +3,12 @@ defmodule Yach.Session.Server do
   use GenStateMachine, callback_mode: [:state_functions, :state_enter]
 
   alias Sycophant.Serializable.Decoder
+  alias Yach.A2A.Directory
+  alias Yach.Auth.ApiKey
+  alias Yach.Auth.ChatGPT
+  alias Yach.Auth.Claude
   alias Yach.Event
+  alias Yach.MCP.Catalog
   alias Yach.MCP.Proxy
   alias Yach.Panel
   alias Yach.Permissions.Mode
@@ -172,9 +177,9 @@ defmodule Yach.Session.Server do
     # `Yach.Plugins.reload/1` already reloads the A2A agents for the root.
     if is_nil(session.parent_session_id),
       do: reload_plugins(session.cwd),
-      else: Yach.A2A.Directory.reload(session.cwd)
+      else: Directory.reload(session.cwd)
 
-    Yach.MCP.Catalog.reload(session.cwd)
+    Catalog.reload(session.cwd)
     Yach.Plugins.subscribe(session.cwd)
     data = data |> sync_plugin_panels() |> refresh_listeners()
 
@@ -1788,9 +1793,9 @@ defmodule Yach.Session.Server do
 
   defp effort(session), do: Yach.Session.parse_effort(session.reasoning_effort)
 
-  defp credential(:chatgpt), do: Yach.Auth.ChatGPT.access_token()
-  defp credential(:claude), do: Yach.Auth.Claude.access_token()
-  defp credential(provider), do: Yach.Auth.ApiKey.fetch(provider)
+  defp credential(:chatgpt), do: ChatGPT.access_token()
+  defp credential(:claude), do: Claude.access_token()
+  defp credential(provider), do: ApiKey.fetch(provider)
 
   defp empty_summary do
     %Yach.Error.Provider.RequestFailed{cause: %RuntimeError{message: "empty summary"}}
@@ -2751,29 +2756,31 @@ defmodule Yach.Session.Server do
   # A live source refreshes at once; when its run is in flight, the tick finds
   # it running and skips.
   defp finish_run(data, name, {:action, action}, result) do
-    with {:ok, panel} <- find_panel(data, name) do
-      {panel, status} =
-        case action_output(panel, result) do
-          {:ok, panel} -> {panel, nil}
-          {:error, reason} -> {panel, "error: " <> error_text(reason)}
-        end
-
-      if panel["source_status"] in ["awaiting approval", "not approved"] do
-        if status,
-          do:
-            broadcast(data, :ui_notify, %{text: ~s(panel "#{name}" action "#{action}" #{status})})
-
-        {put_panel(data, panel), []}
-      else
-        refresh =
-          if panel["structure"]["source"],
-            do: [{{:timeout, {:panel, name}}, 0, :tick}],
-            else: []
-
-        {put_panel(data, Map.put(panel, "source_status", status)), refresh}
-      end
-    else
+    case find_panel(data, name) do
+      {:ok, panel} -> finish_action(data, name, action, panel, result)
       :error -> {data, []}
+    end
+  end
+
+  defp finish_action(data, name, action, panel, result) do
+    {panel, status} =
+      case action_output(panel, result) do
+        {:ok, panel} -> {panel, nil}
+        {:error, reason} -> {panel, "error: " <> error_text(reason)}
+      end
+
+    if panel["source_status"] in ["awaiting approval", "not approved"] do
+      if status,
+        do: broadcast(data, :ui_notify, %{text: ~s(panel "#{name}" action "#{action}" #{status})})
+
+      {put_panel(data, panel), []}
+    else
+      refresh =
+        if panel["structure"]["source"],
+          do: [{{:timeout, {:panel, name}}, 0, :tick}],
+          else: []
+
+      {put_panel(data, Map.put(panel, "source_status", status)), refresh}
     end
   end
 

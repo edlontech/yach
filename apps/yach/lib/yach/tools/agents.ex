@@ -121,8 +121,9 @@ defmodule Yach.Tools.Agents do
       {:ok, session} = Yach.Store.fetch_session(id)
 
       rows = History.load(session.head_message_id)
+      rows = if last, do: Enum.take(rows, -last), else: rows
 
-      case if(last, do: Enum.take(rows, -last), else: rows) do
+      case rows do
         [] ->
           {:ok, "#{handle} has no messages"}
 

@@ -37,22 +37,23 @@ defmodule Yach.PortableHooks.Model do
       when is_binary(prompt) do
     with {:ok, model} <- model(handler, context) do
       messages = [Sycophant.Message.user(Handler.arguments(prompt, payload))]
-
-      case type do
-        "prompt" ->
-          with {:ok, message} <- request(model, @prompt_system, messages, [], context),
-               do: verdict(message)
-
-        "agent" ->
-          with {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
-               {:ok, read} <- read_entry(),
-               do: loop(model, messages, {snapshot, read}, context, 1)
-      end
+      verdict_for(type, model, messages, context)
     end
   end
 
   def run(_handler, _payload, _context),
     do: {:error, {:invalid_handler, "prompt must be a string"}}
+
+  defp verdict_for("prompt", model, messages, context) do
+    with {:ok, message} <- request(model, @prompt_system, messages, [], context),
+         do: verdict(message)
+  end
+
+  defp verdict_for("agent", model, messages, context) do
+    with {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
+         {:ok, read} <- read_entry(),
+         do: loop(model, messages, {snapshot, read}, context, 1)
+  end
 
   defp model(%{"model" => model}, context) when is_binary(model) and model != "" do
     cond do

@@ -26,22 +26,26 @@ defmodule Yach.PortableHooks.MCPTool do
     with {:ok, input} <- input(handler, payload),
          {:ok, snapshot} <- Yach.Plugins.snapshot(context.cwd),
          {:ok, entry} <- entry(snapshot, name) do
-      id = "hook:mcp:" <> Base.url_encode64(:crypto.strong_rand_bytes(9), padding: false)
-      context = context |> Map.delete(:portable_hooks) |> Map.put(:tool_call_id, id)
-      call = %{id: id, name: name, arguments: input}
-
-      with {:ok, arguments, _hook_id} <- Yach.Hooks.before_tool(snapshot, entry, call, context) do
-        case Entry.call(entry, arguments, context) do
-          {:ok, text} -> Handler.output(text)
-          {:ok, text, _images} -> Handler.output(text)
-          {:error, _} = error -> error
-        end
-      end
+      call(snapshot, entry, name, input, context)
     end
   end
 
   def run(_handler, _payload, _context),
     do: {:error, {:invalid_handler, "server and tool must be strings"}}
+
+  defp call(snapshot, entry, name, input, context) do
+    id = "hook:mcp:" <> Base.url_encode64(:crypto.strong_rand_bytes(9), padding: false)
+    context = context |> Map.delete(:portable_hooks) |> Map.put(:tool_call_id, id)
+    call = %{id: id, name: name, arguments: input}
+
+    with {:ok, arguments, _hook_id} <- Yach.Hooks.before_tool(snapshot, entry, call, context) do
+      case Entry.call(entry, arguments, context) do
+        {:ok, text} -> Handler.output(text)
+        {:ok, text, _images} -> Handler.output(text)
+        {:error, _} = error -> error
+      end
+    end
+  end
 
   defp input(handler, payload) do
     case Map.get(handler, "input", %{}) do
@@ -68,17 +72,15 @@ defmodule Yach.PortableHooks.MCPTool do
         lookup(payload, path) || ""
 
       _ ->
-        Regex.replace(@reference, text, fn _match, path ->
-          case lookup(payload, path) do
-            nil -> ""
-            value when is_binary(value) -> value
-            value -> JSON.encode!(value)
-          end
-        end)
+        Regex.replace(@reference, text, fn _match, path -> embed(lookup(payload, path)) end)
     end
   end
 
   defp substitute(value, _payload), do: value
+
+  defp embed(nil), do: ""
+  defp embed(value) when is_binary(value), do: value
+  defp embed(value), do: JSON.encode!(value)
 
   defp lookup(payload, path) do
     path
