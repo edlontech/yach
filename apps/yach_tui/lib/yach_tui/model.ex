@@ -599,6 +599,9 @@ defmodule YachTui.Model do
   defp result(m, {:open_picker, kind}, items) when is_list(items),
     do: {open_picker(m, kind, items), []}
 
+  defp result(m, {:open_picker, :skills}, {skills, stats}) when is_list(skills),
+    do: {open_picker(m, :skills, {skills, stats}), []}
+
   defp result(m, {:open_picker, :panels}, {active, structures}) when is_list(active),
     do: {open_picker(m, :panels, {active, structures}), []}
 
@@ -1920,7 +1923,7 @@ defmodule YachTui.Model do
   def open_picker(model, kind, items) when kind in [:login, :logout],
     do: %{model | picker: Picker.providers(kind, items), focus: :picker}
 
-  defp build_picker(:skills, items, _old), do: Picker.skills(items)
+  defp build_picker(:skills, {skills, stats}, _old), do: Picker.skills(skills, stats)
   defp build_picker(:mcp, items, _old), do: Picker.mcp(items)
   defp build_picker(:plugins, items, _old), do: Picker.plugins(items)
   defp build_picker(:agents, items, _old), do: Picker.agents(items)

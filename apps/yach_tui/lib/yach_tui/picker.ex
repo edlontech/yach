@@ -424,35 +424,50 @@ defmodule YachTui.Picker do
     end)
   end
 
-  @doc "Builds a skill picker sorted by name; each row shows its on/off state."
-  @spec skills([Yach.Skill.t()]) :: t()
-  def skills(skills) do
+  @doc """
+  Builds a skill picker, most loaded first, then by name; each row shows its
+  on/off state and its load counts from `Yach.Skills.load_stats/0`.
+  """
+  @spec skills([Yach.Skill.t()], %{String.t() => Yach.Store.skill_load_stats()}) :: t()
+  def skills(skills, stats) do
     items =
       skills
-      |> Enum.sort_by(& &1.name)
-      |> Enum.map(&{skill_label(&1), &1})
+      |> Enum.sort_by(&{-loads(stats[&1.name]), &1.name})
+      |> Enum.map(&{skill_label(&1, stats[&1.name]), &1})
 
     %__MODULE__{items: items, all: items, kind: :skills}
   end
 
-  defp skill_label(%{enabled: true} = skill) do
+  # Stats come before the description, which the popup may clip at its width.
+  defp skill_label(skill, stats) do
+    {mark, name_style} =
+      if skill.enabled,
+        do: {Span.new("[x] ", style: %Style{fg: :green}), %Style{modifiers: [:bold]}},
+        else: {Span.new("[ ] ", style: @dim), %Style{modifiers: [:dim, :crossed_out]}}
+
     Text.new([
       Line.new([
-        Span.new("[x] ", style: %Style{fg: :green}),
-        Span.new(skill.name, style: %Style{modifiers: [:bold]}),
+        mark,
+        Span.new(skill.name, style: name_style),
+        Span.new("  " <> load_text(stats), style: @dim),
         Span.new("  " <> one_line(skill.description), style: @dim)
       ])
     ])
   end
 
-  defp skill_label(skill) do
-    Text.new([
-      Line.new([
-        Span.new("[ ] ", style: @dim),
-        Span.new(skill.name, style: %Style{modifiers: [:dim, :crossed_out]}),
-        Span.new("  " <> one_line(skill.description), style: @dim)
-      ])
-    ])
+  defp loads(nil), do: 0
+  defp loads(stats), do: stats.model + stats.user
+
+  defp load_text(nil), do: "never"
+
+  defp load_text(stats) do
+    ago =
+      case DateTime.diff(DateTime.utc_now(), stats.last_at, :day) do
+        0 -> "today"
+        days -> "#{days}d ago"
+      end
+
+    "#{stats.model} model · #{stats.user} user · last #{ago}"
   end
 
   # Frontmatter descriptions may wrap; a span cannot hold newlines.

@@ -322,10 +322,26 @@ defmodule YachTui.PickerTest do
       %Yach.Skill{name: "beta", description: "Wrapped\ndescription", enabled: false}
     ]
 
-    picker = Picker.skills(skills)
+    picker = Picker.skills(skills, %{})
     assert picker.kind == :skills
     assert Enum.map(picker.items, &elem(&1, 1)) == skills
-    assert labels(picker) == ["[x] alpha  First", "[ ] beta  Wrapped description"]
+    assert labels(picker) == ["[x] alpha  never  First", "[ ] beta  never  Wrapped description"]
+  end
+
+  test "skills sort by total loads, then name, and show their stats" do
+    skills = for name <- ["a", "b", "c"], do: %Yach.Skill{name: name, description: name}
+    now = DateTime.utc_now()
+
+    stats = %{
+      "b" => %{model: 2, user: 1, last_at: now},
+      "c" => %{model: 3, user: 0, last_at: DateTime.add(now, -3, :day)}
+    }
+
+    assert labels(Picker.skills(skills, stats)) == [
+             "[x] b  2 model · 1 user · last today  b",
+             "[x] c  3 model · 0 user · last 3d ago  c",
+             "[x] a  never  a"
+           ]
   end
 
   test "an mcp server that needs sign-in is labelled with its status" do

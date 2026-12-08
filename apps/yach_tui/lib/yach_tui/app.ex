@@ -205,7 +205,10 @@ defmodule YachTui.App do
 
   defp execute({:open_picker, {:job_output, _id}}, model), do: Session.jobs(model.session_id)
   defp execute({:usage_report, period}, _model), do: Yach.Usage.report(period)
-  defp execute({:open_picker, :skills}, model), do: Yach.Skills.catalog(model.cwd)
+
+  defp execute({:open_picker, :skills}, model),
+    do: {Yach.Skills.catalog(model.cwd), Yach.Skills.load_stats()}
+
   defp execute({:open_picker, :tools}, model), do: Yach.Plugins.entries(model.cwd).tools
 
   defp execute({:open_picker, :mcp}, model),
