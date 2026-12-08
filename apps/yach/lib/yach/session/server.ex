@@ -693,8 +693,7 @@ defmodule Yach.Session.Server do
     images = Images.attached(text, data.session.cwd)
     data = persist(%{data | skills: []}, Yach.Prompt.user(text, armed, images), false)
 
-    for skill <- armed,
-        do: broadcast(data, :skill_loaded, %{name: skill.name, path: skill.path, source: :user})
+    for skill <- armed, do: skill_loaded(data, skill.name, skill.path, :user)
 
     broadcast(data, :message, %{message: List.last(data.history)})
     data
@@ -2108,7 +2107,7 @@ defmodule Yach.Session.Server do
 
     with "SKILL.md" <- Path.basename(path),
          %Yach.Skill{} = skill <- Enum.find(Yach.Skills.enabled(cwd), &(&1.path == path)) do
-      broadcast(data, :skill_loaded, %{name: skill.name, path: path, source: :model})
+      skill_loaded(data, skill.name, path, :model)
     else
       _ -> :ok
     end
@@ -2118,7 +2117,7 @@ defmodule Yach.Session.Server do
        when is_binary(name) do
     case Yach.Tools.Skill.find(data.session.cwd, name) do
       {:ok, skill} ->
-        broadcast(data, :skill_loaded, %{name: skill.name, path: skill.path, source: :model})
+        skill_loaded(data, skill.name, skill.path, :model)
 
       {:error, _} ->
         :ok
@@ -2126,6 +2125,11 @@ defmodule Yach.Session.Server do
   end
 
   defp maybe_skill_loaded(_data, _call, _result), do: :ok
+
+  defp skill_loaded(data, name, path, source) do
+    Yach.Skills.record_load(name, source, %{session_id: data.session.id, cwd: data.session.cwd})
+    broadcast(data, :skill_loaded, %{name: name, path: path, source: source})
+  end
 
   # A tool result is text only, so the pictures a tool returned are held as a
   # user message and sent once every result of the turn is in. A turn that

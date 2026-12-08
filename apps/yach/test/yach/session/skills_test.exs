@@ -236,6 +236,61 @@ defmodule Yach.Session.SkillsTest do
     end
   end
 
+  describe "load stats" do
+    test "the skill tool records a model load", %{cwd: cwd} do
+      call = %Sycophant.ToolCall{id: "load-skill", name: "skill", arguments: %{"name" => "demo"}}
+
+      expect_read_then_done(call)
+      id = start_session(cwd: cwd)
+      assert :ok = Session.prompt(id, "use demo")
+      assert_receive %Yach.Event{type: :skill_loaded, data: %{name: "demo"}}
+
+      assert %{"demo" => %{model: 1, user: 0}} = Yach.Skills.load_stats()
+      assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+    end
+
+    test "reading a listed SKILL.md records a model load", %{cwd: cwd} do
+      call = %Sycophant.ToolCall{
+        id: "read-skill",
+        name: "read",
+        arguments: %{"path" => ".yach/skills/demo/SKILL.md"}
+      }
+
+      expect_read_then_done(call)
+      id = start_session(cwd: cwd)
+      assert :ok = Session.prompt(id, "use demo")
+      assert_receive %Yach.Event{type: :skill_loaded, data: %{name: "demo"}}
+
+      assert %{"demo" => %{model: 1, user: 0}} = Yach.Skills.load_stats()
+      assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+    end
+
+    test "an armed skill records a user load", %{cwd: cwd} do
+      Mimic.expect(Sycophant, :generate_text, fn model, messages, _opts ->
+        response(model, messages, "ok")
+      end)
+
+      id = start_session(cwd: cwd)
+      arm(id, "demo")
+      assert :ok = Session.prompt(id, "hi")
+      assert_receive %Yach.Event{type: :skill_loaded, data: %{name: "demo", source: :user}}
+
+      assert %{"demo" => %{model: 0, user: 1}} = Yach.Skills.load_stats()
+      assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+    end
+
+    test "a rejected skill call records nothing", %{cwd: cwd} do
+      call = %Sycophant.ToolCall{id: "load-x", name: "skill", arguments: %{"name" => "missing"}}
+
+      expect_read_then_done(call)
+      id = start_session(cwd: cwd)
+      assert :ok = Session.prompt(id, "use missing")
+      assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 1_000
+
+      assert Yach.Skills.load_stats() == %{}
+    end
+  end
+
   defp next_event(types) do
     receive do
       %Yach.Event{type: type} = event ->
