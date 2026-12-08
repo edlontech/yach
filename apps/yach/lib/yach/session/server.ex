@@ -3426,12 +3426,9 @@ defmodule Yach.Session.Server do
 
         {:ok, text, _images} ->
           {"PostToolUse", Map.put(tool_fields(call), "tool_response", text)}
-
-        _other ->
-          {nil, nil}
       end
 
-    if event && PortableHooks.active?(config, event) do
+    if PortableHooks.active?(config, event) do
       hook = PortableHooks.run(config, event, fields, context, nil)
 
       feedback =

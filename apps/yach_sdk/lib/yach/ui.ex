@@ -55,7 +55,10 @@ defmodule Yach.UI do
   def input(context, prompt, opts),
     do: request(:input, context, prompt, opts, %{agent: Map.get(context, :handle)})
 
-  @type option :: %{label: String.t(), description: String.t() | nil}
+  @type option :: %{
+          required(:label) => String.t(),
+          optional(:description) => String.t() | nil
+        }
 
   @doc """
   Asks the user to pick from `options`, each a map with a non-empty `label`

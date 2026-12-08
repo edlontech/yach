@@ -122,7 +122,7 @@ defmodule Yach.PortableHooks.Command do
         {:error, {:stdout_too_large, @stdout_max}}
 
       {^port, {:data, chunk}} ->
-        collect(port, os_pid, owner_ref, [acc | chunk], size + byte_size(chunk))
+        collect(port, os_pid, owner_ref, [acc, chunk], size + byte_size(chunk))
 
       {^port, {:exit_status, code}} ->
         {code, IO.iodata_to_binary(acc)}

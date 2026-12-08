@@ -26,6 +26,7 @@ defmodule YachTui.Application do
 
   # An error raised while booting would crash the VM with a dump in the
   # user's directory, so it is printed and the VM halts like a script would.
+  @spec run([String.t()]) :: no_return()
   defp run(argv) do
     YachTui.CLI.run(argv)
   catch

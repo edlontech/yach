@@ -16,7 +16,12 @@ defmodule Yach.MCP.Proxy do
   alias Yach.Error.Tool.UnknownTool
   alias Yach.MCP.Catalog
 
-  @type call :: %{id: String.t(), name: String.t(), arguments: map()}
+  @type call :: %{
+          required(:id) => String.t(),
+          required(:name) => String.t(),
+          required(:arguments) => map(),
+          optional(atom()) => any()
+        }
 
   @doc """
   Resolves `call` to the entry that runs it.
