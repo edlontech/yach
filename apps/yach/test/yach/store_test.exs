@@ -122,4 +122,23 @@ defmodule Yach.StoreTest do
     assert :ok = Store.set_skill_enabled("demo", true)
     assert Store.list_disabled_skills() == []
   end
+
+  test "skill_load_stats groups loads by name and source" do
+    assert Store.skill_load_stats() == %{}
+
+    before = DateTime.utc_now()
+
+    for {name, source} <- [{"a", "model"}, {"a", "model"}, {"a", "user"}, {"b", "model"}] do
+      assert :ok =
+               Store.insert_skill_load(%{name: name, source: source, session_id: "s", cwd: "/p"})
+    end
+
+    assert %{
+             "a" => %{model: 2, user: 1, last_at: %DateTime{} = last},
+             "b" => %{model: 1, user: 0}
+           } =
+             Store.skill_load_stats()
+
+    assert DateTime.compare(last, before) != :lt
+  end
 end

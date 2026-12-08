@@ -13,6 +13,9 @@ defmodule Yach.Skills do
   `enabled/2`, so they never reach the system prompt listing and cannot be
   armed. `catalog/2` still reports them, with `enabled: false`, for the
   `/skill` picker that toggles them.
+
+  `record_load/3` keeps a row per skill load, by the model or armed by the
+  user, and `load_stats/0` sums them for the `/skill` picker.
   """
 
   require Logger
@@ -98,6 +101,33 @@ defmodule Yach.Skills do
   @doc "Blacklists or unblacklists the skill named `name`; `:ok` either way."
   @spec set_enabled(String.t(), boolean()) :: :ok
   def set_enabled(name, enabled?), do: Yach.Store.set_skill_enabled(name, enabled?)
+
+  @doc """
+  Records one load of the skill named `name`. Never raises or exits: a failed
+  write is logged and still returns `:ok`, so the load itself is unaffected.
+  """
+  @spec record_load(String.t(), :model | :user, %{session_id: String.t() | nil, cwd: Path.t()}) ::
+          :ok
+  def record_load(name, source, attribution) do
+    Yach.Store.insert_skill_load(%{
+      name: name,
+      source: Atom.to_string(source),
+      session_id: attribution.session_id,
+      cwd: attribution.cwd
+    })
+  rescue
+    error ->
+      Logger.warning("skill load not recorded: " <> inspect(error.__struct__))
+      :ok
+  catch
+    kind, _reason ->
+      Logger.warning("skill load not recorded: #{kind}")
+      :ok
+  end
+
+  @doc "Load counts and latest load time per skill name; skills never loaded are absent."
+  @spec load_stats() :: %{String.t() => Yach.Store.skill_load_stats()}
+  def load_stats, do: Yach.Store.skill_load_stats()
 
   @doc "Reads the skill's `SKILL.md` and fills `body` with the markdown after the frontmatter."
   @spec load(Skill.t()) :: {:ok, Skill.t()} | {:error, String.t()}

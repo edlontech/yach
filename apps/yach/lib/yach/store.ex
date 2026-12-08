@@ -405,4 +405,38 @@ defmodule Yach.Store do
     Repo.insert_all("disabled_skills", [%{name: name}], on_conflict: :nothing)
     :ok
   end
+
+  @typedoc "A skill's load counts by source and the time of its latest load."
+  @type skill_load_stats :: %{
+          model: non_neg_integer(),
+          user: non_neg_integer(),
+          last_at: DateTime.t()
+        }
+
+  @doc "Stores one skill load; `source` is `model` or `user`."
+  @spec insert_skill_load(%{
+          name: String.t(),
+          source: String.t(),
+          session_id: String.t() | nil,
+          cwd: Path.t()
+        }) :: :ok
+  def insert_skill_load(load) do
+    Repo.insert_all("skill_loads", [Map.put(load, :inserted_at, DateTime.utc_now())])
+    :ok
+  end
+
+  @doc "Load counts and latest load time of every skill loaded at least once, by name."
+  @spec skill_load_stats() :: %{String.t() => skill_load_stats()}
+  def skill_load_stats do
+    from(l in "skill_loads",
+      group_by: l.name,
+      select:
+        {l.name, sum(fragment("? = 'model'", l.source)), sum(fragment("? = 'user'", l.source)),
+         type(max(l.inserted_at), :utc_datetime_usec)}
+    )
+    |> Repo.all()
+    |> Map.new(fn {name, model, user, last_at} ->
+      {name, %{model: model, user: user, last_at: last_at}}
+    end)
+  end
 end
