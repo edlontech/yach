@@ -51,8 +51,8 @@ Jobs die with their session. On resume or fork, jobs that were still running
 are reported as `[job <id> interrupted: ...]`.
 
 Killing a `bash` job, timing it out or shutting down the session sends SIGTERM
-to the shell and its descendants. Processes that detach (`setsid`,
-`nohup ... &`, double fork) can survive, and so can commands that ignore
-SIGTERM. A `codemode` job is stopped through the session's task supervisor,
+to the shell and its descendants, then SIGKILL to any of them still running a
+second later. Processes that detach (`setsid`, `nohup ... &`, double fork) can
+survive. A `codemode` job is stopped through the session's task supervisor,
 but shells started by its nested foreground `bash` calls are not killed with
 it. A VM killed with `kill -9` leaves job processes behind.

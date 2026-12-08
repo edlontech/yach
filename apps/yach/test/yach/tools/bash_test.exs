@@ -42,6 +42,17 @@ defmodule Yach.Tools.BashTest do
   end
 
   @tag :tmp_dir
+  test "timeout_s kills a process tree that ignores SIGTERM", %{tmp_dir: cwd} do
+    ctx = %{session_id: "s", tool_call_id: "c", cwd: cwd}
+    command = "trap '' TERM; sleep 30 & echo $! > pid; wait"
+    task = Task.async(fn -> Bash.call(%{"command" => command, "timeout_s" => 1}, ctx) end)
+
+    assert {:ok, "\n[killed after 1s timeout]"} = Task.await(task, 5_000)
+    sleep = cwd |> Path.join("pid") |> File.read!() |> String.trim()
+    assert wait_for(fn -> not alive?(sleep) end)
+  end
+
+  @tag :tmp_dir
   test "rejects a bad timeout_s without running the command", %{tmp_dir: cwd} do
     ctx = %{session_id: "s", tool_call_id: "c", cwd: cwd}
 

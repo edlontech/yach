@@ -36,6 +36,7 @@ defmodule Yach.Session.Jobs do
   @kept_finished 20
   @buffer_limit 100_000
   @buffer_keep 50_000
+  @kill_delay 1_000
 
   @doc "Starts the background job manager, registered under the session id."
   def start_link(opts) do
@@ -356,8 +357,7 @@ defmodule Yach.Session.Jobs do
 
   defp stop(job, _state), do: stop_os_process(job)
 
-  # NOTE: processes that detach (setsid, nohup &) leave the tree and can survive,
-  # and a command that ignores SIGTERM keeps running while the job is :killed.
+  # NOTE: processes that detach (setsid, nohup &) leave the tree and can survive.
   defp stop_os_process(job) do
     kill_tree(job.os_pid)
     Port.close(job.port)
@@ -404,15 +404,28 @@ defmodule Yach.Session.Jobs do
     end
   end
 
-  @doc "Sends SIGTERM to `os_pid` and all its descendants."
+  @doc """
+  Sends SIGTERM to `os_pid` and all its descendants, then SIGKILL to the same
+  processes after #{@kill_delay}ms, so a command that ignores SIGTERM still
+  stops. Returns without waiting for the SIGKILL.
+  """
   @spec kill_tree(non_neg_integer() | nil) :: :ok
   def kill_tree(nil), do: :ok
 
+  # NOTE: a pid that exits and is reused by the OS within the delay gets SIGKILL.
   def kill_tree(os_pid) do
     pids = os_pid |> tree() |> Enum.map(&Integer.to_string/1)
-    System.cmd("kill", ["-TERM" | pids], stderr_to_stdout: true)
+    signal("-TERM", pids)
+
+    spawn(fn ->
+      Process.sleep(@kill_delay)
+      signal("-KILL", pids)
+    end)
+
     :ok
   end
+
+  defp signal(name, pids), do: System.cmd("kill", [name | pids], stderr_to_stdout: true)
 
   defp tree(os_pid) do
     {children, _status} = System.cmd("pgrep", ["-P", Integer.to_string(os_pid)])
