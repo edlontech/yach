@@ -47,10 +47,10 @@ defmodule Yach.Tools.Panel do
       name: "panel",
       description:
         "Panels are status boards the user watches above the input, shared by the whole " <>
-          "team. Use one for work the user will follow for a while (a test loop, a " <>
-          "migration, a review of many files). Keep active panels without a source current with set as you " <>
+          "team. Only define or activate a panel when the user asks for one; never create " <>
+          "one on your own. Keep active panels without a source current with set as you " <>
           "work; set replies with all current values. Use list after a resume or before " <>
-          "relying on a board a teammate maintains. When a task deserves a board, define a " <>
+          "relying on a board a teammate maintains. To create one, define a " <>
           "structure (name, title, instruction saying what to keep in it, fields with types " <>
           "text, number, status (ok|warn|fail|pending), progress ({current, total}), list " <>
           "(strings), gauge (0-100 percent), sparkline (non-negative integers, oldest " <>

@@ -63,6 +63,13 @@ defmodule Yach.Tools.PanelTest do
     assert description =~ "results never reach the model"
   end
 
+  test "the spec tells the model to create panels only when the user asks" do
+    %Sycophant.Tool{description: description} = Panel.spec()
+
+    assert description =~ "Only define or activate a panel when the user asks for one"
+    refute description =~ "deserves a board"
+  end
+
   test "the spec exposes an optional source with an exact call and polling interval" do
     %Sycophant.Tool{parameters: params} = Panel.spec()
 

@@ -3,6 +3,9 @@
 Panels are small status boards shown above the input while the model works. Think of a test board showing the suite status, the failure count and
 a progress bar, updated as the model fixes things.
 
+The model only defines or activates a panel when you ask for one. Once a
+panel is active, the model keeps it current as it works.
+
 Panels belong to the team: the root and all its agents read and update the
 same boards, and the root's client shows them.
 

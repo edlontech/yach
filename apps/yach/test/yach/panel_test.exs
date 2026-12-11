@@ -338,7 +338,7 @@ defmodule Yach.PanelTest do
     assert Panel.prompt([panel]) == """
            # Panels
 
-           Panels are status boards the user watches above the input, shared by the whole team. Keep active panels without a source current with the `panel` tool (`set`) as you work. Values are not listed here: read them with `panel list` after a resume or before relying on a board a teammate maintains. Define and activate a new panel when a task deserves a board.
+           Panels are status boards the user watches above the input, shared by the whole team. Keep active panels without a source current with the `panel` tool (`set`) as you work. Values are not listed here: read them with `panel list` after a resume or before relying on a board a teammate maintains. Define or activate a new panel only when the user asks for one.
 
            <active_panels>
            - test-board "Test board": Keep the latest mix test outcome here.
