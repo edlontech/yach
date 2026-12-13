@@ -786,6 +786,13 @@ defmodule YachTui.ModelTest do
       assert failed.notice =~ "s"
     end
 
+    test "/models refresh lists the models again and opens the picker", %{m: m} do
+      assert {:noreply, _, [:refresh_models]} = submit(m, "/models refresh")
+
+      {picked, []} = Model.effect_result(m, :refresh_models, @models)
+      assert {picked.focus, picked.picker.kind} == {:picker, :models}
+    end
+
     test "typing in the picker filters and backspace clears", %{m: m} do
       {picked, []} = Model.effect_result(m, {:open_picker, :models}, @models)
       {:noreply, picked, []} = Model.handle_key(picked, key("N", ["shift"]))

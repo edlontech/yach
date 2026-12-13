@@ -56,6 +56,10 @@ which version to set.
 ChatGPT plan models appear as `chatgpt:<model>`. A signed-in ChatGPT plan is
 also the default for the auto-mode reviewer (see [Permissions](permissions.md)).
 
+The account's model list is fetched at start and cached for ten minutes; an
+older list is shown at once and updated in the background. Signing in or out
+drops it. Run `/models refresh` to fetch it again before opening the picker.
+
 ## Retries
 
 Rate limits, server errors, timeouts and dropped connections are retried

@@ -105,7 +105,7 @@ Type `/` to see completions.
 
 | Command | What it does |
 |---|---|
-| `/models` | pick the session's model |
+| `/models` | pick the session's model; `/models refresh` lists ChatGPT plan models again first |
 | `/new` | fresh session, same model and directory |
 | `/sessions`, `/resume` | reopen a session from this project, or from any project |
 | `/fork` | branch a new session from an earlier message |

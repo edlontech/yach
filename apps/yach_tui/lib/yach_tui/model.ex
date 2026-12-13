@@ -173,6 +173,7 @@ defmodule YachTui.Model do
           :attach
           | {:prompt, String.t()}
           | :cancel
+          | :refresh_models
           | {:dequeue, String.t()}
           | {:open_picker,
              :sessions
@@ -598,6 +599,9 @@ defmodule YachTui.Model do
 
   defp result(m, {:open_picker, kind}, items) when is_list(items),
     do: {open_picker(m, kind, items), []}
+
+  defp result(m, :refresh_models, items) when is_list(items),
+    do: {open_picker(m, :models, items), []}
 
   defp result(m, {:open_picker, :skills}, {skills, stats}) when is_list(skills),
     do: {open_picker(m, :skills, {skills, stats}), []}
@@ -1652,6 +1656,7 @@ defmodule YachTui.Model do
     do: {m, [{:open_picker, {:project_sessions, m.cwd}}]}
 
   defp submit(m, _text, {:command, :models}), do: {m, [{:open_picker, :models}]}
+  defp submit(m, _text, {:command, :refresh_models}), do: {m, [:refresh_models]}
   defp submit(m, _text, {:command, :usage}), do: {m, [{:usage_report, :week}]}
   defp submit(m, _text, {:command, :thinking}), do: {toggle_reasoning(m), []}
   defp submit(m, _text, {:command, :agents}), do: {m, [{:open_picker, :agents}]}

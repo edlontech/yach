@@ -13,6 +13,7 @@ defmodule YachTui.CommandsTest do
 
   test "parses /models" do
     assert Commands.parse("/models") == {:command, :models}
+    assert Commands.parse("/models refresh") == {:command, :refresh_models}
   end
 
   test "parses /thinking" do

@@ -176,6 +176,7 @@ defmodule YachTui.App do
     do: Sessions.list(cwd: cwd)
 
   defp execute({:open_picker, :models}, _model), do: Yach.Models.available()
+  defp execute(:refresh_models, _model), do: Yach.Models.available(refresh: true)
   defp execute({:open_picker, :agents}, model), do: Yach.Team.roster(model.root_id)
   defp execute({:stop_agent, handle}, model), do: Yach.Team.stop(model.root_id, handle)
   defp execute(:agents_view, model), do: Yach.Team.roster(model.root_id)

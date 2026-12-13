@@ -243,6 +243,19 @@ defmodule Yach.Auth.ChatGPTTest do
     assert ChatGPT.models() == models
   end
 
+  test "refresh_models lists again despite a fresh cache and caches the result" do
+    reset_models_cache()
+    old = [%{slug: "gpt-5.4", display_name: "GPT-5.4"}]
+    new = [%{slug: "gpt-5.5", display_name: "GPT-5.5"}]
+    sign_in(credential("valid", 3600))
+    :sys.replace_state(ChatGPT, &Map.put(&1, :models, {System.monotonic_time(:millisecond), old}))
+
+    Mimic.expect(OpenAI, :list_models, 1, fn "valid" -> {:ok, new} end)
+
+    assert ChatGPT.refresh_models() == new
+    assert ChatGPT.models() == new
+  end
+
   test "a lease timeout is a refresh failure" do
     sign_in(credential("stale", 60))
 

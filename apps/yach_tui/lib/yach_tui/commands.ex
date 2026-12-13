@@ -13,7 +13,7 @@ defmodule YachTui.Commands do
     {"/sessions", :sessions, "pick a saved session of this project to resume"},
     {"/resume", :resume, "pick a session to resume"},
     {"/fork", :fork, "fork from an earlier message"},
-    {"/models", :models, "switch the model"},
+    {"/models", :models, "switch the model (or /models refresh)"},
     {"/usage", :usage, "show token and cost history"},
     {"/settings", :settings, "view or change settings (or /settings <key> <value>)"},
     {"/thinking", :thinking, "show or hide reasoning (Ctrl-T)"},
@@ -34,6 +34,7 @@ defmodule YachTui.Commands do
           | :resume
           | :fork
           | :models
+          | :refresh_models
           | :usage
           | {:settings, String.t()}
           | :thinking
@@ -54,6 +55,7 @@ defmodule YachTui.Commands do
   the trimmed remainder of the line. `/login` and `/settings` keep their
   trimmed remainder too, as `{:login, args}` and `{:settings, args}`, so a
   pasted redirect URL or a setting's new value reaches the Model.
+  `/models refresh` is `:refresh_models`.
   """
   @spec parse(String.t()) :: {:command, local()} | {:runtime, String.t(), String.t()} | :text
   def parse(input) do
@@ -72,6 +74,9 @@ defmodule YachTui.Commands do
     case List.keyfind(@commands, word, 0) do
       {_word, command, _description} when command in [:login, :settings] ->
         {:command, {command, args}}
+
+      {_word, :models, _description} when args == "refresh" ->
+        {:command, :refresh_models}
 
       {_word, command, _description} ->
         {:command, command}

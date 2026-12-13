@@ -13,9 +13,14 @@ defmodule Yach.Models do
 
   require Logger
 
-  @doc "Lists API-key models in LLMDB order, then eligible `chatgpt:` account models, then `claude:` plan models."
-  @spec available() :: [%{spec: String.t(), name: String.t()}]
-  def available do
+  @doc """
+  Lists API-key models in LLMDB order, then eligible `chatgpt:` account models, then `claude:` plan models.
+
+  With `refresh: true` the ChatGPT account models are listed again instead of
+  read from the cache.
+  """
+  @spec available(keyword()) :: [%{spec: String.t(), name: String.t()}]
+  def available(opts \\ []) do
     api_models =
       for provider <- LLMDB.providers(),
           configured?(provider.id),
@@ -25,7 +30,7 @@ defmodule Yach.Models do
         %{spec: "#{provider.id}:#{id}", name: model.name || id}
       end
 
-    api_models ++ chat_gpt_models() ++ claude_models()
+    api_models ++ chat_gpt_models(opts[:refresh]) ++ claude_models()
   end
 
   @doc """
@@ -53,8 +58,12 @@ defmodule Yach.Models do
     end
   end
 
-  defp chat_gpt_models do
-    if chat_gpt_plan?(), do: eligible_chat_gpt_models(), else: []
+  defp chat_gpt_models(refresh?) do
+    cond do
+      not chat_gpt_plan?() -> []
+      refresh? -> eligible_chat_gpt_models(ChatGPT.refresh_models())
+      true -> eligible_chat_gpt_models(ChatGPT.models())
+    end
   end
 
   defp chat_gpt_plan?, do: match?({:signed_in, %{plan_usage?: true}}, ChatGPT.status())
@@ -74,10 +83,10 @@ defmodule Yach.Models do
   defp candidates(provider),
     do: LLMDB.candidates(require: [chat: true, tools: true], scope: provider)
 
-  defp eligible_chat_gpt_models do
+  defp eligible_chat_gpt_models(models) do
     eligible = MapSet.new(candidates(:openai), fn {_provider, slug} -> slug end)
 
-    Enum.flat_map(ChatGPT.models(), fn %{slug: slug, display_name: name} ->
+    Enum.flat_map(models, fn %{slug: slug, display_name: name} ->
       if MapSet.member?(eligible, slug) do
         [%{spec: "chatgpt:" <> slug, name: name <> " (ChatGPT plan)"}]
       else

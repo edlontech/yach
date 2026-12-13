@@ -16,7 +16,7 @@ defmodule Yach.Auth.ChatGPT do
   Listing the account's models is a network call to OpenAI, so a successful
   listing is cached here for ten minutes; a login or logout drops it. The
   cache is warmed in the background at start so the model picker opens without
-  waiting on the network.
+  waiting on the network. `refresh_models/0` skips the cache.
 
   The host ID in the credential file identifies this installation to OpenAI. A
   Yach home copied to another machine reuses it; delete `~/.yach/auth/` on the
@@ -79,19 +79,23 @@ defmodule Yach.Auth.ChatGPT do
         models
 
       {:stale, models} ->
-        refresh_models()
+        Task.Supervisor.start_child(Yach.Auth.Tasks, &refresh_models/0)
         models
 
       :miss ->
-        fetch_models()
+        refresh_models()
     end
   catch
     :exit, _reason -> []
   end
 
-  defp refresh_models, do: Task.Supervisor.start_child(Yach.Auth.Tasks, &fetch_models/0)
-
-  defp fetch_models do
+  @doc """
+  Lists the account's models from OpenAI, skipping the cache, and caches a
+  successful listing. Returns `[]` with a warning when they cannot be listed;
+  a failure keeps the cached listing.
+  """
+  @spec refresh_models() :: [%{slug: String.t(), display_name: String.t()}]
+  def refresh_models do
     with {:ok, token} <- access_token(),
          {:ok, models} <- OpenAI.list_models(token) do
       GenServer.cast(__MODULE__, {:cache_models, models})

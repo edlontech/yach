@@ -26,6 +26,19 @@ defmodule Yach.ModelsChatGPTTest do
     refute Enum.any?(Models.available(), &String.starts_with?(&1.spec, "chatgpt:"))
   end
 
+  test "refresh: true lists account models again instead of reading the cache" do
+    Mimic.expect(Yach.Auth.ChatGPT, :status, fn -> {:signed_in, %{plan_usage?: true}} end)
+    Mimic.reject(Yach.Auth.ChatGPT, :models, 0)
+
+    Mimic.expect(Yach.Auth.ChatGPT, :refresh_models, fn ->
+      [%{slug: "gpt-4o", display_name: "GPT-4o"}]
+    end)
+
+    assert %{spec: "chatgpt:gpt-4o", name: "GPT-4o (ChatGPT plan)"} in Models.available(
+             refresh: true
+           )
+  end
+
   test "maps only ChatGPT specs to the OpenAI catalog" do
     assert Models.catalog_spec("chatgpt:x") == "openai:x"
     assert Models.catalog_spec("openai:x") == "openai:x"
