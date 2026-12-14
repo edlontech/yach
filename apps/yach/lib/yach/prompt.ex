@@ -84,7 +84,8 @@ defmodule Yach.Prompt do
 
   `opts[:identity]`, a `%{handle: _, parent: _}` map given to agent
   sessions, adds a paragraph right after `base` naming the agent and the
-  parent its final messages are returned to.
+  parent its final messages are returned to. `opts[:agent_tools]` supplies
+  the agent's tool allowlist for MCP guidance after shared instructions.
   """
   @spec system(
           String.t() | nil,
@@ -93,6 +94,7 @@ defmodule Yach.Prompt do
           [{Path.t(), String.t()}],
           [String.t()],
           catalog: [Yach.Agent.t()],
+          agent_tools: [String.t()],
           identity: %{handle: String.t(), parent: String.t()} | nil,
           panels: String.t(),
           memories: String.t()
@@ -104,6 +106,7 @@ defmodule Yach.Prompt do
       identity(opts[:identity]) <>
       codemode(tools) <>
       instructions(instructions) <>
+      mcp_access(opts[:agent_tools], tools) <>
       skills(skills, tools) <>
       catalog(Keyword.get(opts, :catalog, [])) <>
       section(Keyword.get(opts, :panels, "")) <> section(Keyword.get(opts, :memories, ""))
@@ -190,6 +193,34 @@ defmodule Yach.Prompt do
   defp identity(%{handle: handle, parent: parent}) do
     "\n\nYou are `#{handle}`, spawned by `#{parent}`. " <>
       "Your final message of each task is returned to your parent."
+  end
+
+  defp mcp_access(nil, _tools), do: ""
+
+  defp mcp_access(patterns, tools) do
+    if "mcp" in tools and "*" not in patterns do
+      calls =
+        for pattern <- patterns,
+            String.contains?(pattern, ["__", "*"]),
+            not String.starts_with?(pattern, "a2a__"),
+            do: pattern
+
+      section("""
+      # MCP access
+
+      #{mcp_limit(calls)} Skip unavailable checks even when required by instructions or skills. \
+      Use evidence from your parent and report what you cannot verify.
+      """)
+    else
+      ""
+    end
+  end
+
+  defp mcp_limit([]), do: "Discovery only: do not call MCP tools."
+
+  defp mcp_limit(calls) do
+    "Only call MCP tools matching #{JSON.encode!(calls)} (* is a wildcard). " <>
+      "Search results do not grant access."
   end
 
   defp skills([], _tools), do: ""

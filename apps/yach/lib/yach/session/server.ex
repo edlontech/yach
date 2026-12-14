@@ -1606,7 +1606,11 @@ defmodule Yach.Session.Server do
         allowed -> Enum.filter(Yach.Agents.list(session.cwd), &(&1.name in allowed))
       end
 
-    [catalog: catalog, identity: %{handle: session.handle, parent: parent.handle || "root"}]
+    [
+      catalog: catalog,
+      identity: %{handle: session.handle, parent: parent.handle || "root"},
+      agent_tools: Map.fetch!(session.agent_config, "tools")
+    ]
   end
 
   defp join_prompt(parts) do

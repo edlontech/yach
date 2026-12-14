@@ -86,6 +86,12 @@ agent send to and cancel tasks of that [A2A agent](a2a.md) and keeps the `a2a`
 tool usable for listing agents, reading cards and fetching tasks. The `agents` tool is always available, but an
 empty `allowed_subagents` still forbids spawning.
 
+When a child has restricted MCP access, its prompt explains which calls the
+allowlist permits. Search results can include other tools. Pass any evidence
+the child cannot collect itself in the task, such as a verified project ID and
+index freshness. The child is told to skip unavailable checks and report what
+it could not verify.
+
 ## The agents tool
 
 The model coordinates the team with the `agents` tool:

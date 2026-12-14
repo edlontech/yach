@@ -270,6 +270,28 @@ defmodule Yach.Session.AgentSessionTest do
       refute system =~ "<name>writer</name>"
     end
 
+    test "an agent sees its MCP call limits after shared startup instructions", %{tmp_dir: cwd} do
+      File.write!(Path.join(cwd, "AGENTS.md"), "Start with graph__index_status.")
+      proxy = Yach.Tool.Entry.from_module(Yach.Tools.MCP)
+
+      Mimic.stub(Yach.Plugins, :snapshot, fn cwd ->
+        {:ok, snapshot} = Mimic.call_original(Yach.Plugins, :snapshot, [cwd])
+        {:ok, %{snapshot | tools: snapshot.tools ++ [proxy]}}
+      end)
+
+      tools = ["read", "graph__search", "docs__*", "a2a__other"]
+      child = start_agent(start_root(cwd), :fresh, agent(tools: tools))
+      system = system_prompt(child.id)
+
+      assert [instructions, limits] = String.split(system, "# MCP access")
+      assert instructions =~ "Start with graph__index_status."
+      assert limits =~ "graph__search"
+      assert limits =~ "docs__*"
+      refute limits =~ "a2a__other"
+      refute limits =~ "graph__index_status"
+      assert limits =~ "parent"
+    end
+
     test "an agent without allowed subagents has no agent listing", %{tmp_dir: cwd} do
       child = start_agent(start_root(cwd), :fresh, agent(allowed_subagents: []))
       system = system_prompt(child.id)

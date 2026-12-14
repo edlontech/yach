@@ -105,6 +105,20 @@ defmodule Yach.PromptTest do
                  "Your final message of each task is returned to your parent."
     end
 
+    test "the MCP proxy alone allows discovery but no calls" do
+      text = Prompt.system("base", "/work", [], [], ["mcp"], agent_tools: ["read", "mcp"])
+      assert text =~ "Discovery only"
+      assert text =~ "do not call"
+    end
+
+    test "does not add MCP call limits for roots, unrestricted agents or an absent proxy" do
+      refute Prompt.system("base", "/work", [], [], ["mcp"]) =~ "# MCP access"
+      refute Prompt.system("base", "/work", [], [], ["mcp"], agent_tools: ["*"]) =~ "# MCP access"
+
+      refute Prompt.system("base", "/work", [], [], [], agent_tools: ["docs__*"]) =~
+               "# MCP access"
+    end
+
     test "appends the panels section verbatim after the agents catalog when given" do
       panels = "# Panels\n\nKeep them current.\n\n<active_panels>\n- a\n</active_panels>\n"
       text = Prompt.system("base", "/work", [], [], [], catalog: [@agent], panels: panels)
