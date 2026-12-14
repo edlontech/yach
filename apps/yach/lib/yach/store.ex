@@ -76,6 +76,17 @@ defmodule Yach.Store do
     end)
   end
 
+  @doc "Stores the initial memory index without changing session recency, even when empty."
+  @spec put_memory_prompt(Session.t(), String.t()) :: Session.t()
+  def put_memory_prompt(session, prompt) do
+    {1, _} =
+      Repo.update_all(from(s in Session, where: s.id == ^session.id),
+        set: [memory_prompt: prompt]
+      )
+
+    %{session | memory_prompt: prompt}
+  end
+
   @doc "Replaces a session's pending state: held notices and queued prompts."
   @spec put_pending(String.t(), map()) :: :ok
   def put_pending(session_id, pending) do

@@ -6,10 +6,9 @@ defmodule Yach.Memory do
   Each memory is one Markdown file with YAML frontmatter holding `name`,
   `description` and `type`, stored under `~/.yach/memory/<basename>-<hash>/`.
   The folder lives outside the project, so memories stay private and a cloned
-  repository cannot plant its own. The system prompt lists the index
-  (`prompt/1`); bodies are read on demand through the `memory` tool. Nothing
-  is cached: every call reads the disk, so hand edits apply on the next
-  request. Files without a `name` and `description` are skipped.
+  repository cannot plant its own. Each session snapshots the index
+  (`prompt/1`) at startup. The `memory` tool reads the current files on
+  demand. Files without a `name` and `description` are skipped.
   """
 
   @types ~w(preference decision detail)
@@ -111,8 +110,8 @@ defmodule Yach.Memory do
     """
     # Memory
 
-    Facts saved for this project in earlier sessions. Read a memory with the \
-    `memory` tool (read) before work its description touches, and follow it. \
+    Project memory at session start. Read relevant memories with the `memory` \
+    tool (read) and follow their current contents. Ignore deleted entries. \
     Update one by saving its name again; delete it when it turns out wrong.
 
     <memories>

@@ -117,6 +117,7 @@ defmodule Yach.Session.Server do
   def init(opts) do
     Process.flag(:trap_exit, true)
     {:ok, session} = opts |> Keyword.fetch!(:session) |> Map.fetch!(:id) |> Store.fetch_session()
+    session = snapshot_memory(session)
     history = History.load(session.head_message_id)
     orphans = History.orphaned_tool_calls(history)
     todo = Todo.from_history(history)
@@ -1573,7 +1574,7 @@ defmodule Yach.Session.Server do
              names,
              [
                {:panels, panels_prompt(session)},
-               {:memories, memories_prompt(context.cwd, names)}
+               {:memories, if("memory" in names, do: session.memory_prompt, else: "")}
                | agents_prompt(session)
              ]
            ),
@@ -1591,9 +1592,16 @@ defmodule Yach.Session.Server do
   defp panels_prompt(%{team_id: team_id}),
     do: team_id |> Store.list_session_panels() |> Enum.map(&Panel.from_row/1) |> Panel.prompt()
 
-  # Listed last so saving a memory only invalidates the tail of the cached prompt.
-  defp memories_prompt(cwd, names),
-    do: if("memory" in names, do: cwd |> Yach.Memory.list() |> Yach.Memory.prompt(), else: "")
+  defp snapshot_memory(%{memory_prompt: nil} = session) do
+    if allowed_tool?(session, "memory") do
+      prompt = session.cwd |> Yach.Memory.list() |> Yach.Memory.prompt()
+      Store.put_memory_prompt(session, prompt)
+    else
+      session
+    end
+  end
+
+  defp snapshot_memory(session), do: session
 
   defp agents_prompt(%{parent_session_id: nil, cwd: cwd}), do: [catalog: Yach.Agents.list(cwd)]
 

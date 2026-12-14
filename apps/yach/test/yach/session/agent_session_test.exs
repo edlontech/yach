@@ -270,6 +270,42 @@ defmodule Yach.Session.AgentSessionTest do
       refute system =~ "<name>writer</name>"
     end
 
+    test "each agent with memory access gets its own starting index", %{tmp_dir: cwd} do
+      on_exit(fn -> File.rm_rf!(Yach.Memory.dir(cwd)) end)
+      root = start_root(cwd)
+      {:ok, _} = Yach.Memory.save(cwd, "style", "Short commits", "preference", "One line.")
+
+      child = start_agent(root, :fresh, agent(tools: ["memory"]))
+      {:ok, _} = Yach.Memory.save(cwd, "style", "Long commits", "preference", "More detail.")
+      system = system_prompt(child.id)
+      assert system =~ "Short commits"
+      refute system =~ "Long commits"
+      assert {:ok, current} = Yach.Memory.read(cwd, "style")
+      assert current =~ "More detail."
+    end
+
+    test "deleting a memory leaves the resumed session's starting index intact", %{tmp_dir: cwd} do
+      on_exit(fn -> File.rm_rf!(Yach.Memory.dir(cwd)) end)
+      {:ok, _} = Yach.Memory.save(cwd, "style", "Short commits", "preference", "One line.")
+      root = start_root(cwd)
+      system = system_prompt(root.id)
+      assert system =~ "Short commits"
+      :ok = Sessions.stop(root.id)
+      :ok = Yach.Memory.delete(cwd, "style")
+      {:ok, _} = Sessions.resume(root.id)
+      assert system_prompt(root.id) == system
+      assert {:error, _} = Yach.Memory.read(cwd, "style")
+    end
+
+    test "an agent without the memory tool gets no project index", %{tmp_dir: cwd} do
+      on_exit(fn -> File.rm_rf!(Yach.Memory.dir(cwd)) end)
+      {:ok, _} = Yach.Memory.save(cwd, "style", "Short commits", "preference", "One line.")
+      root = start_root(cwd)
+      assert system_prompt(root.id) =~ "Short commits"
+      child = start_agent(root, :fresh)
+      refute system_prompt(child.id) =~ "Short commits"
+    end
+
     test "an agent sees its MCP call limits after shared startup instructions", %{tmp_dir: cwd} do
       File.write!(Path.join(cwd, "AGENTS.md"), "Start with graph__index_status.")
       proxy = Yach.Tool.Entry.from_module(Yach.Tools.MCP)

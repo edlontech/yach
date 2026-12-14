@@ -15,6 +15,7 @@ defmodule Yach.Store.Session do
     field :permission_mode, :string
     field :reasoning_effort, :string
     field :system_prompt, :string
+    field :memory_prompt, :string
     field :cwd, :string
     field :head_message_id, :string
     field :pending, :map
