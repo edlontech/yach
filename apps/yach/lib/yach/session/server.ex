@@ -2014,9 +2014,13 @@ defmodule Yach.Session.Server do
       {:keep_state, hold_images(data, effective, images), actions}
     else
       {data, actions} = interrupt_children(data, call.id, actions)
-      {nested_calls, nested_audit} = Map.pop(data.nested_audit, call.id, [])
+      {nested_calls, nested_audit} = Map.pop(data.nested_audit, call.id, {[], 0})
+      message = tool_result_message(call, result, audit_metadata)
 
-      audit_metadata = put_nested_calls(audit_metadata, nested_calls)
+      message =
+        if name == "codemode" and effective.arguments["background"] != true,
+          do: put_codemode_audit(message, nested_calls, message.content),
+          else: message
 
       data =
         persist(
@@ -2025,7 +2029,7 @@ defmodule Yach.Session.Server do
             | nested_audit: nested_audit,
               batch: data.batch ++ [batch_entry(effective, result)]
           },
-          tool_result_message(call, result, audit_metadata),
+          message,
           false
         )
 
@@ -2088,7 +2092,11 @@ defmodule Yach.Session.Server do
 
     GenServer.reply(from, reply)
     entry = %{"id" => call.id, "tool" => call.name, "status" => status, "policy" => policy}
-    audit = Map.update(data.nested_audit, parent, [entry], &(&1 ++ [entry]))
+    {calls, bytes} = Map.get(data.nested_audit, parent, {[], 0})
+
+    audit =
+      Map.put(data.nested_audit, parent, {[entry | calls], bytes + byte_size(elem(reply, 1))})
+
     %{data | nested: nested, nested_audit: audit}
   end
 
@@ -2984,7 +2992,7 @@ defmodule Yach.Session.Server do
 
   defp hold_job_notice(data, job) do
     {data, actions} = interrupt_children(data, job.id, [])
-    {nested_calls, nested_audit} = Map.pop(data.nested_audit, job.id, [])
+    {nested_calls, nested_audit} = Map.pop(data.nested_audit, job.id, {[], 0})
 
     data = %{
       data
@@ -3000,11 +3008,14 @@ defmodule Yach.Session.Server do
     status = Jobs.status_text(job.status)
     truncated = if job.truncated?, do: "[output truncated]\n", else: ""
 
-    text =
-      "[job #{job.id} finished: #{status}]\n" <> truncated <> Output.tail(job.output)
-
+    output = Output.tail(job.output)
+    text = "[job #{job.id} finished: #{status}]\n" <> truncated <> output
     meta = %{"id" => job.id, "kind" => Atom.to_string(job.kind), "status" => status}
-    %{Sycophant.Message.user(text) | metadata: put_nested_calls(%{"job" => meta}, nested_calls)}
+    notice = %{Sycophant.Message.user(text) | metadata: %{"job" => meta}}
+
+    if job.kind == :codemode,
+      do: put_codemode_audit(notice, nested_calls, output),
+      else: notice
   end
 
   defp agent_notice(%{handle: handle, status: status, text: text}) do
@@ -3019,8 +3030,12 @@ defmodule Yach.Session.Server do
     %{Sycophant.Message.user("[#{prefix} from #{from}]\n#{text}") | metadata: meta}
   end
 
-  defp put_nested_calls(metadata, []), do: metadata
-  defp put_nested_calls(metadata, calls), do: Map.put(metadata, "nested_calls", calls)
+  defp put_codemode_audit(message, {calls, bytes}, output) do
+    sizes = %{"nested_bytes" => bytes, "output_bytes" => byte_size(output)}
+    meta = Map.put(message.metadata, "codemode", sizes)
+    meta = if calls == [], do: meta, else: Map.put(meta, "nested_calls", Enum.reverse(calls))
+    %{message | metadata: meta}
+  end
 
   defp vcs_segment(vcs) do
     case Yach.VCS.badge(vcs) do

@@ -118,6 +118,21 @@ defmodule Yach.Session.CodemodeTest do
   end
 
   @tag :tmp_dir
+  test "measures nested reply bytes and final output without adding them to the text", %{
+    tmp_dir: cwd
+  } do
+    File.write!(Path.join(cwd, "a"), "éé")
+    File.write!(Path.join(cwd, "b"), "abc")
+    code = ~S|length(Tools.many([{"read", %{"path" => "a"}}, {"read", %{"path" => "b"}}]))|
+    id = script_turn(code, cwd)
+    assert_receive %Yach.Event{type: :turn_finished}, 2_000
+
+    [result] = for %{message: %{role: :tool_result} = m} <- Session.history(id), do: m
+    assert result.content == "=> 2"
+    assert result.metadata["codemode"] == %{"nested_bytes" => 7, "output_bytes" => 4}
+  end
+
+  @tag :tmp_dir
   test "a nested call that needs permission asks the user and records the decision", %{
     tmp_dir: cwd
   } do

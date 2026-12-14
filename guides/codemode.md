@@ -36,8 +36,16 @@ Tools.many([{"read", %{"path" => "a.ex"}}, {"read", %{"path" => "b.ex"}}])
 # returns {:ok, text} or {:error, message} per call, in order
 ```
 
-The model gets the script's stdout followed by `=> <last value>`, capped like
-`bash` output. The script also receives only what each nested tool returns:
+The model gets the script's stdout followed by `=> <last value>`. Two limits
+can shorten the result:
+
+- `[last value abbreviated ...]` means Yach detected the sandbox's ellipsis in
+  the displayed value. Compute counts inside the script or use `IO.puts` to
+  print the slice you need.
+- `[output truncated ...]` means Yach kept only the tail of the combined
+  output. The configured byte limit applies even to a single long line.
+
+The script also receives only what each nested tool returns:
 `read` can return one page and `bash` can return just the tail. For an exact
 count, follow every page or count in the command itself.
 
@@ -50,6 +58,19 @@ reaches the model as it would from a direct call.
 
 Only the script's own result is saved; its nested calls are listed in that
 result's `metadata["nested_calls"]`.
+
+`metadata["codemode"]` records two byte counts on the script result, or on
+the completion notice for a background job:
+
+- `nested_bytes`: total text bytes in nested replies, including errors, after
+  each tool's own output limits. Images are not counted.
+- `output_bytes`: bytes of the formatted script output, including any
+  truncation notice, without the background job header.
+
+For example, 10,000 nested bytes and 500 output bytes mean the script returned
+95% less text. This measures text volume, not token savings. It excludes the
+script source and doesn't account for caching. No nested output is stored for
+these counters.
 
 A script can also run in the background; see
 [Background Jobs](background-jobs.md).

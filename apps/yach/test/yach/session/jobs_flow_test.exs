@@ -474,6 +474,7 @@ defmodule Yach.Session.JobsFlowTest do
 
     assert notice.content == ~s|[job j1 finished: exit 0]\n=> "nested\\n"|
     assert [%{"tool" => "bash", "status" => "ok"}] = notice.metadata["nested_calls"]
+    assert notice.metadata["codemode"] == %{"nested_bytes" => 7, "output_bytes" => 13}
     assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}
   end
 

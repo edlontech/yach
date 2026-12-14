@@ -109,9 +109,32 @@ defmodule Yach.Tools.Codemode do
       "def many(calls), do: Yach.Codemode.Bridge.many(#{inspect(token)}, calls) end; "
   end
 
-  defp format(%Dune.Success{stdio: stdio, inspected: inspected}),
-    do: {:ok, Output.tail(stdio <> "=> " <> inspected)}
+  # Dune exposes no truncation flag. Skip quoted text and match Inspect's bare ellipsis.
+  @abbreviated ~r/"(?:[^"\\]++|\\.)*+"(*SKIP)(*F)|(?:^|[ \[{<])\.\.\.(?:$|[,\]}>])/
+
+  defp format(%Dune.Success{stdio: stdio, inspected: inspected}) do
+    note =
+      if Regex.match?(@abbreviated, inspected),
+        do: "\n[last value abbreviated by the sandbox; aggregate or print a smaller slice]",
+        else: ""
+
+    {:ok, bounded_output(stdio <> "=> " <> inspected <> note)}
+  end
 
   defp format(%Dune.Failure{type: type, message: message, stdio: stdio}),
-    do: {:error, Output.tail(stdio <> "Script failed (#{type}): #{message}")}
+    do: {:error, bounded_output(stdio <> "Script failed (#{type}): #{message}")}
+
+  # Output.tail keeps the last line whole, even when it exceeds the byte limit.
+  defp bounded_output(text) do
+    output = Output.tail(text)
+    {_, limit} = Output.limits()
+
+    if byte_size(output) > limit do
+      note = String.byte_slice("[output truncated: showing tail only]\n…", 0, limit)
+      room = limit - byte_size(note)
+      note <> String.byte_slice(output, -room, room)
+    else
+      output
+    end
+  end
 end

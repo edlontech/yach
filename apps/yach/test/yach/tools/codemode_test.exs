@@ -110,6 +110,28 @@ defmodule Yach.Tools.CodemodeTest do
     assert message =~ "nofile:2"
   end
 
+  test "marks shortened last values, not literal ellipses or printed text", %{ctx: ctx} do
+    for code <- [
+          ~S|String.duplicate("x", 6000)|,
+          ~S|Enum.to_list(1..2000)|,
+          ~S|%{"data" => [String.duplicate("é", 6000)]}|
+        ] do
+      assert {:ok, out} = Codemode.call(%{"code" => code}, ctx)
+      assert out =~ "[last value abbreviated"
+    end
+
+    assert {:ok, out} = Codemode.call(%{"code" => ~S|IO.puts("..."); ["a, ...]", "..."]|}, ctx)
+    assert out == "...\n=> [\"a, ...]\", \"...\"]"
+  end
+
+  test "a single oversized last value cannot bypass the output limit", %{ctx: ctx} do
+    code = ~S|List.duplicate(String.duplicate("é", 1000), 40)|
+    assert {:ok, out} = Codemode.call(%{"code" => code}, ctx)
+    assert byte_size(out) < 50_000
+    assert String.valid?(out)
+    assert out =~ "[output truncated"
+  end
+
   test "keeps only the tail of long output", %{ctx: ctx} do
     assert {:ok, out} = Codemode.call(%{"code" => "Enum.each(1..2500, &IO.puts/1)"}, ctx)
     assert String.starts_with?(out, "[output truncated: showing last 2000 of 2501 lines]\n502\n")
