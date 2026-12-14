@@ -86,6 +86,10 @@ agent send to and cancel tasks of that [A2A agent](a2a.md) and keeps the `a2a`
 tool usable for listing agents, reading cards and fetching tasks. The `agents` tool is always available, but an
 empty `allowed_subagents` still forbids spawning.
 
+Children with the `skill` tool get skill names and descriptions at startup.
+Loading a skill by name returns its path and folder. Children without that tool
+keep paths in the listing so they can use `read` when available.
+
 When a child has restricted MCP access, its prompt explains which calls the
 allowlist permits. Search results can include other tools. Pass any evidence
 the child cannot collect itself in the task, such as a verified project ID and

@@ -105,6 +105,21 @@ defmodule Yach.PromptTest do
                  "Your final message of each task is returned to your parent."
     end
 
+    test "only children that can load skills by name omit skill locations" do
+      child = [identity: %{handle: "reviewer-1", parent: "root"}]
+      skill = %{@skill | description: "Review <code> & tests"}
+      text = Prompt.system("base", "/work", [skill], [], ["read", "skill"], child)
+
+      assert text =~ "load it with the `skill` tool"
+      assert text =~ "<name>elixir</name>"
+      assert text =~ "<description>Review &lt;code&gt; &amp; tests</description>"
+      refute text =~ "<location>"
+      refute text =~ skill.path
+
+      assert Prompt.system("base", "/work", [skill], [], ["read"], child) =~ skill.path
+      assert Prompt.system("base", "/work", [skill], [], ["skill"]) =~ skill.path
+    end
+
     test "the MCP proxy alone allows discovery but no calls" do
       text = Prompt.system("base", "/work", [], [], ["mcp"], agent_tools: ["read", "mcp"])
       assert text =~ "Discovery only"

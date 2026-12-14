@@ -86,6 +86,7 @@ defmodule Yach.Prompt do
   sessions, adds a paragraph right after `base` naming the agent and the
   parent its final messages are returned to. `opts[:agent_tools]` supplies
   the agent's tool allowlist for MCP guidance after shared instructions.
+  Agents with the `skill` tool get skill paths on load rather than in the listing.
   """
   @spec system(
           String.t() | nil,
@@ -107,7 +108,7 @@ defmodule Yach.Prompt do
       codemode(tools) <>
       instructions(instructions) <>
       mcp_access(opts[:agent_tools], tools) <>
-      skills(skills, tools) <>
+      skills(skills, tools, opts[:identity]) <>
       catalog(Keyword.get(opts, :catalog, [])) <>
       section(Keyword.get(opts, :panels, "")) <> section(Keyword.get(opts, :memories, ""))
   end
@@ -223,11 +224,12 @@ defmodule Yach.Prompt do
       "Search results do not grant access."
   end
 
-  defp skills([], _tools), do: ""
+  defp skills([], _tools, _identity), do: ""
 
-  defp skills(skills, tools) do
-    intro = if "skill" in tools, do: @skills_tool_intro, else: @skills_intro
-    "\n\n" <> intro <> "\n" <> listing(skills)
+  defp skills(skills, tools, identity) do
+    by_name? = "skill" in tools
+    intro = if by_name?, do: @skills_tool_intro, else: @skills_intro
+    "\n\n" <> intro <> "\n" <> listing(skills, is_nil(identity) or not by_name?)
   end
 
   defp catalog([]), do: ""
@@ -249,14 +251,15 @@ defmodule Yach.Prompt do
   defp section(""), do: ""
   defp section(text), do: "\n\n" <> String.trim_trailing(text)
 
-  defp listing(skills) do
+  defp listing(skills, include_paths?) do
     entries =
       Enum.map_join(skills, "\n", fn skill ->
+        location = if include_paths?, do: "\n    <location>#{skill.path}</location>", else: ""
+
         """
           <skill>
             <name>#{escape(skill.name)}</name>
-            <description>#{escape(skill.description)}</description>
-            <location>#{skill.path}</location>
+            <description>#{escape(skill.description)}</description>#{location}
           </skill>\
         """
       end)
