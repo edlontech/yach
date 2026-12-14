@@ -8,6 +8,22 @@ defmodule Yach.Permissions.ReviewerTest do
     :ok
   end
 
+  test "falls back without requesting a verdict when user instructions exceed 128 KiB" do
+    prompt = %{message: Sycophant.Message.user(String.duplicate("é", 32_768))}
+    context = %{cwd: File.cwd!(), model: "fake:m", history: [prompt, prompt]}
+    owner = self()
+
+    Mimic.stub(Yach.Provider, :request, fn _, _, _, _, _ ->
+      send(owner, :requested)
+      {:ok, Sycophant.Message.assistant(~s|{"outcome":"allow"}|)}
+    end)
+
+    assert {:error, :instructions_too_large} =
+             Reviewer.review(%{tool: "bash", arguments: %{}}, context, 1_000)
+
+    refute_received :requested
+  end
+
   test "provider verdicts, read-only rounds, failures and timeout" do
     context = %{cwd: File.cwd!(), model: "fake:m", history: []}
     action = %{tool: "bash", arguments: %{"command" => "ls"}}

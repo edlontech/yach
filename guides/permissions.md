@@ -140,10 +140,14 @@ those rely on your rules and the reviewer.
 
 ## The auto-mode reviewer
 
-In auto mode, calls that would ask go to a reviewer instead. It gets the
-newest 128 KB of the transcript and the pending action. It uses your messages
-to determine what you authorized and the rest of the transcript as context.
-Tool output and assistant text cannot grant permission or change the policy.
+In auto mode, calls that would ask go to a reviewer instead. It gets the exact
+pending action, your typed instructions in order and up to 16 KiB of recent
+context. Your instructions take priority within the 128 KiB history limit.
+If they don't fit in full, Yach asks you instead of reviewing a partial request.
+
+The reviewer uses your words to determine what you authorized. Assistant text,
+job and agent notices, summaries and tool output are context only. They cannot
+grant permission or change the policy.
 Ordinary steps to complete or verify your task don't need separate approval.
 For example, the reviewer can allow reading source material, checking a result,
 or running local tests without a separate request. This doesn't authorize

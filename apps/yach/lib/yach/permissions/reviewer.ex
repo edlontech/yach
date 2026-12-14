@@ -37,11 +37,12 @@ defmodule Yach.Permissions.Reviewer do
             else: Application.app_dir(:yach, "priv/permissions/auto_review.md")
 
         with {:ok, system} <- File.read(path),
-             {:ok, read} <- Yach.Tool.Registry.lookup("read") do
+             {:ok, read} <- Yach.Tool.Registry.lookup("read"),
+             transcript when is_binary(transcript) <- Transcript.compact(history, action) do
           loop(
             model,
             with_notes(system, Notes.recent(cwd)),
-            [Sycophant.Message.user(Transcript.compact(history, action))],
+            [Sycophant.Message.user(transcript)],
             read,
             %{cwd: cwd, session_id: session_id},
             0

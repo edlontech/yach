@@ -7,36 +7,74 @@ defmodule Yach.Permissions.Transcript do
   user's request. The wrapper does not mark the whole transcript untrusted:
   reviewers then discount the user's own words and deny authorized steps.
   """
+  alias Yach.Session.History
+
   @item_limit 2_048
+  @evidence_budget 16_384
   @budget 131_072
   @marker "[truncated]"
 
-  @doc "Keeps the newest text, calls and results within a 128 KB history budget."
-  @spec compact([map()], %{tool: String.t(), arguments: map()}) :: String.t()
+  @doc "Keeps full typed prompts in order with up to 16 KiB of recent evidence."
+  @spec compact([map()], %{tool: String.t(), arguments: map()}) ::
+          String.t() | {:error, :instructions_too_large}
   def compact(history, action) do
-    {items, _} =
-      history
-      |> Enum.flat_map(fn %{message: message} -> render(message) end)
-      |> Enum.reverse()
-      |> Enum.reduce_while({[], 0}, fn item, {items, size} ->
-        cost = byte_size(item) + 1
+    {rows, remaining} = Enum.reduce(history, {[], @budget}, &reserve_prompt/2)
 
-        if size + cost <= @budget,
-          do: {:cont, {[item | items], size + cost}},
-          else: {:halt, {items, size}}
-      end)
+    if remaining < 0 do
+      {:error, :instructions_too_large}
+    else
+      {items, _} = Enum.reduce(rows, {[], min(remaining, @evidence_budget)}, &include_row/2)
 
-    "<transcript>\n" <>
-      Enum.join(items, "\n") <>
-      "\n</transcript>\n<action_under_review>\n" <>
-      JSON.encode!(action) <> "\n</action_under_review>"
+      "<transcript>\n" <>
+        Enum.join(items, "\n") <>
+        "\n</transcript>\n<action_under_review>\n" <>
+        JSON.encode!(action) <> "\n</action_under_review>"
+    end
   end
+
+  # Reserve instructions first, leaving evidence newest-first and unrendered.
+  defp reserve_prompt(row, {rows, remaining}) do
+    case typed_prompt(row) do
+      nil ->
+        {[row.message | rows], remaining}
+
+      text ->
+        prompt = indent("user: #{text}")
+        {[prompt | rows], remaining - byte_size(prompt) - 1}
+    end
+  end
+
+  defp typed_prompt(%{message: %{role: :user, metadata: meta, content: parts}})
+       when meta == %{} and is_list(parts),
+       do: text_content(parts)
+
+  defp typed_prompt(row), do: History.typed_prompt(row)
+
+  defp include_row(prompt, {items, remaining}) when is_binary(prompt),
+    do: {[prompt | items], remaining}
+
+  defp include_row(_message, {_, 0} = acc), do: acc
+
+  defp include_row(message, acc) do
+    message
+    |> render()
+    |> Enum.reverse()
+    |> Enum.reduce_while(acc, fn item, {items, remaining} ->
+      cost = byte_size(item) + 1
+
+      if cost <= remaining,
+        do: {:cont, {[item | items], remaining - cost}},
+        else: {:halt, {items, 0}}
+    end)
+  end
+
+  defp render(%{role: :user} = notice), do: render(%{notice | role: :tool_result})
 
   defp render(message) do
     content = text_content(message.content)
 
     text =
-      if message.role in [:user, :assistant, :tool_result] and content != "",
+      if message.role in [:assistant, :tool_result] and content != "",
         do: [entry("#{message.role}: #{content}")],
         else: []
 
@@ -47,7 +85,8 @@ defmodule Yach.Permissions.Transcript do
     text ++ calls
   end
 
-  defp entry(text), do: text |> String.replace(~r/\R/u, "\n  ") |> truncate()
+  defp entry(text), do: text |> indent() |> truncate()
+  defp indent(text), do: String.replace(text, ~r/\R/u, "\n  ")
 
   defp text_content(text) when is_binary(text), do: text
 
