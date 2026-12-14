@@ -34,6 +34,32 @@ You will see the `read` and `edit` tool calls in the transcript, and the diff
 panel on the right shows the change. By default Yach asks before running shell
 commands or writing outside the project; see [Permissions](permissions.md).
 
+## Searching and reading files
+
+With ripgrep (`rg`) on your `PATH`, Yach can use `search` without a shell.
+It searches a project file or directory for a regular expression and groups
+numbered results by file. For example, these arguments find up to 20 matching
+lines across Elixir files, with one line of context on each side:
+
+```json
+{"pattern":"defmodule", "path":"apps", "include":"*.ex", "context":1, "limit":20}
+```
+
+The default path is the project root. Directory searches respect ignore files,
+skip hidden entries and do not follow symlinks. `include` is a filename glob
+for directory searches only. The default limit is 100 matching lines. Context
+(0 to 10 lines) is marked with `-` instead of `:` and does not count as a match.
+
+`read` can show several sections of one text file in a single call:
+
+```json
+{"path":"mix.exs", "ranges":[{"start":1,"end":5},{"start":10,"end":15}], "line_numbers":true}
+```
+
+Ranges are inclusive, start at 1 and must be ordered without overlap. Use them
+instead of `offset` and `limit`. Both forms support optional `line_numbers`.
+All sections share one output budget.
+
 ## Install it on your PATH
 
 Build a single binary once and copy it onto your `PATH`, so `yach` works from

@@ -144,8 +144,8 @@ defmodule Yach.Prompt do
     rather than guessing. Show file paths clearly when working with files.
 
     <tools>
-    - read: read file contents; use it instead of cat, sed or head
-    - bash: run shell commands (ls, rg, find, mix, tests); output is truncated, so filter it
+    - read: read files or line ranges instead of cat, sed or head
+    - bash: run shell commands (mix, tests); prefer search when available for project text searches
     - jobs: list, read, wait for or kill background jobs
     - edit: precise text replacement; batch all changes to one file into a single call
     - write: create a new file or fully rewrite one

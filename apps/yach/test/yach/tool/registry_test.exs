@@ -75,6 +75,7 @@ defmodule Yach.Tool.RegistryTest do
                Yach.Tools.Memory,
                Yach.Tools.Panel,
                Yach.Tools.Read,
+               Yach.Tools.Search,
                Yach.Tools.Skill,
                Yach.Tools.Todo,
                Yach.Tools.Write
@@ -83,6 +84,6 @@ defmodule Yach.Tool.RegistryTest do
     assert {:ok, %Entry{dispatch: {Yach.Tools.Bash, :call, []}}} = Registry.lookup("bash")
 
     assert Enum.map(Registry.list(), & &1.spec.name) |> Enum.sort() ==
-             ~w(agents ask_user_question bash compact edit jobs memory panel read skill todo write)
+             ~w(agents ask_user_question bash compact edit jobs memory panel read search skill todo write)
   end
 end

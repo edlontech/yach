@@ -82,6 +82,12 @@ Depending on the call it may also have `command`, `compound`, `path` (resolved),
 `parent_agent` and `isolated`. Check optional attributes with
 `context has <attribute>` first.
 
+`search` has its own tool name and requires a separate entry in explicit agent
+allowlists. Its `context.path` is the resolved starting file or directory,
+not each file visited during a recursive search. The tool rejects targets
+outside the project. To restrict access to file contents, consider `search`
+as well as `read` and `bash` in your rules.
+
 To keep a tool away from one agent:
 
 ```cedar

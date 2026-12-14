@@ -33,6 +33,7 @@ defmodule Yach.Commands.ToolsTest do
                "memory",
                "panel",
                "read",
+               "search",
                "skill",
                "todo",
                "write"

@@ -1,5 +1,5 @@
 defmodule Yach.Permissions.Request do
-  @moduledoc "Converts effective tool calls to string-only Cedar requests and resolves write targets."
+  @moduledoc "Converts effective tool calls to string-only Cedar requests and resolves search and write targets."
   alias ExCedar.EntityUid
   alias Yach.A2A.Directory
   alias Yach.MCP.Catalog
@@ -58,14 +58,17 @@ defmodule Yach.Permissions.Request do
   defp attributes("bash", %{"command" => command}, _) when is_binary(command),
     do: %{"command" => command, "compound" => compound?(command)}
 
+  defp attributes("search", args, cwd) when not is_map_key(args, "path"),
+    do: attributes("search", %{"path" => "."}, cwd)
+
   defp attributes(tool, %{"path" => path}, cwd)
-       when tool in ["edit", "write"] and is_binary(path) do
+       when tool in ["edit", "write", "search"] and is_binary(path) do
     case Yach.Path.resolve(path, cwd) do
       {:ok, resolved} ->
         %{
           "path" => resolved,
           "inside_project" => Yach.Path.within?(resolved, resolved_root(cwd)),
-          "protected" => protected_path?(resolved, cwd)
+          "protected" => tool != "search" and protected_path?(resolved, cwd)
         }
 
       {:error, reason} ->
