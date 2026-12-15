@@ -4,7 +4,9 @@ defmodule Yach.MixProject do
   def project do
     [
       app: :yach,
+      # x-release-please-start-version
       version: "0.1.0",
+      # x-release-please-end
       build_path: "../../_build",
       config_path: "../../config/config.exs",
       deps_path: "../../deps",

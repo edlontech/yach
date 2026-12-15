@@ -1,0 +1,14 @@
+{
+  "bump-minor-pre-major": true,
+  "include-component-in-tag": true,
+  "separate-pull-requests": true,
+  "packages": {
+    ".": {
+      "release-type": "elixir",
+      "package-name": "yach",
+      "component": "yach",
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": ["apps/yach/mix.exs", "apps/yach_tui/mix.exs"]
+    }
+  }
+}
