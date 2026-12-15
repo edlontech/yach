@@ -18,6 +18,7 @@ defmodule Yach.Session.Server do
   alias Yach.Session.Compaction
   alias Yach.Session.History
   alias Yach.Session.Keepalive
+  alias Yach.Session.Progress
   alias Yach.Session.PubSub
   alias Yach.Session.Registry
   alias Yach.Store
@@ -84,6 +85,7 @@ defmodule Yach.Session.Server do
       hook_context: [],
       stop_hooks: 0,
       batch: [],
+      progress: [],
       halt: nil,
       turn_error: nil
     ]
@@ -287,6 +289,7 @@ defmodule Yach.Session.Server do
         stamps: %{},
         stop_hooks: 0,
         batch: [],
+        progress: [],
         halt: nil,
         turn_error: nil,
         compact_request: nil
@@ -2042,10 +2045,33 @@ defmodule Yach.Session.Server do
   end
 
   defp continue_turn(data, actions) do
-    cond do
-      turn_pending?(data) ->
-        {:keep_state, data, actions}
+    if turn_pending?(data) do
+      {:keep_state, data, actions}
+    else
+      finish_batch(observe_progress(data), actions)
+    end
+  end
 
+  defp observe_progress(%{images: [_ | _]} = data), do: %{data | progress: []}
+
+  defp observe_progress(data) do
+    {history, period} = Progress.observe(data.progress, data.batch, data.session.cwd)
+
+    if period do
+      errors = Enum.count(data.batch, &Map.has_key?(&1, "error"))
+
+      :telemetry.execute(
+        [:yach, :turn, :repeated_tools],
+        %{period: period, calls: length(data.batch), errors: errors},
+        %{session_id: data.session.id, turn_id: data.turn_id}
+      )
+    end
+
+    %{data | progress: history}
+  end
+
+  defp finish_batch(data, actions) do
+    cond do
       exhausted?(data) ->
         {:next_state, :idle, data,
          actions ++ [{:next_event, :internal, {:turn_finished, :budget_exhausted}}]}

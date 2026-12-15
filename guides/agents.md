@@ -160,6 +160,16 @@ from one request to the next.
 At `budget_warning` the agent is told to wrap up, and its final step runs
 without tools. Running out of turns marks its result partial.
 
+Within one turn, the runtime emits `[:yach, :turn, :repeated_tools]` when a
+sequence of one to four tool batches repeats with unchanged results. This is
+telemetry only: no calls are skipped and the model receives no warning. The
+measurements are `period` (in batches), `calls` and `errors` (in the latest
+batch). Metadata contains only `session_id` and `turn_id`.
+
+Parallel completion order and call IDs don't matter. Successful `read` calls
+match by expanded path and returned text, even if the requested range changed.
+Image results and explicit `jobs` or `agents` waits break the sequence.
+
 An agent that sits idle for its `idle_timeout` (the lower of its own value and
 `team.idle_timeout`) is stopped along with its descendants, unless one of
 them is still working or it has a running background job. The root never

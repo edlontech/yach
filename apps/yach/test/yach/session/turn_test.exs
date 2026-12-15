@@ -554,6 +554,49 @@ defmodule Yach.Session.TurnTest do
   end
 
   @tag :tmp_dir
+  test "unchanged batches emit counts without interrupting tools or crossing turns", %{
+    tmp_dir: cwd
+  } do
+    event = [:yach, :turn, :repeated_tools]
+    handler = Ecto.UUID.generate()
+    :ok = :telemetry.attach(handler, event, &__MODULE__.telemetry_event/4, self())
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    File.write!(Path.join(cwd, "a.txt"), "contents")
+    id = start_session(cwd: cwd)
+
+    for step <- [1, 2, :done, 3, :done] do
+      Mimic.expect(Sycophant, :generate_text, fn model, messages, _opts ->
+        if step == :done do
+          response(model, messages, "done")
+        else
+          calls =
+            for path <- ["a.txt", "missing"] do
+              %Sycophant.ToolCall{
+                id: "#{step}-#{path}",
+                name: "read",
+                arguments: %{"path" => path}
+              }
+            end
+
+          response(model, messages, nil, calls)
+        end
+      end)
+    end
+
+    assert :ok = Session.prompt(id, "first")
+    assert_receive %Yach.Event{type: :turn_started, data: %{turn_id: turn_id}}
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 2_000
+    assert_receive {:telemetry, ^event, metadata, counts}
+    assert metadata == %{session_id: id, turn_id: turn_id}
+    assert counts == %{period: 1, calls: 2, errors: 1}
+    assert Enum.count(Session.history(id), &(&1.message.role == :tool_result)) == 4
+    assert :ok = Session.prompt(id, "second")
+    assert_receive %Yach.Event{type: :turn_finished, data: %{outcome: :completed}}, 2_000
+    refute_received {:telemetry, ^event, _, _}
+  end
+
+  @tag :tmp_dir
   test "telemetry reports model and tool task exceptions", %{tmp_dir: cwd} do
     call = %Sycophant.ToolCall{
       id: "exception-call",
