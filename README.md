@@ -2,31 +2,11 @@
 
 Yach is a coding agent built on Elixir and OTP.
 
-Most coding agents tie the session to the terminal it runs in: close the
-window or crash the process and the work in flight is gone. In Yach a session
-is a supervised process in a headless runtime. The terminal client is just
-one subscriber to its events. If a session crashes, it restarts with its
-history, queued prompts and pending results, and the client picks up where
-it left off.
+Ermagherd! Another one? Why?
+
+Well, i want to :D
 
 > Yach is in active development. Expect rough edges and breaking changes.
-
-## What you get
-
-- **Your models, your way.** Anthropic and OpenAI with API keys, or sign in
-  with a ChatGPT or Claude Pro/Max plan.
-- **Sessions you can come back to.** Resume, continue or fork any session.
-  Everything is stored in SQLite under `~/.yach`.
-- **Agents.** Spawn sessions that work in parallel, message each other and
-  report back, with limits so they cannot run away.
-- **Permissions you can read.** Cedar rules, three modes (ask, auto with a
-  reviewer model, yolo) and protected config files.
-- **Tools that stay out of the way.** MCP servers (with OAuth), background
-  jobs, and an optional Elixir scripting tool for chaining calls.
-- **Plugins in Elixir.** Tools, slash commands, hooks and listeners, each
-  plugin running on its own BEAM node.
-- **The usual comforts.** Skills, `AGENTS.md`, a live diff panel, task lists,
-  status panels, vim keys, and token and cost history.
 
 ## Quick start
 
@@ -36,7 +16,6 @@ You need Elixir 1.20.
 git clone https://github.com/edlontech/yach.git
 cd yach
 mix deps.get
-export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY, or run /login once inside
 mix yach
 ```
 
@@ -89,11 +68,3 @@ events and send input back, so another client could drive the same sessions.
 mix test                        # default suite, no network
 mix format --check-formatted
 mix docs                        # API docs and guides in doc/
-```
-
-Integration tests call real, paid provider APIs and are skipped for providers
-without a key:
-
-```sh
-ANTHROPIC_API_KEY=... OPENAI_API_KEY=... CONTEXT7_API_KEY=... mix test --only integration
-```
