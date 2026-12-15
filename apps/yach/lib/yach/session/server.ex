@@ -1978,23 +1978,8 @@ defmodule Yach.Session.Server do
     {permission, permissions} = Map.pop(data.permissions, call.id)
     audit = audit || %{policy: if(prepared, do: "allowed", else: "unavailable"), hook_id: nil}
 
-    audit_metadata = %{
-      "effective_arguments" => arguments,
-      "policy" => audit.policy,
-      "hook_id" => audit.hook_id
-    }
-
-    audit_metadata =
-      if permission, do: Map.put(audit_metadata, "permission", permission), else: audit_metadata
-
     {stamp, stamps} = Map.pop(data.stamps, call.id)
-
-    audit_metadata =
-      case stamp do
-        {key, id} -> Map.put(audit_metadata, key, id)
-        nil -> audit_metadata
-      end
-
+    audit_metadata = tool_audit_metadata(audit, arguments, permission, stamp)
     {result, images} = normalize(call, result)
 
     data = %{
@@ -2041,6 +2026,21 @@ defmodule Yach.Session.Server do
       maybe_skill_loaded(data, effective, result)
 
       data |> hold_images(effective, images) |> continue_turn(actions)
+    end
+  end
+
+  defp tool_audit_metadata(audit, arguments, permission, stamp) do
+    metadata = %{
+      "effective_arguments" => arguments,
+      "policy" => audit.policy,
+      "hook_id" => audit.hook_id
+    }
+
+    metadata = if permission, do: Map.put(metadata, "permission", permission), else: metadata
+
+    case stamp do
+      {key, id} -> Map.put(metadata, key, id)
+      nil -> metadata
     end
   end
 
