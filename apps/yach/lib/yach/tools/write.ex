@@ -24,8 +24,12 @@ defmodule Yach.Tools.Write do
   @impl true
   def call(%{"path" => path, "content" => content}, %{cwd: cwd})
       when is_binary(path) and is_binary(content) do
-    full = Path.expand(path, cwd)
+    Yach.Path.with_write_lock(path, cwd, &put_file(&1, path, content))
+  end
 
+  def call(_, _), do: {:error, "missing path or content"}
+
+  defp put_file(full, path, content) do
     case File.read(full) do
       {:ok, ^content} ->
         {:ok, "unchanged #{path}"}
@@ -37,8 +41,6 @@ defmodule Yach.Tools.Write do
         write(full, content, "created #{path}")
     end
   end
-
-  def call(_, _), do: {:error, "missing path or content"}
 
   defp write(full, content, verb) do
     with :ok <- File.mkdir_p(Path.dirname(full)),

@@ -21,6 +21,29 @@ defmodule Yach.Tools.WriteTest do
   end
 
   @tag :tmp_dir
+  test "only writes to the locked path wait, and a dead writer releases it", %{tmp_dir: cwd} do
+    parent = self()
+
+    owner =
+      spawn_link(fn ->
+        Yach.Path.with_write_lock("a", cwd, fn _ ->
+          send(parent, :locked)
+          Process.sleep(:infinity)
+        end)
+      end)
+
+    assert_receive :locked
+    write = fn path -> Write.call(%{"path" => path, "content" => "ok"}, %{cwd: cwd}) end
+    waiting = Task.async(fn -> write.("a") end)
+    assert {:ok, _} = write.("b")
+    assert Task.yield(waiting, 50) == nil
+
+    Process.unlink(owner)
+    Process.exit(owner, :kill)
+    assert {:ok, _} = Task.await(waiting)
+  end
+
+  @tag :tmp_dir
   test "reports filesystem and argument errors", %{tmp_dir: cwd} do
     ctx = %{session_id: "s", tool_call_id: "c", cwd: cwd}
     File.write!(Path.join(cwd, "file"), "")

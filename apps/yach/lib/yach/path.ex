@@ -19,6 +19,19 @@ defmodule Yach.Path do
     walk(root, components, 0)
   end
 
+  @doc "Runs a file update on the resolved path, one writer at a time across sessions."
+  @spec with_write_lock(Path.t(), Path.t(), (Path.t() -> result)) :: result | {:error, String.t()}
+        when result: term()
+  def with_write_lock(path, cwd, fun) do
+    case resolve(path, cwd) do
+      {:ok, target} ->
+        Registry.lock(Yach.Session.Registry, {:write, target}, fn -> fun.(target) end)
+
+      {:error, reason} ->
+        {:error, "#{reason}: #{path}"}
+    end
+  end
+
   @doc "True when `path` is `root` or below it, comparing path components."
   @spec within?(Path.t(), Path.t()) :: boolean()
   def within?(path, root), do: List.starts_with?(Path.split(path), Path.split(root))

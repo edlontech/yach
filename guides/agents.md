@@ -4,6 +4,13 @@ A session can spawn other sessions, called agents, to work on part of a task.
 The session you talk to is the root; it and every agent it spawns form a team.
 Agents run in parallel, report back when done, and can message each other.
 
+Agents share the working directory. Within one Yach runtime, `edit` and
+`write` take turns on the same file, even through symlinks. Each `edit`
+checks the latest contents. A later `write` still replaces the whole file.
+Shell commands and external editors do not participate in this lock.
+Use absolute paths for home-directory files. Like permission checks, `edit`
+and `write` treat `~` as a literal directory name.
+
 ## Spawning an agent
 
 One agent ships built in: **General Purpose** (`general-purpose`). It needs no

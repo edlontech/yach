@@ -36,6 +36,29 @@ defmodule Yach.Tools.EditTest do
            """
   end
 
+  test "parallel edits from different sessions preserve both changes through a symlink", %{
+    path: path,
+    ctx: ctx
+  } do
+    link = Path.join(ctx.cwd, "alias.txt")
+    File.ln_s!(path, link)
+
+    tasks =
+      for {file, old} <- [{"a.txt", "one"}, {link, "two"}] do
+        Task.async(fn ->
+          args = %{"path" => file, "old_text" => old, "new_text" => String.upcase(old)}
+
+          receive do
+            :go -> Edit.call(args, %{ctx | session_id: old})
+          end
+        end)
+      end
+
+    Enum.each(tasks, &send(&1.pid, :go))
+    assert [{:ok, _}, {:ok, _}] = Task.await_many(tasks)
+    assert File.read!(path) == "ONE\nTWO\nthree abc\nfour\n"
+  end
+
   test "accepts a single top-level old_text/new_text pair", %{path: path, ctx: ctx} do
     args = %{"path" => "a.txt", "old_text" => "abc", "new_text" => "xyz"}
     assert {:ok, "edited a.txt: 1 replacements (lines 3)\n" <> diff} = Edit.call(args, ctx)

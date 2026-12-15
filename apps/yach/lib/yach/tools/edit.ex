@@ -46,12 +46,8 @@ defmodule Yach.Tools.Edit do
   @impl true
   def call(%{"path" => path, "edits" => edits}, %{cwd: cwd})
       when is_binary(path) and is_list(edits) and edits != [] do
-    full = Path.expand(path, cwd)
-
-    with {:ok, content} <- read(full),
-         {:ok, matches} <- locate(content, edits),
-         updated = apply_edits(content, matches),
-         :ok <- write(full, updated) do
+    with {:ok, content, updated, matches} <-
+           Yach.Path.with_write_lock(path, cwd, &replace(&1, edits)) do
       lines = Enum.map_join(matches, ", ", &line_of(content, elem(&1, 0)))
       diff = content |> TextDiff.format(updated, color: false) |> IO.iodata_to_binary()
       {:ok, "edited #{path}: #{length(matches)} replacements (lines #{lines})\n#{diff}"}
@@ -66,6 +62,15 @@ defmodule Yach.Tools.Edit do
   end
 
   def call(_, _), do: {:error, "missing path or edits"}
+
+  defp replace(full, edits) do
+    with {:ok, content} <- read(full),
+         {:ok, matches} <- locate(content, edits),
+         updated = apply_edits(content, matches),
+         :ok <- write(full, updated) do
+      {:ok, content, updated, matches}
+    end
+  end
 
   defp locate(content, edits) do
     edits
